@@ -4,50 +4,30 @@ import requests
 
 API_URL = "http://127.0.0.1:8000/api/v1/intelligence/scan"
 
-# 30 Global Locations Across All 6 Strategic Intent Categories
-# Mixes: Major Hubs, Regional Markets, Random Everyday Streets & Non-Market Neighborhoods
-PROMPTS = [
+# 10 New Global Locations Across All 6 Strategic Intent Categories
+# Fresh locations not in the original 30-prompt benchmark
+NEW_PROMPTS = [
     # === CATEGORY 1: cashflow_location (Macro Liquidity) ===
-    ("cashflow_location", "Major Hub", "Map the total daily cashflow and active merchant density of Grand Bazaar in Istanbul."),
-    ("cashflow_location", "Major Hub", "Analyze the live street liquidity and total daily transaction volume at Alaba International Market in Lagos."),
-    ("cashflow_location", "Regional Hub", "Estimate the daily cashflow and active retail stall liquidity across Sabon Gari Market in Kano, Nigeria."),
-    ("cashflow_location", "Random Street", "Measure street-level commercial cashflow and pedestrian trade velocity along Rue de la République in Marseille, France."),
-    ("cashflow_location", "Random Neighborhood", "Analyze local retail liquidity and daily neighborhood spend around Narvarte Poniente along Avenida Universidad in Mexico City."),
+    ("cashflow_location", "Major Hub", "Map the total daily cashflow and active merchant density across Souk Semmarine and Jemaa el-Fnaa in Marrakech, Morocco."),
+    ("cashflow_location", "Random Street", "Measure street-level commercial cashflow and daily pedestrian trade velocity along Nørrebrogade in Copenhagen, Denmark."),
 
     # === CATEGORY 2: cashflow_commodity (Micro Liquidity) ===
-    ("cashflow_commodity", "Major Hub", "What is the live capital velocity and wholesale lot pricing of gold jewelry at Dubai Gold Souk, Dubai?"),
-    ("cashflow_commodity", "Major Hub", "Calculate the current transactional volume and active buyer conversion rate for leather goods at Mercato Centrale in Florence."),
-    ("cashflow_commodity", "Regional Street", "Track live retail pricing and hourly buyer turnover for batik textiles and street food along Jalan Malioboro in Yogyakarta, Indonesia."),
-    ("cashflow_commodity", "Random Niche Street", "Measure automotive spare parts pricing and active merchant liquidity along Kirinyaga Road in Nairobi, Kenya."),
-    ("cashflow_commodity", "Random Neighborhood", "Calculate daily specialty coffee and bakery cash velocity along Sonnenallee in Neukölln, Berlin, Germany."),
+    ("cashflow_commodity", "Major Hub", "Calculate the live capital velocity and wholesale lot pricing for eyewear and kitchenware at Namdaemun Market in Seoul, South Korea."),
+    ("cashflow_commodity", "Regional Hub", "Track live wholesale apparel pricing and hourly buyer turnover in San Victorino, Bogotá, Colombia."),
 
     # === CATEGORY 3: market_expansion (Where to Sell & Routing) ===
-    ("market_expansion_routing", "Major Hub", "Where is the highest-velocity street corridor and optimal routing to sell bulk textiles in Chandni Chowk, Old Delhi?"),
-    ("market_expansion_routing", "Major Hub", "Identify the highest-converting merchant distribution nodes and logistics corridor for packaged foods at Gikomba Market in Nairobi."),
-    ("market_expansion_routing", "Suburban Corridor", "Map the highest-demand retail strip and delivery routing for consumer electronics along Spintex Road in Accra, Ghana."),
-    ("market_expansion_routing", "Random Neighborhood", "Identify optimal street-level sales corridors for specialty groceries and artisan goods in Barrio Italia, Santiago, Chile."),
-    ("market_expansion_routing", "Random Street", "Evaluate foot-traffic routing and local hardware retail demand along Old Kent Road in Southwark, London, United Kingdom."),
+    ("market_expansion_routing", "Major Hub", "Identify the highest-converting merchant distribution nodes and logistics corridor for secondhand apparel and produce at Owino Market in Kampala, Uganda."),
+    ("market_expansion_routing", "Urban Corridor", "Map the highest-velocity retail strip and delivery routing for unstitched fabrics and footwear along Tariq Road in Karachi, Pakistan."),
 
     # === CATEGORY 4: demand_discovery (Commodity Discovery & Taxonomy) ===
-    ("demand_discovery_taxonomy", "Major Hub", "Discover the top high-velocity product categories and empirical merchant taxonomy driving cashflow at Khan el-Khalili in Cairo."),
-    ("demand_discovery_taxonomy", "Major Hub", "What are the dominant wholesale commodity sectors and buyer demand patterns at Tanah Abang Market in Jakarta?"),
-    ("demand_discovery_taxonomy", "Major Street (Pix BR)", "Analyze the dominant retail product mix and street-level buyer demand along Rua 25 de Março in São Paulo, Brazil."),
-    ("demand_discovery_taxonomy", "Random Neighborhood", "Discover the primary commercial categories and evening retail economy driving trade in Poblacion, Makati, Manila, Philippines."),
-    ("demand_discovery_taxonomy", "Random Street", "Map the dominant neighborhood business taxonomy and consumer demand along Westheimer Road in Montrose, Houston, Texas."),
+    ("demand_discovery_taxonomy", "Major Hub", "Discover the top high-velocity product categories and empirical merchant taxonomy driving evening cashflow along Petaling Street in Kuala Lumpur, Malaysia."),
+    ("demand_discovery_taxonomy", "Random Street", "Map the dominant neighborhood business taxonomy and street-level consumer demand along Capel Street in Dublin, Ireland."),
 
     # === CATEGORY 5: demand_discovery (Peak Windows & Friction Factors) ===
-    ("demand_discovery_friction", "Major Hub", "When are the peak buyer conversion windows and what environmental or payment friction factors impact trade at Merkato in Addis Ababa?"),
-    ("demand_discovery_friction", "Transit Hub", "Analyze peak trading hours, commuter congestion friction, and cash-rail bottlenecks around Oshodi Market in Lagos, Nigeria."),
-    ("demand_discovery_friction", "Mid-Tier Street", "What are the peak shopping hours and traffic or payment friction factors impacting retail along Commercial Street in Bengaluru, India."),
-    ("demand_discovery_friction", "Random Neighborhood", "Identify peak footfall windows and street-level friction factors for independent retail in Shimokitazawa, Setagaya, Tokyo, Japan."),
-    ("demand_discovery_friction", "Random Street", "Determine peak conversion hours and weather or mobility friction along Dundas Street West near Kensington in Toronto, Canada."),
+    ("demand_discovery_friction", "Transit Hub", "When are the peak buyer conversion windows and what cash-rail or commuter congestion friction factors impact trade at Mbare Musika in Harare, Zimbabwe?"),
 
     # === CATEGORY 6: market_expansion (Where to Build / B2B Strategy & Saturation) ===
-    ("market_expansion_b2b", "Major Hub", "Evaluate the physical inventory saturation, B2B supply gaps, and where to build a wholesale distribution hub in Gamarra Commercial Emporium, Lima."),
-    ("market_expansion_b2b", "Regional Industrial", "Assess wholesale footwear inventory saturation and B2B distribution opportunities at Ariaria International Market in Aba, Nigeria."),
-    ("market_expansion_b2b", "Random Street", "Evaluate retail density, supply bottlenecks, and small-warehouse siting along Hoang Hoa Tham Street in Ba Dinh, Hanoi, Vietnam."),
-    ("market_expansion_b2b", "Random Neighborhood", "Assess storefront saturation and local hospitality supply gaps along King Street in Newtown, Sydney, Australia."),
-    ("market_expansion_b2b", "Urban Corridor", "Analyze retail density, FX spread friction, and B2B fulfillment opportunities along Calle Florida in Buenos Aires, Argentina."),
+    ("market_expansion_b2b", "Random Neighborhood", "Evaluate storefront saturation, B2B supply gaps, and micro-fulfillment siting opportunities along Marszałkowska Street and Wola in Warsaw, Poland."),
 ]
 
 

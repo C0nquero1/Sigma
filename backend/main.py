@@ -21,6 +21,7 @@ if sys.platform == "win32":
 
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from groq import Groq
 
@@ -52,6 +53,11 @@ from engine.ml_regression_engine import PhysicalForecastingEngine
 from engine.market_share_engine import MarketShareEngine
 from engine.resilience_bus import EnterpriseResilienceBus
 from engine.pos_receipt_engine import pos_receipt_engine
+from engine.live_occupancy_browser import _load_gmaps_cookies
+
+# Dynamic 12-Card Generative UI, Reality Delta, Commercial Action Engine & Living Citations
+from engine.card_orchestrator import card_orchestrator
+from engine.citation_ledger import citation_ledger
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("StreetAI.Main")
@@ -172,6 +178,7 @@ async def _resolve_live_country_metadata(
     """
     100% Live OSINT Sovereign Country & Currency Resolver (30-day SQLite cached).
     Returns (verified_iso2_country_code, country_name, active_iso4217_currency_code).
+    Uses truthy `wdt:P38` + JSDelivr ISO-4217 table so historical colonial currencies (e.g. AU->GBP) never leak.
     """
     clean_cc = (country_code or "").strip().upper()
     c_name = ""
@@ -210,17 +217,17 @@ async def _resolve_live_country_metadata(
         if clean_cc in COUNTRY_METADATA_CACHE:
             return COUNTRY_METADATA_CACHE[clean_cc]
 
-        persisted_cc = llm_router.get_cached(f"country_meta_v1:{clean_cc}")
+        persisted_cc = llm_router.get_cached(f"country_meta_v2:{clean_cc}")
         if isinstance(persisted_cc, list) and len(persisted_cc) == 3:
             res_tuple = (str(persisted_cc[0]), str(persisted_cc[1]), str(persisted_cc[2]))
             COUNTRY_METADATA_CACHE[clean_cc] = res_tuple
             return res_tuple
 
-        # Tier 3: Wikidata SPARQL (`p:P38/ps:P38`)
+        # Tier 3: Wikidata SPARQL (truthy `wdt:P38` current legal tender only)
         try:
             sparql = (
                 f'SELECT ?countryLabel ?isoCurr WHERE {{ '
-                f'?country wdt:P297 "{clean_cc}" ; p:P38/ps:P38 ?curr . '
+                f'?country wdt:P297 "{clean_cc}" ; wdt:P38 ?curr . '
                 f'?curr wdt:P498 ?isoCurr . '
                 f'FILTER(STRLEN(STR(?isoCurr)) = 3) '
                 f'SERVICE wikibase:label {{ bd:serviceParam wikibase:language "en". }} '
@@ -242,7 +249,7 @@ async def _resolve_live_country_metadata(
         except Exception as e:
             logger.debug(f"Wikidata sovereign currency lookup pivot for {clean_cc}: {e}")
 
-        # Tier 4: JSDelivr World-Countries Official ISO-4217 CDN
+        # Tier 4: JSDelivr World-Countries Official ISO-4217 CDN (authoritative verification & fallback)
         if not c_name or len(c_curr) != 3:
             try:
                 if AbsolutePhysicalPricingEngine._world_countries_cache is None:
@@ -268,16 +275,17 @@ async def _resolve_live_country_metadata(
 
     result_tuple = (clean_cc, c_name, c_curr)
     COUNTRY_METADATA_CACHE[clean_cc] = result_tuple
-    llm_router.set_cached(f"country_meta_v1:{clean_cc}", list(result_tuple), ttl_seconds=2592000)
+    llm_router.set_cached(f"country_meta_v2:{clean_cc}", list(result_tuple), ttl_seconds=2592000)
     return result_tuple
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     llm_router.refresh_providers()
+    _, has_gmaps_auth = _load_gmaps_cookies()
     logger.info(
         f"Intelligence Core operational | Groq Model: {ACTIVE_GROQ_MODEL} | "
-        f"LLM Router Routes: {len(llm_router.providers)}"
+        f"LLM Router Routes: {len(llm_router.providers)} | GMaps Auth Session: {has_gmaps_auth}"
     )
     yield
     spatial_resolver.close()
@@ -317,9 +325,17 @@ class EdgeTelemetryIngestRequest(BaseModel):
     ttl_seconds: int = Field(default=1800, ge=60, le=86400)
 
 
+class CreateCitationRequest(BaseModel):
+    prompt: str = Field(..., description="Original user prompt that produced the scan")
+    scan_payload: Dict[str, Any] = Field(..., description="Full response JSON from /api/v1/intelligence/scan")
+    card_id: Optional[str] = Field(default=None, description="Optional specific card_id to focus citation on")
+    base_url: str = Field(default="https://sigma.live", description="Public verification origin URL")
+
+
 @app.get("/api/v1/health")
 async def runtime_health_check():
     """Reports real runtime availability of all zero-hardware OSINT tools & LLM failover providers."""
+    _, has_gmaps_auth = _load_gmaps_cookies()
     return {
         "status": "OPERATIONAL",
         "active_groq_model": ACTIVE_GROQ_MODEL,
@@ -335,6 +351,7 @@ async def runtime_health_check():
             "opencv_vision": importlib.util.find_spec("cv2") is not None,
             "ultralytics_yolo": importlib.util.find_spec("ultralytics") is not None,
             "yt_dlp_live_webcam_cli": shutil.which("yt-dlp") is not None,
+            "gmaps_auth_session_loaded": has_gmaps_auth,
         },
     }
 
@@ -437,11 +454,13 @@ async def process_street_intelligence(request: UserPromptRequest):
             overture.get_coalesced_spatial_snapshot(lat_val, lon_val),
         )
         city_info["country_code"] = country_code
-        city_name_str = (
-            spatial_snapshot.get("location_meta", {}).get("city")
-            or plan.spatial.inferred_city
-            or city_info.get("city_name", "")
-        )
+        rev_city = str(spatial_snapshot.get("location_meta", {}).get("city") or "").strip()
+        inferred_city = str(plan.spatial.inferred_city or "").strip()
+        # Prefer metro city from user prompt over micro-ward localities (e.g. Kano > Fagge C, Lagos > Isolo)
+        if inferred_city and not any(ch.isdigit() for ch in inferred_city) and len(inferred_city) >= 2:
+            city_name_str = inferred_city
+        else:
+            city_name_str = rev_city or inferred_city or city_info.get("city_name", "")
 
         # Step 2: Live Interbank Spot FX + Structural Density Multiplier + Multi-Sector Native SKU Resolution
         spot_fx_rate, structural_multiplier = await asyncio.gather(
@@ -580,7 +599,7 @@ async def process_street_intelligence(request: UserPromptRequest):
         active_buyers_now = int(metrics_payload.get("active_buyers_live", 0))
         treasury_float = metrics_payload.get("treasury_float_metrics", {})
 
-        # Step 5B: Commit Real Observation & Balanced Double-Entry Settlement Journal (ZERO arbitrary 0.65 payable guess)
+        # Step 5B: Commit Real Observation & Balanced Double-Entry Settlement Journal
         today_utc = datetime.now(timezone.utc).strftime("%Y-%m-%d")
         if current_velocity > 0:
             await db_ledger.commit_historical_volume(h3_token, today_utc, current_velocity)
@@ -599,7 +618,11 @@ async def process_street_intelligence(request: UserPromptRequest):
             commodity=commodity,
             local_currency=local_currency,
             hourly_velocity_local=current_velocity,
-            hourly_visitors=int(metrics_payload.get("hourly_visitors_footfall", 0) or 0),
+            hourly_visitors=int(
+                metrics_payload.get("trading_benchmark_hourly_visitors")
+                or metrics_payload.get("hourly_visitors_footfall", 0)
+                or 0
+            ),
             clearing_price_local=unit_price,
             occupancy_pct=temp_mob.get("observed_protobuf_occupancy_pct"),
             congestion_ratio=float(raw_crowd.get("live_perimeter_congestion_ratio", 1.0) or 1.0),
@@ -619,30 +642,60 @@ async def process_street_intelligence(request: UserPromptRequest):
             active_operating_hours=float(empirical_scope.get("active_operating_hours", 11.0)),
         )
 
-        # Step 7: Dynamic LLM Executive Synthesis based strictly on verified telemetry
+        # Step 7: Dynamic LLM Executive Synthesis + 12-Card Orchestrator, Reality Delta & Commercial Actions (Concurrent!)
         intent_type = getattr(plan.economic, "intent_type", "cashflow_location")
         display_location = f"{target_loc}, {city_name_str}".strip(", ") if target_loc else city_info.get("city_name", "Target Zone")
         cap_state = str((capacity_payload or {}).get("depletion_state") or "").upper()
         structural_limit_flag = cap_state in ("DEPLETED", "CRITICAL_STOCKOUT", "LIMIT_REACHED")
 
-        synthesis_data = await DeepAnalysisSynthesizer.generate_ui_synthesis(
-            commodity=resolved_sku_data.get("resolved_sku", commodity),
-            location=display_location,
-            metrics={
-                "local_currency": local_currency,
-                "hourly_cash_velocity": current_velocity,
-                "daily_cashflow": metrics_payload.get("projected_daily_cashflow_local", 0.0),
-                "active_buyers": active_buyers_now,
-                "conversion_rate_pct": metrics_payload.get("physical_conversion_rate_pct", 0.0),
-                "operating_state": metrics_payload.get("market_operating_state", "UNKNOWN"),
-                "registered_stalls": empirical_scope.get("registered_stalls_complex", physical_poi_count),
-                "sector_breakdown": sector_breakdown,
-                "verification_scorecard": metrics_payload.get("empirical_verification_scorecard", {}),
-                "structural_limit_reached": structural_limit_flag,
-            },
-            intent=intent_type,
-            client=groq_client,
-            model=ACTIVE_GROQ_MODEL,
+        synthesis_data, orchestrated_pack = await asyncio.gather(
+            DeepAnalysisSynthesizer.generate_ui_synthesis(
+                commodity=resolved_sku_data.get("resolved_sku", commodity),
+                location=display_location,
+                metrics={
+                    "local_currency": local_currency,
+                    "hourly_cash_velocity": current_velocity,
+                    "live_instantaneous_velocity": metrics_payload.get("live_instantaneous_velocity_local", 0.0),
+                    "daily_cashflow": metrics_payload.get("projected_daily_cashflow_local", 0.0),
+                    "active_buyers": active_buyers_now,
+                    "trading_benchmark_active_buyers": metrics_payload.get("trading_benchmark_active_buyers", 0),
+                    "conversion_rate_pct": metrics_payload.get("physical_conversion_rate_pct", 0.0),
+                    "operating_state": metrics_payload.get("market_operating_state", "UNKNOWN"),
+                    "registered_stalls": empirical_scope.get("registered_stalls_complex", physical_poi_count),
+                    "sector_breakdown": sector_breakdown,
+                    "verification_scorecard": metrics_payload.get("empirical_verification_scorecard", {}),
+                    "structural_limit_reached": structural_limit_flag,
+                },
+                intent=intent_type,
+                client=groq_client,
+                model=ACTIVE_GROQ_MODEL,
+            ),
+            card_orchestrator.orchestrate_cards_and_actions(
+                raw_prompt=request.prompt,
+                intent_type=intent_type,
+                target_location=display_location,
+                city_name=city_name_str,
+                country_name=country_name,
+                lat=lat_val,
+                lon=lon_val,
+                h3_cell=h3_token,
+                local_currency=local_currency,
+                commodity=resolved_sku_data.get("resolved_sku", commodity),
+                metrics_payload=metrics_payload,
+                pricing_payload=pricing_payload,
+                forex_payload=forex_payload,
+                temporal_payload=temporal_payload,
+                crowd_payload=crowd_payload,
+                gateway_payload=gateway_payload,
+                capacity_payload=capacity_payload,
+                macro_payload=macro_payload,
+                market_share_data=market_share_data,
+                historical_7d_chart=historical_7d_chart,
+                ml_projections=ml_projections,
+                empirical_scope=empirical_scope,
+                spatial_snapshot=spatial_snapshot,
+                pos_receipt_payload=pos_receipt_payload,
+            ),
         )
 
         elapsed_time = time.time() - start_time
@@ -655,6 +708,10 @@ async def process_street_intelligence(request: UserPromptRequest):
             "chat_ui": {"target_locked_subtitle": synthesis_data["chat_subtitle"]},
             "data_overview_ui": build_overview_ui(plan, metrics_payload, gateway_payload, local_currency),
             "deep_analysis_ui": {"macro_thesis": synthesis_data["deep_analysis_report"]},
+            "dynamic_cards": orchestrated_pack["cards"],
+            "card_routing_meta": orchestrated_pack["routing_meta"],
+            "reality_delta": orchestrated_pack["reality_delta"],
+            "commercial_actions": orchestrated_pack["commercial_actions"],
             "market_share_data": market_share_data,
             "temporal_context": temporal_payload,
             "historical_metrics": {"trailing_7d_chart": historical_7d_chart},
@@ -696,7 +753,6 @@ async def process_street_intelligence(request: UserPromptRequest):
             "zonal_capacity": capacity_payload,
         }
 
-        # Only cache positive/verified live states in Redis so transient 0-velocity responses never stick for 5m
         if current_velocity > 0:
             db_ledger.commit_live_state(h3_token, commodity, final_payload)
         return final_payload
@@ -704,6 +760,71 @@ async def process_street_intelligence(request: UserPromptRequest):
     except Exception as e:
         logger.error(f"Engine Core Failure: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=f"Street AI Engine halted: {str(e)}")
+
+
+@app.post("/api/v1/cite")
+async def create_living_citation(request: CreateCitationRequest):
+    """
+    Mints an immutable, SHA-256-verified Living Citation snapshot (RDA Dynamic Data Citation standard)
+    with 1-click APA, MLA, Chicago, BibTeX, Executive Footnote, and live SVG embed formats.
+    """
+    try:
+        return citation_ledger.create_citation(
+            prompt=request.prompt,
+            scan_payload=request.scan_payload,
+            card_id=request.card_id,
+            base_url=request.base_url,
+        )
+    except Exception as e:
+        logger.error(f"Living Citation creation failed: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=f"Failed to mint Living Citation: {str(e)}")
+
+
+@app.get("/api/v1/ref/{ref_id}")
+async def resolve_living_citation(ref_id: str, refresh_live: bool = False):
+    """
+    Dual-State Verification Endpoint:
+    - Always returns the immutable frozen snapshot + SHA-256 integrity verification.
+    - When `refresh_live=true`, re-runs the exact H3 coordinate & commodity live and computes the Living Delta.
+    """
+    record = citation_ledger.get_citation(ref_id)
+    if not record:
+        raise HTTPException(status_code=404, detail=f"Citation reference '{ref_id}' not found.")
+
+    live_delta: Optional[Dict[str, Any]] = None
+    if refresh_live:
+        try:
+            req = UserPromptRequest(
+                prompt=record["prompt"],
+                explicit_lat=record["lat"],
+                explicit_lon=record["lon"],
+                explicit_commodity=record["commodity"],
+                force_refresh=True,
+            )
+            fresh_scan = await process_street_intelligence(req)
+            live_delta = citation_ledger.compute_living_delta(record, fresh_scan)
+        except Exception as e:
+            live_delta = {"error": f"Live refresh unavailable: {str(e)}"}
+
+    return {
+        "status": "VERIFIED",
+        "citation": record,
+        "living_delta": live_delta,
+    }
+
+
+@app.get("/api/v1/embed/{ref_id}.svg")
+async def render_living_citation_svg(ref_id: str):
+    """Renders a crisp, watermarked live SVG card image for Notion, Google Docs, decks, and newsletters."""
+    record = citation_ledger.get_citation(ref_id)
+    if not record:
+        raise HTTPException(status_code=404, detail=f"Citation reference '{ref_id}' not found.")
+    svg_markup = citation_ledger.render_embed_svg(record)
+    return Response(
+        content=svg_markup,
+        media_type="image/svg+xml",
+        headers={"Cache-Control": "public, max-age=300"},
+    )
 
 
 @app.websocket("/api/v1/intelligence/stream")
@@ -843,6 +964,7 @@ async def stream_street_intelligence(websocket: WebSocket):
                     "timestamp": time.time(),
                     "live_metrics": {
                         "hourly_velocity_floor": metrics.get("verified_velocity_floor_local", 0.0),
+                        "live_instantaneous_velocity_local": metrics.get("live_instantaneous_velocity_local", 0.0),
                         "daily_cashflow_local": metrics.get("projected_daily_cashflow_local", 0.0),
                         "active_buyers_live": metrics.get("active_buyers_live", 0),
                         "instantaneous_clock_hour_active_buyers": metrics.get("instantaneous_clock_hour_active_buyers", 0),

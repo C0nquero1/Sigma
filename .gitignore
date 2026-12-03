@@ -16,3 +16,7 @@ git-setup.exe
 *.pyd
 __pycache__/
 **/__pycache__/
+
+# Google Maps auth session
+backend/secrets/
+secrets/
