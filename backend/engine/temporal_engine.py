@@ -15,6 +15,13 @@ logger = logging.getLogger("StreetAI.TemporalEngine")
 
 _DAY_INDEX = {"mo": 0, "tu": 1, "we": 2, "th": 3, "fr": 4, "sa": 5, "su": 6}
 
+_NON_RETAIL_24H_KEYWORDS = (
+    "atm", "bank", "bureau de change", "forex", "hotel", "motel", "hostel",
+    "guest house", "fuel", "gas station", "petrol", "filling station",
+    "hospital", "clinic", "pharmacy", "police", "parking", "charging station",
+    "airport", "bus station", "train station", "subway", "metro",
+)
+
 
 def _clean_city_label(raw_city: str) -> str:
     c = re.sub(
@@ -24,6 +31,7 @@ def _clean_city_label(raw_city: str) -> str:
         flags=re.IGNORECASE,
     )
     return c.split(",")[0].strip()
+
 
 _TZ_FINDER: Any = None
 
@@ -44,11 +52,15 @@ def _get_exact_local_datetime(lat: float, lon: float) -> Tuple[datetime, str]:
         pass
     return utc_now + timedelta(hours=round(lon / 15.0)), "SOLAR_LON_APPROX"
 
+
 def _evaluate_osm_opening_hours_string(oh_str: str, local_weekday: int, local_hour: int) -> Optional[bool]:
     s = (oh_str or "").strip()
     if not s:
         return None
     if "24/7" in s:
+        # Ignore 24/7 tags (typically ATMs/hotels/kiosks) overnight so retail trading status stays clean
+        if local_hour >= 22 or local_hour < 6:
+            return None
         return True
 
     rules = [r.strip() for r in s.split(";") if r.strip()]
@@ -398,6 +410,7 @@ class DynamicTemporalEngine:
         obs_current_pct: Optional[int] = None
         obs_trading_pct: Optional[int] = None
         live_status_text: Optional[str] = None
+        hourly_histogram: Dict[int, int] = {}
 
         async with httpx.AsyncClient(
             timeout=5.5,
@@ -456,6 +469,7 @@ class DynamicTemporalEngine:
                 pw_live_pct = pw_data.get("observed_live_busyness_pct")
                 obs_current_pct = pw_data.get("observed_current_hour_occupancy_pct")
                 obs_trading_pct = pw_data.get("observed_trading_window_occupancy_pct")
+                hourly_histogram = dict(pw_data.get("hourly_histogram") or {})
                 if pw_data.get("live_occupancy_status_text"):
                     live_status_text = pw_data["live_occupancy_status_text"]
                 pw_open_now = pw_data.get("is_open_now")
@@ -467,6 +481,7 @@ class DynamicTemporalEngine:
             "observed_live_busyness_pct": pw_live_pct,
             "observed_current_hour_occupancy_pct": obs_current_pct,
             "observed_trading_window_occupancy_pct": obs_trading_pct,
+            "hourly_histogram": hourly_histogram,
             "live_occupancy_status_text": live_status_text,
             "browser_is_open_now": pw_open_now,
             "browser_hours_text": pw_hours_text,
@@ -506,6 +521,7 @@ class DynamicTemporalEngine:
                             "is_day": current.get("is_day", 1) == 1,
                             "local_hour": local_hr,
                             "local_weekday": local_wd,
+                            "iana_timezone": iana_tz,
                             "precipitation_mm": float(current.get("precipitation", 0.0)),
                             "ambient_temperature_c": float(current.get("temperature_2m", 0.0)),
                             "weather_source": "Open-Meteo",
@@ -524,6 +540,7 @@ class DynamicTemporalEngine:
                             "is_day": 6 <= approx_local_dt.hour <= 18,
                             "local_hour": approx_local_dt.hour,
                             "local_weekday": approx_local_dt.weekday(),
+                            "iana_timezone": iana_tz,
                             "precipitation_mm": float(nxt1.get("precipitation_amount", 0.0)),
                             "ambient_temperature_c": float(inst.get("air_temperature", 0.0)),
                             "weather_source": "MET Norway",
@@ -535,6 +552,7 @@ class DynamicTemporalEngine:
             "is_day": 6 <= approx_local_dt.hour <= 18,
             "local_hour": approx_local_dt.hour,
             "local_weekday": approx_local_dt.weekday(),
+            "iana_timezone": iana_tz,
             "precipitation_mm": 0.0,
             "ambient_temperature_c": None,
             "weather_source": "UNREACHABLE",
@@ -556,6 +574,7 @@ class DynamicTemporalEngine:
         local_hour = int(solar_data.get("local_hour", 12))
         local_weekday = int(solar_data.get("local_weekday", 0))
         rain_mm = float(solar_data.get("precipitation_mm", 0.0) or 0.0)
+        is_overnight = local_hour >= 22 or local_hour < 6
 
         observed_states: List[bool] = []
         osm_oh_list = snapshot.get("osm_opening_hours_observed", [])
@@ -567,22 +586,30 @@ class DynamicTemporalEngine:
                 osm_evaluated_count += 1
 
         for p in snapshot.get("gmaps_pois", []):
+            # Exclude 24/7 non-retail utilities (ATMs, banks, hotels, fuel, hospitals) from retail open ratio
+            poi_desc = f"{p.get('title') or ''} {p.get('category') or ''} {p.get('type') or ''}".lower()
+            if any(k in poi_desc for k in _NON_RETAIL_24H_KEYWORDS):
+                continue
+
+            ht = str(p.get("observed_hours_text") or "").lower()
+            if is_overnight and ("open 24" in ht or "24 hours" in ht):
+                continue
+
             if p.get("is_open_now") is not None:
                 observed_states.append(bool(p["is_open_now"]))
-            elif p.get("observed_hours_text"):
-                ht = str(p["observed_hours_text"]).lower()
+            elif ht:
                 if "open 24" in ht or ht.startswith("open ") or "closes " in ht:
                     observed_states.append(True)
                 elif "closed" in ht or "opens " in ht:
                     observed_states.append(False)
 
-        if observed_states:
+        if observed_states and (osm_evaluated_count >= 1 or len(observed_states) >= 3):
             clock_open_ratio: Optional[float] = round(
                 sum(1 for st in observed_states if st) / len(observed_states), 3
             )
             schedule_source = (
                 f"EMPIRICAL_SCHEDULE ({osm_evaluated_count} OSM opening_hours + "
-                f"{len(observed_states) - osm_evaluated_count} GMaps live flags)"
+                f"{len(observed_states) - osm_evaluated_count} GMaps retail flags)"
             )
         else:
             clock_open_ratio = None
@@ -594,8 +621,8 @@ class DynamicTemporalEngine:
 
         b_open = occ_social.get("browser_is_open_now")
         b_hours_txt = str(occ_social.get("browser_hours_text") or "")
-        if "24 hours" in b_hours_txt.lower() and (local_hour >= 21 or local_hour < 5):
-            b_open = None  # Ignore unreliable crowdsourced 24/7 tags on traditional markets overnight
+        if "24 hours" in b_hours_txt.lower() and (local_hour >= 21 or local_hour < 6):
+            b_open = None
         b_sub_ratio = occ_social.get("browser_sub_open_ratio")
         b_sub_cnt = int(occ_social.get("browser_sub_observed", 0) or 0)
         if b_open is False:
@@ -641,12 +668,14 @@ class DynamicTemporalEngine:
             "instantaneous_clock_hour_density_index": instant_density_index,
             "observed_protobuf_occupancy_pct": obs_current_occ,
             "observed_trading_window_occupancy_pct": obs_trading_occ,
+            "observed_hourly_histogram": occ_social.get("hourly_histogram") or {},
             "live_occupancy_status_text": occ_social["live_occupancy_status_text"],
             "is_occupancy_empirically_observed": is_occ_observed,
             "market_operating_state": operating_state,
             "clock_hour_open_merchant_ratio": clock_open_ratio,
             "live_open_merchant_ratio": clock_open_ratio if clock_open_ratio is not None else 0.0,
             "osm_opening_hours_evaluated": osm_evaluated_count,
+            "schedule_observations_count": len(observed_states),
             "schedule_provenance": schedule_source,
             "live_event_pulse_multiplier": social_mult,
             "gdelt_articles_14d": occ_social["gdelt_articles_14d"],

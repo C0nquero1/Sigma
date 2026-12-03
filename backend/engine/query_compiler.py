@@ -135,7 +135,8 @@ async def _pre_verify_physical_location(
 ) -> Optional[Tuple[float, float, Optional[str]]]:
     """
     100% Zero-SerpAPI 4-Tier Live Physical Geocoder (30-day SQLite cached):
-      Tier 1: Photon Komoot OSM
+      Tier 1: Photon Komoot OSM (city-center proximity & POI-type ranked)
+      Tier 1B: LocationIQ Forward Geocoding
       Tier 2: Esri ArcGIS World GeocodeServer (immune to Photon 503 bursts)
       Tier 3: Open-Meteo Global GeoNames
       Tier 4: OpenStreetMap Nominatim
@@ -144,7 +145,7 @@ async def _pre_verify_physical_location(
     if not clean_q:
         return None
 
-    cache_key = f"geo_v2:{clean_q.lower()}_{(city_hint or '').lower()}_{(country_iso2 or '').lower()}"
+    cache_key = f"geo_v4:{clean_q.lower()}_{(city_hint or '').lower()}_{(country_iso2 or '').lower()}"
     if cache_key in LOCATION_CACHE:
         return LOCATION_CACHE[cache_key]
 
@@ -165,11 +166,11 @@ async def _pre_verify_physical_location(
     if city_hint and city_hint.lower() not in clean_q.lower():
         full_q = f"{clean_q}, {city_hint}"
     full_q_cc = f"{full_q}, {country_iso2.upper()}" if (country_iso2 and len(country_iso2) == 2) else full_q
-    
+
     def _pick_best_photon_feature(features: list, query_text: str) -> Optional[dict]:
         """
         Ranks Photon OSM candidates so specific markets, streets, and neighborhoods
-        outrank generic city/monument centroids (e.g. Pasar Tanah Abang over Monas Square).
+        near the target city center outrank monuments and distant suburban namesakes.
         """
         if not features:
             return None
@@ -185,6 +186,7 @@ async def _pre_verify_physical_location(
         best_score = -999
         for feat in features:
             props = feat.get("properties") or {}
+            coords = (feat.get("geometry") or {}).get("coordinates") or []
             osm_key = str(props.get("osm_key") or "").lower()
             osm_val = str(props.get("osm_value") or "").lower()
             name_low = str(props.get("name") or "").lower()
@@ -201,42 +203,89 @@ async def _pre_verify_physical_location(
             if osm_val in ("neighbourhood", "suburb", "quarter", "commercial", "retail"):
                 score += 3
 
+            # City-center proximity bonus (prevents suburban street namesakes 20km+ away from winning)
+            if city_anchor and len(coords) >= 2:
+                d_km = _haversine_km(city_anchor[0], city_anchor[1], float(coords[1]), float(coords[0]))
+                if d_km <= 5.0:
+                    score += 8
+                elif d_km <= 12.0:
+                    score += 4
+                elif d_km > 25.0:
+                    score -= 12
+                elif d_km > 18.0:
+                    score -= 7
+
             if score > best_score:
                 best_score = score
                 best_feat = feat
         return best_feat
 
+    stripped_q = re.sub(r"^(?:calle|avenida|av\.?|rua|rue)\s+", "", clean_q, flags=re.IGNORECASE).strip()
+    photon_variants = [full_q, clean_q]
+    if stripped_q and stripped_q.lower() != clean_q.lower() and city_hint:
+        photon_variants.append(f"{stripped_q}, {city_hint}")
+    if city_hint:
+        photon_variants.append(city_hint)
+
+    best_distant_fallback: Optional[Tuple[float, float, Optional[str], float, str]] = None
+
+    def _record_or_accept(
+        lat_f: float, lon_f: float, cc_val: Optional[str], source_name: str
+    ) -> Optional[Tuple[float, float, Optional[str]]]:
+        nonlocal best_distant_fallback
+        if not _within_city(lat_f, lon_f):
+            return None
+        d_km = _haversine_km(city_anchor[0], city_anchor[1], lat_f, lon_f) if city_anchor else 0.0
+        if not city_anchor or d_km <= 12.0:
+            res_tuple = (round(lat_f, 6), round(lon_f, 6), cc_val)
+            LOCATION_CACHE[cache_key] = res_tuple
+            llm_router.set_cached(cache_key, list(res_tuple), ttl_seconds=2592000)
+            logger.info(f"📍 Physical Reality Locked: '{clean_q}' -> ({lat_f:.4f}, {lon_f:.4f}) via {source_name}")
+            return res_tuple
+        if best_distant_fallback is None or d_km < best_distant_fallback[3]:
+            best_distant_fallback = (round(lat_f, 6), round(lon_f, 6), cc_val, d_km, source_name)
+        return None
+
     async with httpx.AsyncClient(timeout=6.5, headers=HEADERS) as client:
         # ------------------------------------------------------------------
-        # TIER 1: Photon Komoot OpenStreetMap API
+        # TIER 1: Photon Komoot OpenStreetMap API (City-Biased & Proximity-Gated)
         # ------------------------------------------------------------------
-        for variant in [full_q, clean_q, city_hint]:
+        for variant in photon_variants:
             if not variant:
                 continue
             try:
-                r = await client.get("https://photon.komoot.io/api/", params={"q": variant, "limit": 5})
+                photon_params: Dict[str, Any] = {"q": variant, "limit": 8}
+                if city_anchor:
+                    photon_params["lat"] = round(city_anchor[0], 5)
+                    photon_params["lon"] = round(city_anchor[1], 5)
+                r = await client.get("https://photon.komoot.io/api/", params=photon_params)
                 if r.status_code == 200:
-                    for feat in r.json().get("features", []):
-                        coords = feat.get("geometry", {}).get("coordinates", [])
-                        props = feat.get("properties", {})
+                    valid_feats: List[Dict[str, Any]] = []
+                    for feat in r.json().get("features", []) or []:
+                        coords = (feat.get("geometry") or {}).get("coordinates") or []
+                        props = feat.get("properties") or {}
                         if len(coords) >= 2:
                             lon_f, lat_f = float(coords[0]), float(coords[1])
                             cc_feat = (props.get("countrycode") or country_iso2 or "").upper() or None
                             if country_iso2 and len(country_iso2) == 2 and cc_feat and cc_feat != country_iso2.upper():
                                 continue
                             if _within_city(lat_f, lon_f):
-                                res_tuple = (round(lat_f, 6), round(lon_f, 6), cc_feat)
-                                LOCATION_CACHE[cache_key] = res_tuple
-                                llm_router.set_cached(cache_key, list(res_tuple), ttl_seconds=2592000)
-                                logger.info(
-                                    f"📍 Physical Reality Locked: '{clean_q}' -> ({lat_f:.4f}, {lon_f:.4f}) via Photon OSM"
-                                )
-                                return res_tuple
+                                valid_feats.append(feat)
+
+                    chosen = _pick_best_photon_feature(valid_feats, clean_q)
+                    if chosen:
+                        coords = chosen["geometry"]["coordinates"]
+                        props = chosen.get("properties") or {}
+                        lon_f, lat_f = float(coords[0]), float(coords[1])
+                        cc_feat = (props.get("countrycode") or country_iso2 or "").upper() or None
+                        accepted = _record_or_accept(lat_f, lon_f, cc_feat, "Photon OSM")
+                        if accepted:
+                            return accepted
             except Exception as e:
                 logger.debug(f"Photon geocode pivot ({variant}): {e}")
-        
+
         # ------------------------------------------------------------------
-        # TIER 1B: LocationIQ Forward Geocoding (2 Rotating Free Keys = 10k/day)
+        # TIER 1B: LocationIQ Forward Geocoding
         # ------------------------------------------------------------------
         liq_key = locationiq_pool.next_key()
         if liq_key:
@@ -262,19 +311,14 @@ async def _pre_verify_physical_location(
                         for item in r_liq.json():
                             lat_f, lon_f = float(item["lat"]), float(item["lon"])
                             cc_item = (item.get("address", {}).get("country_code") or country_iso2 or "").upper() or None
-                            if _within_city(lat_f, lon_f):
-                                res_tuple = (round(lat_f, 6), round(lon_f, 6), cc_item)
-                                LOCATION_CACHE[cache_key] = res_tuple
-                                llm_router.set_cached(cache_key, list(res_tuple), ttl_seconds=2592000)
-                                logger.info(
-                                    f"📍 Physical Reality Locked: '{clean_q}' -> ({lat_f:.4f}, {lon_f:.4f}) via LocationIQ"
-                                )
-                                return res_tuple
+                            accepted = _record_or_accept(lat_f, lon_f, cc_item, "LocationIQ")
+                            if accepted:
+                                return accepted
                 except Exception as e:
                     logger.debug(f"LocationIQ geocode pivot ({variant}): {e}")
 
         # ------------------------------------------------------------------
-        # TIER 2: Esri ArcGIS World GeocodeServer (Fixed UnboundLocalError!)
+        # TIER 2: Esri ArcGIS World GeocodeServer
         # ------------------------------------------------------------------
         for variant in [full_q_cc, full_q, clean_q]:
             if not variant:
@@ -297,17 +341,19 @@ async def _pre_verify_physical_location(
                         loc = cand.get("location", {})
                         c_lat, c_lon = loc.get("y"), loc.get("x")
                         if c_lat is not None and c_lon is not None:
-                            lat_f, lon_f = float(c_lat), float(c_lon)
-                            if _within_city(lat_f, lon_f):
-                                res_tuple = (round(lat_f, 6), round(lon_f, 6), country_iso2)
-                                LOCATION_CACHE[cache_key] = res_tuple
-                                llm_router.set_cached(cache_key, list(res_tuple), ttl_seconds=2592000)
-                                logger.info(
-                                    f"📍 Physical Reality Locked: '{clean_q}' -> ({lat_f:.4f}, {lon_f:.4f}) via Esri ArcGIS"
-                                )
-                                return res_tuple
+                            accepted = _record_or_accept(float(c_lat), float(c_lon), country_iso2, "Esri ArcGIS")
+                            if accepted:
+                                return accepted
             except Exception as e:
                 logger.debug(f"ArcGIS geocode pivot ({variant}): {e}")
+
+        if best_distant_fallback is not None:
+            lat_f, lon_f, cc_val, _, src_name = best_distant_fallback
+            res_tuple = (lat_f, lon_f, cc_val)
+            LOCATION_CACHE[cache_key] = res_tuple
+            llm_router.set_cached(cache_key, list(res_tuple), ttl_seconds=2592000)
+            logger.info(f"📍 Physical Reality Locked (Extended Metro): '{clean_q}' -> ({lat_f:.4f}, {lon_f:.4f}) via {src_name}")
+            return res_tuple
 
         # ------------------------------------------------------------------
         # TIER 3: Open-Meteo Global GeoNames Spatial Database

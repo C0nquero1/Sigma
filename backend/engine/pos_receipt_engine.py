@@ -12,7 +12,7 @@ class RealLifePOSReceiptEngine:
     """
     Zero-Hardware Real-Life POS Receipt & Checkout Telemetry Engine (Zero Simulation / Zero Fake Math).
     Fuses strictly empirical checkout records:
-      1. Open Prices API (`/api/v1/locations/nearby` & `/api/v1/proofs?type=RECEIPT`):
+      1. Open Prices API (`/api/v1/proofs?type=RECEIPT`):
          Real photographed paper POS receipts (`receipt_price_total`, `receipt_price_count`).
       2. Google Maps Shopper-Reported Spend Midpoints & Recent Review Momentum (reuses cached payload).
       3. National Public Payment Switch Open Data (e.g., BCB Pix OData for Brazil).
@@ -31,26 +31,10 @@ class RealLifePOSReceiptEngine:
     ) -> Dict[str, Any]:
         c_up = currency.upper().strip()
         cc_up = (country_code or "").upper().strip()
-        nearby_location_ids: List[int] = []
 
-        # 1. Geospatial lookup for physical stores near (lat, lon) with community POS receipt uploads
-        try:
-            r_loc = await client.get(
-                f"{self.OPEN_PRICES_BASE}/locations/nearby",
-                params={"lat": round(lat, 5), "lon": round(lon, 5), "radius": 2500, "size": 10},
-                timeout=5.0,
-            )
-            if r_loc.status_code == 200:
-                for item in r_loc.json().get("items", []) or []:
-                    if item.get("id") and int(item.get("proof_count") or 0) > 0:
-                        nearby_location_ids.append(int(item["id"]))
-        except Exception as e:
-            logger.debug(f"Open Prices nearby locations pivot: {e}")
-
-        # 2. Pull verified RECEIPT proofs (prefer nearby stores; fall back to currency-matched country receipts)
         receipt_totals: List[float] = []
         receipt_item_counts: List[int] = []
-        scope_tag = "NONE"
+        scope_tag = f"NATIONAL_CURRENCY_RECEIPTS_{c_up}"
 
         try:
             query_params: Dict[str, Any] = {
@@ -59,12 +43,6 @@ class RealLifePOSReceiptEngine:
                 "size": 30,
                 "order_by": "-date",
             }
-            if nearby_location_ids:
-                query_params["location_id"] = nearby_location_ids[0]
-                scope_tag = "LOCAL_STORE_RECEIPTS_2.5KM"
-            else:
-                scope_tag = f"NATIONAL_CURRENCY_RECEIPTS_{c_up}"
-
             r_pr = await client.get(f"{self.OPEN_PRICES_BASE}/proofs", params=query_params, timeout=5.5)
             if r_pr.status_code == 200:
                 for pr in r_pr.json().get("items", []) or []:
@@ -87,7 +65,7 @@ class RealLifePOSReceiptEngine:
         med_items = round(sum(receipt_item_counts) / len(receipt_item_counts), 2) if receipt_item_counts else None
 
         return {
-            "nearby_receipt_stores": len(nearby_location_ids),
+            "nearby_receipt_stores": 0,
             "receipt_proofs_count": len(receipt_totals),
             "median_receipt_basket_local": med_total,
             "avg_items_per_receipt": med_items,
@@ -145,7 +123,7 @@ class RealLifePOSReceiptEngine:
         country_code: str,
         local_hour: int = 12,
     ) -> Dict[str, Any]:
-        ck = f"pos_emp_v1:{round(lat, 3)}:{round(lon, 3)}:{currency.upper()}:{venue_name.lower()[:30]}"
+        ck = f"pos_emp_v2:{round(lat, 3)}:{round(lon, 3)}:{currency.upper()}:{venue_name.lower()[:30]}"
         cached = llm_router.get_cached(ck)
         if isinstance(cached, dict):
             return cached

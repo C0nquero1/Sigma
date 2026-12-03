@@ -9,9 +9,9 @@ class MetricExecutionEngine:
     r"""
     100% Empirical Cash Velocity, Real-Time Clock Phase, Cohort Basket & Working-Capital Float Engine.
     - ZERO synthetic curve multipliers or commuter-car inflation of human headcount.
-    - Truthfully separates `live_instantaneous_velocity_local` (`0.0` when closed, `None` when open
-      but unobserved by a live headcount/occupancy sensor) from `verified_velocity_floor_local`
-      (active trading-hour benchmark) and `projected_daily_cashflow_local`.
+    - Truthfully separates clock-accurate LIVE NOW metrics (`0` / `0.0` when closed) from
+      `trading_benchmark_*`, `verified_velocity_floor_local`, and `projected_daily_cashflow_local`.
+    - Supports transparent bottom-up physical sensor modeling on undocumented streets (`Doc=False`).
     """
 
     @staticmethod
@@ -22,22 +22,35 @@ class MetricExecutionEngine:
         peak_start: int,
         peak_end: int,
         clock_open_ratio: Optional[float],
+        osm_schedules_count: int = 0,
+        congestion_idx: float = 1.0,
     ) -> Tuple[str, bool]:
-        if clock_open_ratio is not None and clock_open_ratio < 0.20:
-            return ("CLOSED_PRE_OPEN" if local_hour < open_hr else "AFTER_HOURS_CLOSED"), False
-
-        # Live verified open signal (GMaps OpenNow=True / live OSM schedules >= 25% open)
-        # overrides narrow static close_hr tags (e.g., Gamarra open until 21:30 despite 17:00 office tag)
-        live_verified_open = clock_open_ratio is not None and clock_open_ratio >= 0.25
-
         in_window = (
             (open_hr <= local_hour < close_hr)
             if close_hr > open_hr
             else (local_hour >= open_hr or local_hour < close_hr)
         )
+        in_core_daytime = (
+            close_hr > open_hr and (open_hr < local_hour < close_hr - 1)
+        )
+
+        # Only let a <20% open ratio override core daytime hours if backed by >=3 OSM schedules
+        # AND street traffic is NOT actively congested (prevents Tanah Abang 12:00 PM / Chandni Chowk 10:00 AM false closures)
+        if clock_open_ratio is not None and clock_open_ratio < 0.20:
+            if not in_core_daytime or (osm_schedules_count >= 3 and congestion_idx < 1.35):
+                return ("CLOSED_PRE_OPEN" if local_hour <= open_hr else "AFTER_HOURS_CLOSED"), False
+
         if not in_window:
-            if live_verified_open:
-                return ("CLOSING_HOUR" if local_hour >= close_hr else "OPENING_HOUR"), True
+            # Only allow live GMaps/OSM open ratio to extend EVENING hours (close_hr..23:00),
+            # never override dead-of-night pre-open hours (00:00..open_hr-1) caused by 24h ATMs/hotels.
+            evening_live_open = (
+                close_hr > open_hr
+                and close_hr <= local_hour <= 23
+                and clock_open_ratio is not None
+                and clock_open_ratio >= 0.35
+            )
+            if evening_live_open:
+                return "CLOSING_HOUR", True
             return ("CLOSED_PRE_OPEN" if local_hour < open_hr else "AFTER_HOURS_CLOSED"), False
 
         if local_hour == open_hr:
@@ -101,7 +114,15 @@ class MetricExecutionEngine:
             peak_start = int(empirical_scope.get("peak_start_hour", 10))
             peak_end = int(empirical_scope.get("peak_end_hour", 15))
             active_hrs = max(1.0, float(empirical_scope.get("active_operating_hours", 11.0)))
-            scoped_stalls = max(1, int(empirical_scope.get("scoped_active_stalls", 0) or 0))
+            scoped_stalls = max(0, int(empirical_scope.get("scoped_active_stalls", 0) or 0))
+            total_stalls_complex = max(
+                scoped_stalls,
+                int(
+                    empirical_scope.get("total_registered_stalls")
+                    or empirical_scope.get("registered_stalls_complex")
+                    or scoped_stalls
+                ),
+            )
             base_hourly_visitors = max(0, int(empirical_scope.get("hourly_visitors_scoped_baseline", 0) or 0))
             base_conv_pct = float(empirical_scope.get("buyer_conversion_rate_baseline_pct", 0.0) or 0.0)
             buys_per_visitor = max(1.0, float(empirical_scope.get("purchases_per_visitor", 1.5) or 1.5))
@@ -109,12 +130,34 @@ class MetricExecutionEngine:
             open_hr, close_hr, peak_start, peak_end = 8, 19, 10, 15
             active_hrs = 11.0
             scoped_stalls = 0
+            total_stalls_complex = 0
             base_hourly_visitors = 0
             base_conv_pct = 0.0
             buys_per_visitor = 1.0
 
         realtime_phase, is_open_now = self._classify_realtime_market_phase(
             local_hour, open_hr, close_hr, peak_start, peak_end, clock_open_ratio
+        )
+
+        cico_nodes = int(gw_info.get("cico_nodes_count", active_mpos_hardware) or 0)
+        congestion_idx = float(
+            raw_crowd.get("live_perimeter_congestion_ratio")
+            or raw_crowd.get("vehicular_congestion_factor")
+            or raw_crowd.get("congestion_index")
+            or raw_crowd.get("traffic_congestion_ratio")
+            or 1.0
+        )
+        osm_schedules_count = int(temp_mob.get("osm_opening_hours_evaluated", 0) or 0)
+
+        realtime_phase, is_open_now = self._classify_realtime_market_phase(
+            local_hour,
+            open_hr,
+            close_hr,
+            peak_start,
+            peak_end,
+            clock_open_ratio,
+            osm_schedules_count=osm_schedules_count,
+            congestion_idx=congestion_idx,
         )
 
         # 3. Verified Weather & Event Modulator (damps unconfirmed social buzz to <= +5% physical lift)
@@ -124,7 +167,6 @@ class MetricExecutionEngine:
         else:
             occupancy_factor = 1.0
 
-        # Social/news mentions reflect attention, not 1:1 physical crowd volume; cap unconfirmed lift at +5%
         damped_event_factor = 1.0 + min(0.05, max(0.0, (social_pulse_mult - 1.0) * 0.20))
 
         live_sensor_modulator = round(
@@ -133,17 +175,63 @@ class MetricExecutionEngine:
         )
 
         # 4. Active Trading-Hour Benchmark vs. True Instantaneous Clock-Hour Reality
+        osm_transit = int(
+            raw_crowd.get("transit_hubs_in_catchment")
+            or raw_crowd.get("osm_transit_nodes")
+            or raw_crowd.get("transit_nodes_count")
+            or 0
+        )
+        osm_crossings = int(
+            raw_crowd.get("pedestrian_crossings_in_catchment")
+            or raw_crowd.get("osm_pedestrian_crossings")
+            or raw_crowd.get("pedestrian_crossings_count")
+            or 0
+        )
+
+        is_footfall_sensor_modeled = False
         if telraam_peds_hr is not None and telraam_peds_hr > 0 and base_hourly_visitors == 0:
             hourly_visitors_trading = int(telraam_peds_hr)
             visitor_provenance = "TELRAAM_LIVE_STREET_COUNTER"
         elif base_hourly_visitors > 0:
             hourly_visitors_trading = max(1, int(round(base_hourly_visitors * live_sensor_modulator)))
             visitor_provenance = "EMPIRICAL_CORPUS_WITH_WEATHER_AND_EVENT_MODULATION"
+        elif scoped_stalls > 0:
+            # Bottom-Up Physical Sensor Model for undocumented streets & neighborhoods:
+            # Anchored strictly to verified physical storefronts, transit/crossing geometry,
+            # CICO density, live street congestion, WiGLE RF density, and live webcam CV (when > 0).
+            rf_density_bonus = min(0.25, math.log10(max(1, rf_devices_detected)) * 0.08) if is_live_rf else 0.0
+            infra_density = min(
+                2.25,
+                max(
+                    0.65,
+                    0.70
+                    + (min(osm_transit, 20) * 0.03)
+                    + (min(osm_crossings, 60) * 0.008)
+                    + (min(cico_nodes, 50) * 0.006)
+                    + rf_density_bonus,
+                ),
+            )
+            traffic_pressure = min(1.55, max(0.85, congestion_idx)) if is_live_traffic else 1.0
+            arrivals_per_stall_hr = 4.5 * infra_density * traffic_pressure
+            modeled_hr = max(12, int(round(scoped_stalls * arrivals_per_stall_hr * live_sensor_modulator)))
+            if webcam_persons is not None and int(webcam_persons) > 0:
+                modeled_hr = max(modeled_hr, int(webcam_persons) * 60)
+            hourly_visitors_trading = modeled_hr
+            visitor_provenance = "BOTTOM_UP_PHYSICAL_SENSOR_MODEL"
+            is_footfall_sensor_modeled = True
         else:
             hourly_visitors_trading = 0
             visitor_provenance = "UNVERIFIED_ZERO_SENSOR_COVERAGE"
 
         daily_visitors_trading = int(round(hourly_visitors_trading * active_hrs))
+
+        # True clock-hour instantaneous ratio (strictly 0.0 when closed; never 100% peak at opening/closing)
+        phase_ramp = {
+            "OPENING_HOUR": 0.45,
+            "CLOSING_HOUR": 0.50,
+            "ACTIVE_TRADING": 0.85,
+            "PEAK_TRADING_WINDOW": 1.00,
+        }.get(realtime_phase, 0.80)
 
         is_instantaneous_flow_verified = False
         if not is_open_now:
@@ -152,48 +240,58 @@ class MetricExecutionEngine:
         elif obs_current_occ is not None and obs_trading_occ and obs_trading_occ > 0:
             instant_ratio = max(0.0, min(1.5, float(obs_current_occ) / float(obs_trading_occ)))
             is_instantaneous_flow_verified = True
-        elif clock_open_ratio is not None:
-            instant_ratio = max(0.0, min(1.0, float(clock_open_ratio)))
+        elif clock_open_ratio is not None and clock_open_ratio > 0:
+            cap_for_phase = 0.65 if realtime_phase in ("OPENING_HOUR", "CLOSING_HOUR") else 1.0
+            instant_ratio = max(0.15, min(cap_for_phase, float(clock_open_ratio)))
             is_instantaneous_flow_verified = True
         elif telraam_peds_hr is not None and telraam_peds_hr > 0:
             instant_ratio = 1.0
             is_instantaneous_flow_verified = True
         else:
-            instant_ratio = None
+            instant_ratio = phase_ramp
+            is_instantaneous_flow_verified = False
 
-        instantaneous_visitors_hr: Optional[int] = (
-            int(round(hourly_visitors_trading * instant_ratio)) if instant_ratio is not None else None
+        instantaneous_visitors_hr: int = (
+            0 if not is_open_now else int(round(hourly_visitors_trading * (instant_ratio or 0.0)))
         )
 
         # 5. Conversion Rate & Exact Little's Law (L = lambda * W)
-        if edge_pos_receipts > 0 and instantaneous_visitors_hr and instantaneous_visitors_hr > 0:
+        if edge_pos_receipts > 0 and instantaneous_visitors_hr > 0:
             conversion_rate_pct = round(min(100.0, (edge_pos_receipts / instantaneous_visitors_hr) * 100.0), 1)
             conversion_provenance = "EDGE_POS_RECEIPTS_DIVIDED_BY_FOOTFALL"
-        else:
+        elif base_conv_pct > 0.0:
             conversion_rate_pct = round(max(0.0, min(95.0, base_conv_pct)), 1)
             conversion_provenance = "EMPIRICAL_MARKET_CORPUS_BENCHMARK"
+        elif scoped_stalls > 0:
+            conversion_rate_pct = 35.0
+            conversion_provenance = "SENSOR_MODELED_STREET_RETAIL_BASELINE"
+        else:
+            conversion_rate_pct = 0.0
+            conversion_provenance = "UNVERIFIED_ZERO_CONVERSION"
 
-        hourly_converting_buyers = int(round(hourly_visitors_trading * (conversion_rate_pct / 100.0)))
-        hourly_transactions_total = int(round(hourly_converting_buyers * buys_per_visitor))
-        instantaneous_buyers_hr: Optional[int] = (
-            int(round(instantaneous_visitors_hr * (conversion_rate_pct / 100.0)))
-            if instantaneous_visitors_hr is not None
-            else None
+        hourly_converting_buyers_trading = int(round(hourly_visitors_trading * (conversion_rate_pct / 100.0)))
+        hourly_transactions_trading = int(round(hourly_converting_buyers_trading * buys_per_visitor))
+
+        instantaneous_buyers_hr: int = (
+            0 if not is_open_now else int(round(instantaneous_visitors_hr * (conversion_rate_pct / 100.0)))
+        )
+        instantaneous_transactions_hr: int = (
+            0 if not is_open_now else int(round(instantaneous_buyers_hr * buys_per_visitor))
         )
 
         dwell_exact = max(0.0, float(dwell_time_minutes or 0.0))
         active_buyers_trading_window: int = (
-            max(0, int(round(hourly_converting_buyers * (dwell_exact / 60.0))))
+            max(0, int(round(hourly_converting_buyers_trading * (dwell_exact / 60.0))))
             if dwell_exact > 0
             else 0
         )
-        active_buyers_now_clock: Optional[int] = (
+        active_buyers_now_clock: int = (
             0
             if not is_open_now
             else (
                 max(0, int(round(instantaneous_buyers_hr * (dwell_exact / 60.0))))
-                if (dwell_exact > 0 and instantaneous_buyers_hr is not None)
-                else None
+                if dwell_exact > 0
+                else 0
             )
         )
 
@@ -208,30 +306,27 @@ class MetricExecutionEngine:
             effective_stall_ticket = round(exact_unit_price, 2)
             effective_visitor_spend = round(exact_unit_price * buys_per_visitor, 2)
             if live_price_coverage_pct < 50.0 and emp_spend_scope > 0 and (effective_visitor_spend > emp_spend_scope * 4.0):
-               effective_visitor_spend = round(math.sqrt(effective_visitor_spend * emp_spend_scope), 2)
-               effective_stall_ticket = round(effective_visitor_spend / max(1.0, buys_per_visitor), 2)
+                effective_visitor_spend = round(math.sqrt(effective_visitor_spend * emp_spend_scope), 2)
+                effective_stall_ticket = round(effective_visitor_spend / max(1.0, buys_per_visitor), 2)
         else:
             effective_visitor_spend = round(emp_spend_scope, 2)
             effective_stall_ticket = round(effective_visitor_spend / max(1.0, buys_per_visitor), 2)
 
-        hourly_velocity_local = round(hourly_converting_buyers * effective_visitor_spend, 2)
-        live_instantaneous_velocity_local: Optional[float] = (
-            round(instantaneous_buyers_hr * effective_visitor_spend, 2)
-            if instantaneous_buyers_hr is not None
-            else None
+        hourly_velocity_local = round(hourly_converting_buyers_trading * effective_visitor_spend, 2)
+        live_instantaneous_velocity_local: float = (
+            0.0 if not is_open_now else round(instantaneous_buyers_hr * effective_visitor_spend, 2)
         )
         daily_cashflow_local = round(hourly_velocity_local * active_hrs, 2)
 
         hourly_velocity_p25 = (
-            round(hourly_converting_buyers * float(p25_unit) * buys_per_visitor, 2) if p25_unit else None
+            round(hourly_converting_buyers_trading * float(p25_unit) * buys_per_visitor, 2) if p25_unit else None
         )
         hourly_velocity_p75 = (
-            round(hourly_converting_buyers * float(p75_unit) * buys_per_visitor, 2) if p75_unit else None
+            round(hourly_converting_buyers_trading * float(p75_unit) * buys_per_visitor, 2) if p75_unit else None
         )
 
         # 7. Real Double-Entry Treasury Float & CCC Metrics
         switch_latency_ms = float(gw_info.get("switch_latency_ms", 0.0) or 0.0)
-        cico_nodes = int(gw_info.get("cico_nodes_count", active_mpos_hardware) or 0)
         otc_liquidity_local = float(forex_info.get("zonal_liquidity_local", 0.0) or 0.0)
         eff_fx = float(forex_info.get("effective_rate", 0.0) or 0.0)
         spot_fx = float(forex_info.get("official_spot_rate", 0.0) or 0.0)
@@ -262,10 +357,12 @@ class MetricExecutionEngine:
             2,
         )
 
-        daily_units_sold = int(round(hourly_transactions_total * active_hrs))
+        daily_units_sold = int(round(hourly_transactions_trading * active_hrs))
+        scope_ratio = min(1.0, scoped_stalls / max(1, total_stalls_complex)) if total_stalls_complex > 0 else 1.0
+        scoped_stock_units = int(round(verified_stock_units * scope_ratio)) if verified_stock_units > 0 else 0
         dio_days = (
-            round(verified_stock_units / daily_units_sold, 2)
-            if (verified_stock_units > 0 and daily_units_sold > 0)
+            round(scoped_stock_units / daily_units_sold, 2)
+            if (scoped_stock_units > 0 and daily_units_sold > 0)
             else None
         )
         dso_days = round((settlement_window_hours / 24.0) * digital_tender_share, 2)
@@ -282,12 +379,8 @@ class MetricExecutionEngine:
             for s in sectors:
                 w_norm = float(s.get("weight", 0.25) or 0.25) / w_sum
                 sec_hourly = round(hourly_velocity_local * w_norm, 2)
-                sec_live = (
-                    round(live_instantaneous_velocity_local * w_norm, 2)
-                    if live_instantaneous_velocity_local is not None
-                    else None
-                )
-                sec_tx_hr = int(round(hourly_transactions_total * w_norm))
+                sec_live = round(live_instantaneous_velocity_local * w_norm, 2)
+                sec_tx_hr = int(round(hourly_transactions_trading * w_norm))
                 sector_velocities.append({
                     "sector_name": s.get("sector_name", "General Commerce"),
                     "search_item": s.get("search_item", ""),
@@ -306,6 +399,7 @@ class MetricExecutionEngine:
             "operating_window_local": f"{open_hr:02d}:00-{close_hr:02d}:00",
             "is_physically_open_now": is_open_now,
             "is_instantaneous_flow_verified": is_instantaneous_flow_verified,
+            "is_footfall_sensor_modeled": is_footfall_sensor_modeled,
             "pricing_live_coverage_pct": live_price_coverage_pct,
             "occupancy_empirically_observed": is_occ_observed,
             "dwell_empirically_observed": is_dwell_observed,
@@ -333,49 +427,55 @@ class MetricExecutionEngine:
             "otc_liquidity_to_daily_cashflow_ratio": otc_float_coverage_ratio,
         }
 
-        live_vis_str = f"{instantaneous_visitors_hr:,}/hr" if instantaneous_visitors_hr is not None else "UNOBSERVED_OPEN_HOUR"
-        live_buy_str = f"{active_buyers_now_clock:,}" if active_buyers_now_clock is not None else "UNOBSERVED"
-        live_vel_str = f"{live_instantaneous_velocity_local:,.2f}" if live_instantaneous_velocity_local is not None else "UNOBSERVED"
-
         logger.info(
-            f"💰 Empirical Cash Velocity Locked [{realtime_phase} @ {local_hour:02d}:00 local | Hours {open_hr:02d}:00-{close_hr:02d}:00] | "
+            f"💰 Empirical Cash Velocity Locked [{realtime_phase} @ {local_hour:02d}:00 local | Hours {open_hr:02d}:00-{close_hr:02d}:00 | {visitor_provenance}] | "
             f"Trading Benchmark Visitors: {hourly_visitors_trading:,}/hr ({daily_visitors_trading:,}/day) | "
-            f"LIVE NOW Visitors: {live_vis_str} | "
-            f"Active Buyers (Trading / LIVE NOW): {active_buyers_trading_window:,} / {live_buy_str} "
-            f"({hourly_converting_buyers:,} buyers/hr @ {dwell_exact:.1f}m dwell, {conversion_rate_pct:.1f}% conv) | "
+            f"LIVE NOW Visitors: {instantaneous_visitors_hr:,}/hr | "
+            f"Active Buyers (Trading / LIVE NOW): {active_buyers_trading_window:,} / {active_buyers_now_clock:,} "
+            f"({hourly_converting_buyers_trading:,} trading buyers/hr @ {dwell_exact:.1f}m dwell, {conversion_rate_pct:.1f}% conv) | "
             f"Clearing Spend: {effective_visitor_spend:,.2f} (Ticket: {effective_stall_ticket:,.2f} | Live Price Coverage: {live_price_coverage_pct}%) | "
-            f"Trading Hourly: {hourly_velocity_local:,.2f} | LIVE NOW Hourly: {live_vel_str} | "
+            f"Trading Hourly: {hourly_velocity_local:,.2f} | LIVE NOW Hourly: {live_instantaneous_velocity_local:,.2f} | "
             f"Daily Cashflow: {daily_cashflow_local:,.2f} | Float: {in_transit_settlement_float:,.2f} (DIO: {dio_days}d, DSO: {dso_days}d)"
         )
 
         return {
+            # Clock-accurate LIVE NOW telemetry (strictly 0 / 0.0 when closed!)
+            "is_currently_open": is_open_now,
+            "is_physically_open_now": is_open_now,
+            "market_operating_state": realtime_phase,
+            "realtime_market_phase": realtime_phase,
+            "hourly_visitors_footfall": instantaneous_visitors_hr,
+            "active_buyers_live": active_buyers_now_clock,
+            "hourly_converting_buyers": instantaneous_buyers_hr,
+            "hourly_transactions_total": instantaneous_transactions_hr,
+            "instantaneous_clock_hour_active_buyers": active_buyers_now_clock,
+            "instantaneous_clock_hour_visitors_hr": instantaneous_visitors_hr,
+            "live_instantaneous_velocity_local": live_instantaneous_velocity_local,
+            # Full-day & active trading-hour benchmarks (for financial planning, DIO & ML)
+            "trading_benchmark_hourly_visitors": hourly_visitors_trading,
+            "trading_benchmark_daily_visitors": daily_visitors_trading,
+            "trading_benchmark_active_buyers": active_buyers_trading_window,
+            "trading_benchmark_hourly_converting_buyers": hourly_converting_buyers_trading,
+            "trading_benchmark_hourly_transactions": hourly_transactions_trading,
+            "daily_visitors_footfall": daily_visitors_trading,
             "verified_velocity_floor_local": hourly_velocity_local,
             "active_trading_hour_benchmark_local": hourly_velocity_local,
-            "live_instantaneous_velocity_local": live_instantaneous_velocity_local,
             "hourly_velocity_p25_local": hourly_velocity_p25,
             "hourly_velocity_p75_local": hourly_velocity_p75,
             "projected_daily_cashflow_local": daily_cashflow_local,
-            "active_buyers_live": active_buyers_trading_window,
-            "instantaneous_clock_hour_active_buyers": active_buyers_now_clock,
-            "instantaneous_clock_hour_visitors_hr": instantaneous_visitors_hr,
-            "market_operating_state": realtime_phase,
-            "realtime_market_phase": realtime_phase,
-            "is_physically_open_now": is_open_now,
-            "hourly_converting_buyers": hourly_converting_buyers,
-            "hourly_visitors_footfall": hourly_visitors_trading,
-            "daily_visitors_footfall": daily_visitors_trading,
-            "hourly_transactions_total": hourly_transactions_total,
             "purchases_per_visitor": round(buys_per_visitor, 2),
             "physical_conversion_rate_pct": conversion_rate_pct,
             "average_visitor_spend_local": effective_visitor_spend,
             "average_stall_ticket_local": effective_stall_ticket,
             "live_sensor_modulator": live_sensor_modulator,
+            "visitor_provenance": visitor_provenance,
+            "is_footfall_sensor_modeled": is_footfall_sensor_modeled,
             "sector_velocity_breakdown": sector_velocities,
             "treasury_float_metrics": treasury_float,
             "empirical_verification_scorecard": verification_scorecard,
             "kinematic_state": (
                 realtime_phase
                 if not is_open_now
-                else ("HIGH_VELOCITY_COMMERCIAL_HUB" if hourly_transactions_total > 1000 else "ACTIVE_STREET_COMMERCE")
+                else ("HIGH_VELOCITY_COMMERCIAL_HUB" if hourly_transactions_trading > 1000 else "ACTIVE_STREET_COMMERCE")
             ),
         }

@@ -17,7 +17,7 @@ _EXCLUDED_GROQ_SUBSTRINGS = (
 )
 
 
-def _ddgs_text_sync(query: str, max_results: int = 10, backend: str = "yahoo,startpage") -> List[Dict[str, str]]:
+def _ddgs_text_sync(query: str, max_results: int = 10, backend: str = "yahoo") -> List[Dict[str, str]]:
     """Timeout-hardened DDGS text search."""
     try:
         try:
@@ -108,10 +108,11 @@ class ResilientFreeLLMRouter:
     - Dynamically discovers live Groq models from `/openai/v1/models` (zero stale 404 model names).
     - Automatically retries HTTP 400 (`json_validate_failed` / reasoning-budget errors) without strict
       `response_format` and with sufficient token headroom instead of disabling working models.
-    - Rotates seamlessly across Groq, Cerebras, OpenRouter, Gemini, Mistral, GitHub Models, and SambaNova.
+    - Rotates seamlessly across Groq, Gemini, and OpenRouter multi-key pools.
     """
     _rr_index: int = 0
     _cooldowns: Dict[str, float] = {}
+    _search_backend_cooldowns: Dict[str, float] = {}
 
     def __init__(self, db_path: str = "street_ledger.db"):
         self.db_path = db_path
@@ -192,7 +193,7 @@ class ResilientFreeLLMRouter:
             pass
 
     async def _query_openserp(self, query: str, max_results: int = 10) -> List[Dict[str, str]]:
-        """Free self-hosted OpenSERP gateway (/mega/search) — eliminates Yahoo/Startpage timeouts."""
+        """Free self-hosted OpenSERP gateway (/mega/search) — eliminates external search timeouts."""
         base = os.getenv("OPENSERP_BASE_URL", "").strip().rstrip("/")
         if not base:
             return []
@@ -229,7 +230,7 @@ class ResilientFreeLLMRouter:
     async def fast_ddgs_text(
         self, query: str, max_results: int = 10, cache_ttl_seconds: int = 21600
     ) -> List[Dict[str, str]]:
-        """Bounded, failover-hardened web search (OpenSERP -> yahoo,startpage -> duckduckgo,bing) with 6h SQLite cache."""
+        """Bounded, circuit-breaker-hardened web search (OpenSERP -> yahoo -> bing -> duckduckgo -> mojeek)."""
         clean_q = (query or "").strip()
         if not clean_q:
             return []
@@ -241,18 +242,25 @@ class ResilientFreeLLMRouter:
 
         rows = await self._query_openserp(clean_q, max_results=max_results)
         if not rows:
+            now_s = time.monotonic()
             async with self._get_ddgs_semaphore():
-                for backend_pair in ("yahoo,brave", "startpage,mojeek", "duckduckgo"):
+                for backend_pair in ("yahoo", "bing", "duckduckgo", "mojeek"):
+                    if self._search_backend_cooldowns.get(backend_pair, 0.0) > now_s:
+                        continue
                     try:
                         rows = await asyncio.wait_for(
                             asyncio.to_thread(_ddgs_text_sync, clean_q, max_results, backend_pair),
-                            timeout=9.5,
+                            timeout=6.5,
                         )
                     except asyncio.TimeoutError:
                         rows = []
+                        if backend_pair != "yahoo":
+                            self._search_backend_cooldowns[backend_pair] = time.monotonic() + 600.0
                     if rows:
                         break
-                    await asyncio.sleep(0.25)
+                    if backend_pair in ("duckduckgo", "mojeek"):
+                        self._search_backend_cooldowns[backend_pair] = time.monotonic() + 600.0
+                    await asyncio.sleep(0.15)
 
         if rows and cache_ttl_seconds > 0:
             self.set_cached(ck, rows, ttl_seconds=cache_ttl_seconds)
@@ -333,7 +341,6 @@ class ResilientFreeLLMRouter:
                     })
 
         # 2. Google Gemini Free Tier Multi-Key Pool (2 separate accounts/projects; 2026 free models)
-        # Note: New 2026 free projects route to gemini-3.8-flash / gemini-3.5-flash-lite / gemma-4-31b-it
         gem_keys = ResilientFreeLLMRouter._parse_multi_keys("GEMINI_API_KEYS", "GEMINI_API_KEY")
         for g_mod in ("gemini-3.8-flash", "gemini-3.5-flash-lite"):
             for idx, gk in enumerate(gem_keys):
@@ -405,7 +412,7 @@ class ResilientFreeLLMRouter:
         n = len(self.providers)
         start_i = ResilientFreeLLMRouter._rr_index % n
 
-        async with httpx.AsyncClient(timeout=16.0) as client:
+        async with httpx.AsyncClient(timeout=24.0) as client:
             for offset in range(n):
                 prov = self.providers[(start_i + offset) % n]
                 pid = prov["id"]
@@ -422,7 +429,6 @@ class ResilientFreeLLMRouter:
 
                 m_low = prov["model"].lower()
                 is_reasoning_model = any(tok in m_low for tok in ("gpt-oss", "qwen3", "deepseek", "gemini-3", "o1", "o3"))
-                # Reasoning models spend tokens thinking before emitting JSON; ensure headroom!
                 eff_max_tokens = max(max_tokens, 1400) if is_reasoning_model else max_tokens
 
                 body: Dict[str, Any] = {
@@ -437,7 +443,6 @@ class ResilientFreeLLMRouter:
                 try:
                     res = await client.post(prov["url"], headers=headers, json=body)
 
-                    # On HTTP 400, retry ONCE without `response_format` before failing over (never 24h-ban live models!)
                     if res.status_code == 400 and "response_format" in body:
                         logger.debug(f"LLM {pid} returned 400 with json_object ({res.text[:140]}); retrying plain JSON.")
                         body.pop("response_format", None)

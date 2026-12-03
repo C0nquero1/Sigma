@@ -15,6 +15,11 @@ GOOGLE_CONSENT_COOKIES = {
     "CONSENT": "PENDING+987",
 }
 
+_NON_RETAIL_SCHEDULE_AMENITIES = {
+    "bank", "atm", "bureau_de_change", "money_transfer", "fuel",
+    "hospital", "clinic", "police", "parking", "toilets", "bus_station",
+}
+
 
 def _haversine_meters(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     r = 6371000.0
@@ -170,7 +175,7 @@ class LiveInfrastructureEngine:
     Divides spatial workload so each source runs only what it executes fastest and most reliably:
       1. Overture Maps Official PyArrow Reader: 3D Building Polygons (`num_floors`, `height`, area) + Informal Places.
       2. LocationIQ Nearby API (4-Key Rotating Pool = 20,000 req/day): Reliable OSM shops, markets, banks/ATMs & transit.
-      3. Lightweight Overpass (`out center tags`, zero heavy polygon `out geom`): `opening_hours`, cameras, crossings.
+      3. Lightweight Overpass (`out center tags`, zero heavy polygon `out geom`): retail `opening_hours`, cameras, crossings.
       4. Esri ArcGIS World GeocodeServer + Photon Komoot + Nominatim Reverse (with automatic retry).
       5. Google Maps Direct PB-Stream (SOCS consent cookies) + Wikimedia Geosearch.
     """
@@ -225,7 +230,6 @@ class LiveInfrastructureEngine:
         ):
             return cached_ov
 
-        # Prevents concurrent S3 parquet footer scans from choking local bandwidth and starving FX/Weather APIs
         if os.getenv("ENABLE_OVERTURE_S3", "false").lower() != "true":
             return {}
 
@@ -258,8 +262,8 @@ class LiveInfrastructureEngine:
         self, lat: float, lon: float
     ) -> Dict[str, Any]:
         """
-        Queries LocationIQ Nearby Places API (`us1.locationiq.com/v1/nearby.php`) across your 4 rotating keys
-        (20,000 req/day combined) for real OSM shops, markets, banks/ATMs, and transit hubs. Cached 7 days.
+        Queries LocationIQ Nearby Places API (`us1.locationiq.com/v1/nearby.php`) across your rotating keys
+        for real OSM shops, markets, banks/ATMs, and transit hubs. Cached 7 days.
         """
         empty = {"shops": [], "cico": [], "transit_count": 0, "venue_names": []}
         ck = f"liq_nearby_v1:{round(lat, 4)}:{round(lon, 4)}"
@@ -348,21 +352,21 @@ class LiveInfrastructureEngine:
             )
         return out
 
-    def _build_overpass_endpoints(self) -> List[Tuple[str, str]]:
-        """Returns ordered `(display_name, url)` list without ever logging secret API keys."""
-        endpoints: List[Tuple[str, str]] = []
+    def _build_overpass_endpoints(self) -> List[Tuple[str, str, Optional[Any], Optional[str]]]:
+        """Returns ordered `(display_name, url, pool_ref, key_used)` without ever logging secret API keys."""
+        endpoints: List[Tuple[str, str, Optional[Any], Optional[str]]] = []
         ovp_key = overpass_ch_pool.next_key()
         if ovp_key:
-            endpoints.append(("overpass.ch", f"https://api.overpass.ch/v1/{ovp_key}/cpp/interpreter"))
+            endpoints.append(("overpass.ch", f"https://api.overpass.ch/v1/{ovp_key}/cpp/interpreter", overpass_ch_pool, ovp_key))
         ng_key = nextgis_pool.next_key()
         if ng_key:
-            endpoints.append(("overpass.nextgis.com", f"https://overpass.nextgis.com/{ng_key}/api/interpreter"))
+            endpoints.append(("overpass.nextgis.com", f"https://overpass.nextgis.com/{ng_key}/api/interpreter", nextgis_pool, ng_key))
         for m in self.OVERPASS_MIRRORS:
-            endpoints.append((m, m))
+            endpoints.append((m, m, None, None))
         return endpoints
 
     async def _fetch_coalesced_overpass(self, lat: float, lon: float) -> Dict[str, Any]:
-        osm_cache_key = f"osm_meta_v4:{round(lat, 4)}:{round(lon, 4)}"
+        osm_cache_key = f"osm_meta_v5:{round(lat, 4)}:{round(lon, 4)}"
         cached_osm = llm_router.get_cached(osm_cache_key)
         if isinstance(cached_osm, dict) and (
             cached_osm.get("osm_shops_count", 0) > 0
@@ -387,7 +391,7 @@ class LiveInfrastructureEngine:
         els: Optional[List[Dict[str, Any]]] = None
         async with llm_router.get_overpass_semaphore():
             async with httpx.AsyncClient(timeout=12.0, headers=self.headers) as client:
-                for label, mirror_url in self._build_overpass_endpoints():
+                for label, mirror_url, pool_ref, key_used in self._build_overpass_endpoints():
                     try:
                         res = await client.post(mirror_url, data={"data": q_light})
                         if res.status_code == 200:
@@ -395,8 +399,10 @@ class LiveInfrastructureEngine:
                             if isinstance(cand, list):
                                 els = cand
                                 break
-                        elif res.status_code == 429:
-                            logger.warning(f"⚡ Overpass mirror {label} rate-limited (429); pivoting.")
+                        elif res.status_code in (401, 403, 429):
+                            if pool_ref is not None and key_used:
+                                pool_ref.mark_cooldown(key_used, 900.0 if res.status_code != 429 else 120.0)
+                            logger.warning(f"⚡ Overpass mirror {label} returned HTTP {res.status_code}; pivoting.")
                         else:
                             logger.warning(f"⚡ Overpass mirror {label} returned HTTP {res.status_code}")
                     except Exception as e:
@@ -442,8 +448,15 @@ class LiveInfrastructureEngine:
             el_lat = el.get("lat") if el.get("lat") is not None else center.get("lat")
             el_lon = el.get("lon") if el.get("lon") is not None else center.get("lon")
 
+            # Exclude non-retail 24/7 utilities (ATMs, banks, hospitals, parking) from retail opening_hours
             oh = str(tags.get("opening_hours") or "").strip()
-            if oh and len(oh) <= 80 and oh not in opening_hours_list:
+            if (
+                oh
+                and len(oh) <= 80
+                and amenity not in _NON_RETAIL_SCHEDULE_AMENITIES
+                and (shop or amenity in ("marketplace", "restaurant", "cafe", "pharmacy"))
+                and oh not in opening_hours_list
+            ):
                 opening_hours_list.append(oh)
 
             webcam = str(tags.get("contact:webcam") or tags.get("url:webcam") or "").strip()
@@ -684,7 +697,6 @@ class LiveInfrastructureEngine:
                     "display_name": nom_data.get("display_name", ""),
                 }
 
-            # Fallback reverse geocode via LocationIQ if Nominatim timed out
             if not loc_meta.get("city"):
                 liq_key = locationiq_pool.next_key()
                 if liq_key:

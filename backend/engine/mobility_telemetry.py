@@ -4,6 +4,7 @@ import io
 import math
 import time
 import json
+import base64
 import httpx
 import logging
 import asyncio
@@ -16,6 +17,9 @@ from engine.llm_router import llm_router, wigle_pool, mapbox_pool
 logger = logging.getLogger("StreetAI.Mobility")
 
 _CV2_MISSING_WARNED: bool = False
+_YOLO_MODEL_INSTANCE: Any = None
+_YOLO_LOAD_ATTEMPTED: bool = False
+_WIGLE_UNREACHABLE_UNTIL: float = 0.0
 
 
 def _haversine_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
@@ -24,11 +28,6 @@ def _haversine_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     dp, dl = math.radians(lat2 - lat1), math.radians(lon2 - lon1)
     a = math.sin(dp / 2.0) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2.0) ** 2
     return 2.0 * r * math.asin(min(1.0, math.sqrt(a)))
-
-
-_CV2_MISSING_WARNED: bool = False
-_YOLO_MODEL_INSTANCE: Any = None
-_YOLO_LOAD_ATTEMPTED: bool = False
 
 
 def _get_yolo_model() -> Any:
@@ -227,7 +226,7 @@ class LiveMobilityTelemetry:
       1. TomTom Zoom-13 4-Gate JSON Flow + TomTom Incident Details API v5 (zero-403 Waze replacement).
       2. Mapbox Tilequery `mapbox.mapbox-traffic-v1` (auto-activates if MAPBOX_ACCESS_TOKEN(S) present).
       3. FOSSGIS OpenStreetMap Foot Routing (`routed-foot`) + Car Routing.
-      4. 4-Account Rotating WiGLE RF Pool (`WIGLE_API_TOKENS`) + Redis Edge RF Probes.
+      4. 4-Account Rotating WiGLE RF Pool (`WIGLE_API_TOKENS`) with IPv4 socket + circuit breaker + Redis Edge RF Probes.
       5. Windy Webcams API v3 (`x-windy-api-key`, fresh 10m preview token) + OpenCV HOG / YOLOv8.
       6. GBFS Docked + Free-Floating Micromobility (`station_status` + `free_bike_status`).
       7. Keyless OSM Public GPS Traces (`api.openstreetmap.org/api/0.6/trackpoints`, 7d cached).
@@ -710,6 +709,7 @@ class LiveMobilityTelemetry:
     async def _intercept_real_rf_and_edge_probes(
         self, lat: float, lon: float, client: httpx.AsyncClient, cell_id: Optional[str] = None
     ) -> Dict[str, Any]:
+        global _WIGLE_UNREACHABLE_UNTIL
         wigle_bssids = 0
         edge_probes = 0
 
@@ -721,11 +721,11 @@ class LiveMobilityTelemetry:
             except Exception:
                 pass
 
-        wigle_ck = f"wigle_rf_v2:{round(lat, 4)}:{round(lon, 4)}"
+        wigle_ck = f"wigle_rf_v3:{round(lat, 4)}:{round(lon, 4)}"
         cached_w = llm_router.get_cached(wigle_ck)
         if isinstance(cached_w, (int, float)) and int(cached_w) > 0:
             wigle_bssids = int(cached_w)
-        elif wigle_pool.count > 0:
+        elif wigle_pool.count > 0 and time.monotonic() >= _WIGLE_UNREACHABLE_UNTIL:
             delta = 0.0022
             params = {
                 "latrange1": round(lat - delta, 6),
@@ -735,33 +735,53 @@ class LiveMobilityTelemetry:
                 "lastupdt": "20240101000000",
                 "freenet": "false",
                 "paynet": "false",
+                "resultsPerPage": 1,
             }
-            for _ in range(wigle_pool.count):
-                token = wigle_pool.next_key()
-                if not token:
-                    break
-                auth_header = token if token.lower().startswith("basic ") else f"Basic {token}"
-                try:
-                    res = await client.get(
-                        "https://api.wigle.net/api/v2/network/search",
-                        params=params,
-                        headers={"Authorization": auth_header, "Accept": "application/json"},
-                        timeout=5.5,
-                    )
-                    if res.status_code in (401, 402, 429):
-                        wigle_pool.mark_cooldown(token, 3600.0)
-                        logger.info(f"⚡ WiGLE key hit HTTP {res.status_code}; rotating to next account key.")
-                        continue
-                    if res.status_code == 200:
-                        data = res.json()
-                        if data.get("success") is True:
-                            wigle_bssids = int(data.get("totalResults", 0) or 0)
-                            if wigle_bssids > 0:
-                                llm_router.set_cached(wigle_ck, wigle_bssids, ttl_seconds=86400)
-                            logger.info(f"📡 WiGLE RF Survey Locked ({lat:.4f},{lon:.4f}): {wigle_bssids} commercial BSSIDs.")
+            # Force IPv4 socket binding to prevent Windows/VPN IPv6 ConnectTimeout hangs
+            ipv4_transport = httpx.AsyncHTTPTransport(local_address="0.0.0.0")
+            async with httpx.AsyncClient(
+                transport=ipv4_transport,
+                timeout=httpx.Timeout(12.0, connect=4.5),
+            ) as wigle_client:
+                for _ in range(wigle_pool.count):
+                    raw_token = (wigle_pool.next_key() or "").strip().strip('"').strip("'")
+                    if not raw_token:
+                        break
+                    tok_body = raw_token[6:].strip() if raw_token.lower().startswith("basic ") else raw_token
+                    if ":" in tok_body:
+                        tok_body = base64.b64encode(tok_body.encode("utf-8")).decode("ascii")
+                    auth_header = f"Basic {tok_body}"
+                    try:
+                        res = await wigle_client.get(
+                            "https://api.wigle.net/api/v2/network/search",
+                            params=params,
+                            headers={"Authorization": auth_header, "Accept": "application/json"},
+                        )
+                        if res.status_code in (401, 402, 429):
+                            wigle_pool.mark_cooldown(raw_token, 3600.0)
+                            logger.warning(f"⚡ WiGLE key hit HTTP {res.status_code}; rotating to next account key.")
+                            continue
+                        if res.status_code == 200:
+                            data = res.json()
+                            if data.get("success") is True:
+                                wigle_bssids = int(data.get("totalResults", 0) or 0)
+                                if wigle_bssids > 0:
+                                    llm_router.set_cached(wigle_ck, wigle_bssids, ttl_seconds=86400)
+                                logger.info(
+                                    f"📡 WiGLE RF Survey Locked ({lat:.4f},{lon:.4f}): {wigle_bssids} commercial BSSIDs."
+                                )
+                                break
+                            logger.warning(f"⚠️ WiGLE returned success=False: {data.get('message')}")
                             break
-                except Exception as e:
-                    logger.debug(f"WiGLE RF pivot: {e}")
+                    except (httpx.ConnectTimeout, httpx.ConnectError) as e:
+                        _WIGLE_UNREACHABLE_UNTIL = time.monotonic() + 300.0
+                        logger.warning(
+                            f"⚠️ WiGLE host unreachable ({type(e).__name__}); pausing WiGLE probes for 5m."
+                        )
+                        break
+                    except Exception as e:
+                        logger.warning(f"⚠️ WiGLE RF request failed ({lat:.4f},{lon:.4f}): {type(e).__name__}: {e}")
+                        break
 
         total_rf = edge_probes if edge_probes > 0 else wigle_bssids
         return {
@@ -784,7 +804,7 @@ class LiveMobilityTelemetry:
 
         if self.tomtom_key:
             d_ring = 0.0024
-            probe_points = [(lat, lon), (lat + d_ring, lon), (lat - d_ring, lon), (lat, lon + d_ring)]
+            probe_points = [(lat, lon), (lat + d_ring, lon)]
             try:
                 r_near = await client.get(f"{self.osrm_fallback_car}/nearest/v1/driving/{lon},{lat}", params={"number": 1})
                 if r_near.status_code == 200:
@@ -794,6 +814,28 @@ class LiveMobilityTelemetry:
                         probe_points[0] = (float(n_lat), float(n_lon))
             except Exception:
                 pass
+
+            # Probe snapped road center FIRST: if TomTom returns 400 (unsupported region), skip offset gate immediately (-75% quota burn)
+            try:
+                p0_lat, p0_lon = probe_points[0]
+                res0 = await client.get(self.tomtom_base, params={"key": self.tomtom_key, "point": f"{p0_lat:.6f},{p0_lon:.6f}"})
+                if res0.status_code == 200:
+                    for res in [
+                        res0,
+                        await client.get(
+                            self.tomtom_base,
+                            params={"key": self.tomtom_key, "point": f"{probe_points[1][0]:.6f},{probe_points[1][1]:.6f}"},
+                        ),
+                    ]:
+                        if isinstance(res, httpx.Response) and res.status_code == 200:
+                            flow = res.json().get("flowSegmentData", {})
+                            curr_s = float(flow.get("currentSpeed") or 0.0)
+                            free_s = float(flow.get("freeFlowSpeed") or 0.0)
+                            if curr_s > 0 and free_s > 0:
+                                cong = round(max(0.75, min(3.50, free_s / max(3.0, curr_s))), 3)
+                                valid_flows.append((curr_s, free_s, cong))
+            except Exception as e:
+                logger.debug(f"TomTom 2-gate flow probe pivot: {e}")
 
             responses = await asyncio.gather(
                 *[client.get(self.tomtom_base, params={"key": self.tomtom_key, "point": f"{p_lat:.6f},{p_lon:.6f}"}) for p_lat, p_lon in probe_points],

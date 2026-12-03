@@ -35,12 +35,37 @@ _NON_COMMERCE_HOST_SUBSTRINGS = (
     "imdb.com", "fandom.com", "medium.com", "github.com",
 )
 
+_US_ONLY_COMMERCE_DOMAINS = (
+    "us.vestiairecollective.com", "vlonelive.com", "amazon.com", "ebay.com",
+    "etsy.com", "walmart.com", "target.com", "familydollar.com",
+    "bestbuy.com", "homedepot.com", "lowes.com", "macys.com", "nordstrom.com",
+)
+
+_DOLLAR_NON_USD_CURRENCIES = {
+    "ARS", "MXN", "CLP", "COP", "CAD", "AUD", "NZD", "SGD", "HKD", "TWD", "UYU",
+}
+
+_LOCAL_DOLLAR_MARKERS: Dict[str, Tuple[str, ...]] = {
+    "ARS": ("ars", "ar$", "$ar", "pesos argentinos", ".com.ar", ".ar/"),
+    "MXN": ("mxn", "mx$", "$mx", "pesos mexicanos", ".com.mx", ".mx/"),
+    "CLP": ("clp", "cl$", "$cl", "pesos chilenos", ".cl/"),
+    "COP": ("cop", "col$", "pesos colombianos", ".com.co", ".co/"),
+    "CAD": ("cad", "ca$", "c$", ".ca/"),
+    "AUD": ("aud", "au$", "a$", ".com.au", ".au/"),
+    "NZD": ("nzd", "nz$", ".co.nz", ".nz/"),
+    "SGD": ("sgd", "s$", ".com.sg", ".sg/"),
+    "HKD": ("hkd", "hk$", ".com.hk", ".hk/"),
+    "TWD": ("twd", "nt$", ".com.tw", ".tw/"),
+    "UYU": ("uyu", "$u", ".com.uy", ".uy/"),
+}
+
 
 class AbsolutePhysicalPricingEngine:
     """
     100% Real-Life Universal Pricing & Order-Book Clearing Engine (Zero Simulation).
     - Schema-Priority Retail Extraction: JSON-LD Product/Offer (strict priceCurrency lock) ->
       Microdata/OpenGraph -> visible text fallback gated against bullion/service blogs.
+    - Cross-border USD leak guard for non-USD `$` currencies + live FX minimum price floor.
     - Observed sold-volume weighting from marketplace listings + strict live-only harmonic clearing
       (UNVERIFIED_REF 0-pt guesses never enter the harmonic ticket denominator).
     - Food-gated & per-currency deduplicated Open Prices receipt proofs (`prices.openfoodfacts.org`).
@@ -74,6 +99,12 @@ class AbsolutePhysicalPricingEngine:
     _AMBIGUOUS_DISTRICT_TO_CITY: Dict[str, str] = {
         "la victoria": "Lima",
         "ojo": "Lagos",
+        "isolo": "Lagos",
+        "fagge c": "Kano",
+        "aba north": "Aba",
+        "villa vatteone": "Buenos Aires",
+        "providencia": "Santiago",
+        "setagaya": "Tokyo",
     }
 
     def __init__(self):
@@ -84,6 +115,39 @@ class AbsolutePhysicalPricingEngine:
             "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
             "Accept-Language": "en-US,en;q=0.9",
         }
+
+    @staticmethod
+    def _is_foreign_usd_leak(url: str, text_low: str, curr_up: str, country_code: str) -> bool:
+        """
+        Blocks US-domain USD `$` listings from leaking into non-USD `$`-denominated currencies
+        (e.g., `$100` on `us.vestiairecollective.com` being misparsed as `ARS 100` = $0.06).
+        """
+        if curr_up not in _DOLLAR_NON_USD_CURRENCIES:
+            return False
+        parsed = urlparse(url or "")
+        host = (parsed.hostname or "").lower()
+        cc_low = (country_code or "").lower()
+        if not host:
+            return False
+
+        # Local country TLD is always safe (e.g. .com.ar, .com.mx, .cl, .com.au)
+        if cc_low and (host.endswith(f".{cc_low}") or f".{cc_low}/" in (url or "").lower()):
+            return False
+
+        # Explicit US storefronts or `us.` subdomains
+        if host.startswith("us.") or any(host == d or host.endswith(f".{d}") for d in _US_ONLY_COMMERCE_DOMAINS):
+            return True
+
+        # Bare `.com` domains must carry explicit local currency markers in URL or text
+        if host.endswith(".com"):
+            markers = _LOCAL_DOLLAR_MARKERS.get(curr_up, (curr_up.lower(),))
+            combined = f"{(url or '').lower()} {text_low}"
+            if any(u_cue in combined for u_cue in ("usd", "us$", "u.s. dollar", "ships from united states")):
+                return True
+            if not any(m in combined for m in markers):
+                return True
+
+        return False
 
     async def _fetch_live_commodity_exchange_tick_usd(
         self, client: httpx.AsyncClient, item_low: str
@@ -481,9 +545,10 @@ class AbsolutePhysicalPricingEngine:
     ) -> List[float]:
         """
         Strict relevance-gated crawler: ONLY fetches URLs whose host is not in the non-commerce
-        blocklist AND whose title/body/URL matches at least one product keyword.
+        blocklist, passes the non-USD cross-border dollar guard, AND matches at least one product keyword.
         """
         cc_low = (country_code or "").lower()
+        curr_up = curr.upper()
         candidate_urls: List[str] = []
 
         for hit in search_hits:
@@ -496,6 +561,10 @@ class AbsolutePhysicalPricingEngine:
             if not host or any(bad in host for bad in _NON_COMMERCE_HOST_SUBSTRINGS):
                 continue
             if any(bad_p in path_low for bad_p in ("/support/", "/help/", "/contact", "/register", "/login", "/privacy", "/terms")):
+                continue
+
+            combined_meta = f"{hit.get('title', '')} {hit.get('body', '')} {url}".lower()
+            if self._is_foreign_usd_leak(url, combined_meta, curr_up, country_code):
                 continue
 
             url_low = url.lower()
@@ -527,7 +596,6 @@ class AbsolutePhysicalPricingEngine:
             ):
                 continue
 
-            combined_meta = f"{hit.get('title', '')} {hit.get('body', '')} {url}".lower()
             if product_tokens and not any(tok in combined_meta for tok in product_tokens):
                 continue
 
@@ -670,11 +738,13 @@ class AbsolutePhysicalPricingEngine:
                     if sector_emp_anchor < gram_local:
                         sector_emp_anchor = round(gram_local * (20.0 if is_wholesale_band else 4.0), 2)
 
+            # Universal physical FX floor (>= $0.35 USD equivalent) blocks cross-border $ leaks (e.g. ARS 100)
+            fx_floor_local = round(fx_rate_per_usd * 0.35, 2) if fx_rate_per_usd > 0 else 0.5
             if sector_emp_anchor > 0:
-                min_local = max(1.0, round(sector_emp_anchor * 0.18, 2))
+                min_local = max(fx_floor_local, 1.0, round(sector_emp_anchor * 0.18, 2))
                 max_local = max(min_local * 10.0, round(sector_emp_anchor * 6.0, 2))
             else:
-                min_local = max(0.5, round(fx_rate_per_usd * 0.5, 2))
+                min_local = max(fx_floor_local, 0.5, round(fx_rate_per_usd * 0.5, 2))
                 max_local = max(500.0, round(fx_rate_per_usd * 8_000.0, 2))
 
             if isinstance(rec_res, list):
@@ -688,9 +758,14 @@ class AbsolutePhysicalPricingEngine:
             if isinstance(ddg_en_res, list):
                 all_hits.extend(ddg_en_res)
 
+            curr_up = curr.upper()
             for hit in all_hits:
+                hit_url = hit.get("href", "").strip()
                 snippet_txt = f"{hit.get('title', '')} {hit.get('body', '')}"
-                if product_tokens and not any(tok in snippet_txt.lower() for tok in product_tokens):
+                snippet_low = snippet_txt.lower()
+                if self._is_foreign_usd_leak(hit_url, snippet_low, curr_up, country_code):
+                    continue
+                if product_tokens and not any(tok in snippet_low for tok in product_tokens):
                     continue
                 for p_val in self._extract_prices_from_text(snippet_txt, currency_tokens, fx_rate_per_usd):
                     if min_local <= p_val <= max_local:

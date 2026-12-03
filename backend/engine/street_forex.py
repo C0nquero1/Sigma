@@ -18,9 +18,11 @@ class LiveStreetForex:
     - Triangulates live Interbank Spot Feeds (Open-ER + Currency-API CDN + CoinGecko)
       with live Two-Sided (BUY/SELL) P2P OTC Orderbooks across Binance P2P, Bybit P2P, and OKX P2P.
     - Computes real Order-Book Bid/Ask Spread (%) and Order Flow Imbalance (OFI) across active makers.
-    - Reports strictly REAL live OTC orderbook escrow liquidity (purged all synthetic `$14,500 * cico_nodes`
-      and `$4,200 * merchants` vault formulas).
+    - Coalesces concurrent P2P orderbook sweeps per currency with a 5-minute positive-only cache
+      (zero-maker timeouts are NEVER cached) to prevent exchange IP bans at high volume.
     """
+    _otc_locks: Dict[str, asyncio.Lock] = {}
+
     def __init__(self, db_ledger=None):
         self.binance_p2p_url = "https://p2p.binance.com/bapi/c2c/v2/friendly/c2c/adv/search"
         self.bybit_p2p_url = "https://api2.bybit.com/fiat/otc/item/online"
@@ -40,6 +42,11 @@ class LiveStreetForex:
             "Accept": "application/json, text/plain, */*",
             "Accept-Language": "en-US,en;q=0.9",
         }
+    
+    @staticmethod
+    def _get_otc_proxy() -> Optional[str]:
+        """Optional local-dev proxy (e.g. http://127.0.0.1:10809 or socks5://127.0.0.1:1080) to bypass local ISP blocks."""
+        return os.getenv("OTC_PROXY_URL", "").strip() or None
 
     async def _query_binance_p2p(self, fiat: str, country_code: str = "") -> Dict[str, Any]:
         """Sweeps both BUY and SELL sides filtered by country when shared-currency (e.g. EUR -> IT), failing back to global fiat if thin."""
@@ -50,8 +57,9 @@ class LiveStreetForex:
         sell_liq = 0.0
         ad_count = 0
         cc_list = [country_code.upper()] if (country_code and len(country_code) == 2 and fiat in ("EUR", "USD", "XOF", "XAF")) else []
+        otc_proxy = self._get_otc_proxy()
 
-        async with httpx.AsyncClient(timeout=5.5, headers=self.headers) as client:
+        async with httpx.AsyncClient(timeout=8.0, headers=self.headers) as client:
             async def _fetch_sides(countries_filter: List[str]):
                 return await asyncio.gather(
                     *[
@@ -74,7 +82,6 @@ class LiveStreetForex:
                 )
 
             responses = await _fetch_sides(cc_list)
-            # If country-filtered EUR/USD book returned 0 ads, fall back to full fiat book
             has_ads = any(
                 isinstance(r, httpx.Response) and r.status_code == 200 and (r.json().get("data") or [])
                 for r in responses
@@ -83,10 +90,10 @@ class LiveStreetForex:
                 responses = await _fetch_sides([])
 
             for side, res in zip(("BUY", "SELL"), responses):
-              if isinstance(res, Exception):
-                  logger.debug(f"Binance P2P {fiat} {side} error: {type(res).__name__}: {res}")
-                  continue
-              if isinstance(res, httpx.Response) and res.status_code == 200:
+                if isinstance(res, Exception):
+                    logger.debug(f"Binance P2P {fiat} {side} error: {type(res).__name__}: {res}")
+                    continue
+                if isinstance(res, httpx.Response) and res.status_code == 200:
                     ads = res.json().get("data", []) or []
                     for ad in ads:
                         adv = ad.get("adv", {})
@@ -135,8 +142,9 @@ class LiveStreetForex:
         methods = set()
         prices: List[float] = []
         total_liq = 0.0
+        otc_proxy = self._get_otc_proxy()
         try:
-            async with httpx.AsyncClient(timeout=5.0, headers=self.headers) as client:
+            async with httpx.AsyncClient(timeout=7.5, headers=self.headers) as client:
                 res = await client.post(self.bybit_p2p_url, json=payload)
                 if res.status_code == 200:
                     items = res.json().get("result", {}).get("items", []) or []
@@ -164,8 +172,9 @@ class LiveStreetForex:
         prices: List[float] = []
         methods = set()
         total_liq = 0.0
+        otc_proxy = self._get_otc_proxy()
         try:
-            async with httpx.AsyncClient(timeout=4.5, headers=self.headers) as client:
+            async with httpx.AsyncClient(timeout=7.0, headers=self.headers) as client:
                 res = await client.get(
                     self.okx_p2p_url,
                     params={
@@ -198,13 +207,69 @@ class LiveStreetForex:
             "ad_count": len(prices),
         }
 
+    async def _fetch_coalesced_otc_books(self, fiat: str, country_code: str) -> Dict[str, Any]:
+        """
+        Coalesces live Binance + Bybit + OKX P2P orderbook queries per currency with a 5-minute
+        positive-only cache (prevents exchange rate-limiting at scale while NEVER caching 0-maker failures).
+        """
+        f_up = fiat.upper()
+        cc_tag = country_code.upper() if (country_code and len(country_code) == 2 and f_up in ("EUR", "USD")) else "ALL"
+        otc_ck = f"otc_book_v2:{f_up}:{cc_tag}"
+
+        cached = llm_router.get_cached(otc_ck)
+        if isinstance(cached, dict) and int(cached.get("total_p2p_ads", 0) or 0) > 0:
+            return cached
+
+        lock = self._otc_locks.setdefault(otc_ck, asyncio.Lock())
+        async with lock:
+            cached2 = llm_router.get_cached(otc_ck)
+            if isinstance(cached2, dict) and int(cached2.get("total_p2p_ads", 0) or 0) > 0:
+                return cached2
+
+            bin_data, byb_data, okx_data = await asyncio.gather(
+                self._query_binance_p2p(f_up, country_code),
+                self._query_bybit_p2p(f_up),
+                self._query_okx_p2p(f_up),
+            )
+
+            total_p2p_ads = bin_data["ad_count"] + byb_data["ad_count"] + okx_data["ad_count"]
+            p2p_candidates = [
+                p for p in (bin_data["median_price"], byb_data["median_price"], okx_data["median_price"]) if p and p > 0
+            ]
+            p2p_raw_price = round(sorted(p2p_candidates)[len(p2p_candidates) // 2], 4) if p2p_candidates else None
+            p2p_book_liquidity = round(
+                bin_data["total_liq"] + byb_data["total_liq"] + okx_data["total_liq"], 2
+            )
+
+            bid_ask_spread_pct = 0.0
+            if bin_data["buy_median"] and bin_data["sell_median"] and bin_data["sell_median"] > 0:
+                bid_ask_spread_pct = round(
+                    abs(bin_data["buy_median"] - bin_data["sell_median"]) / bin_data["sell_median"] * 100.0, 2
+                )
+            ofi_denom = bin_data["buy_liq"] + bin_data["sell_liq"]
+            ofi_imbalance = round((bin_data["buy_liq"] - bin_data["sell_liq"]) / ofi_denom, 3) if ofi_denom > 0 else 0.0
+
+            p2p_methods = list(dict.fromkeys(bin_data["methods"] + okx_data["methods"] + byb_data["methods"]))
+            snapshot = {
+                "p2p_raw_price": p2p_raw_price,
+                "p2p_book_liquidity": float(p2p_book_liquidity),
+                "total_p2p_ads": int(total_p2p_ads),
+                "ofi_imbalance": float(ofi_imbalance),
+                "bid_ask_spread_pct": float(bid_ask_spread_pct),
+                "p2p_methods": p2p_methods,
+            }
+
+            # STRICT RULE: Only persist positive verified OTC orderbooks (never poison cache with 0-maker timeouts)
+            if total_p2p_ads > 0 and p2p_book_liquidity > 0:
+                llm_router.set_cached(otc_ck, snapshot, ttl_seconds=300)
+            return snapshot
+
     async def _fetch_institutional_spot_rate(self, fiat: str) -> Tuple[Optional[float], str]:
         f_up = fiat.upper()
         f_low = fiat.lower()
         if f_up == "USD":
             return 1.0, "USD Sovereign Base"
 
-        # Fast-path: 1-hour SQLite cached USD spot table (prevents concurrent network timeouts from halting NGN/INR/KES)
         cached_table = llm_router.get_cached("fx_spot_table_v1")
         if isinstance(cached_table, dict) and f_up in cached_table:
             val = float(cached_table[f_up] or 0.0)
@@ -261,10 +326,8 @@ class LiveStreetForex:
     ) -> Dict[str, Any]:
         fiat = local_currency.upper().strip()
 
-        bin_data, byb_data, okx_data, (spot_rate, spot_prov), spatial_snapshot = await asyncio.gather(
-            self._query_binance_p2p(fiat, country_code),
-            self._query_bybit_p2p(fiat),
-            self._query_okx_p2p(fiat),
+        otc_data, (spot_rate, spot_prov), spatial_snapshot = await asyncio.gather(
+            self._fetch_coalesced_otc_books(fiat, country_code),
             self._fetch_institutional_spot_rate(fiat),
             LiveInfrastructureEngine.get_coalesced_spatial_snapshot(lat, lon),
         )
@@ -275,67 +338,29 @@ class LiveStreetForex:
             if any(w in str(p.get("type", "")).lower() for w in ("bank", "atm", "financial", "exchange"))
             and p.get("title")
         ]
-        # Prioritize verified physical local banks/ATMs at the coordinates ahead of cross-border P2P rails
-        discovered_methods = list(
-            dict.fromkeys(local_poi_rails + bin_data["methods"] + okx_data["methods"] + byb_data["methods"])
-        )
-        total_p2p_ads = bin_data["ad_count"] + byb_data["ad_count"] + okx_data["ad_count"]
+        discovered_methods = list(dict.fromkeys(local_poi_rails + list(otc_data.get("p2p_methods") or [])))
 
-        p2p_candidates = [
-            p for p in (bin_data["median_price"], byb_data["median_price"], okx_data["median_price"]) if p and p > 0
-        ]
-        p2p_raw_price = round(sorted(p2p_candidates)[len(p2p_candidates) // 2], 4) if p2p_candidates else None
-
-        # STRICT REAL LIQUIDITY ONLY: Literal verified live OTC orderbook depth across Binance + Bybit + OKX
-        p2p_book_liquidity = round(
-            bin_data["total_liq"] + byb_data["total_liq"] + okx_data["total_liq"], 2
-        )
-
-        # Real Order-Book Bid/Ask Spread & Order Flow Imbalance (OFI) from Binance two-sided book
-        bid_ask_spread_pct = 0.0
-        if bin_data["buy_median"] and bin_data["sell_median"] and bin_data["sell_median"] > 0:
-            bid_ask_spread_pct = round(
-                abs(bin_data["buy_median"] - bin_data["sell_median"]) / bin_data["sell_median"] * 100.0, 2
-            )
-        ofi_denom = bin_data["buy_liq"] + bin_data["sell_liq"]
-        ofi_imbalance = round((bin_data["buy_liq"] - bin_data["sell_liq"]) / ofi_denom, 3) if ofi_denom > 0 else 0.0
+        total_p2p_ads = int(otc_data.get("total_p2p_ads", 0) or 0)
+        p2p_raw_price = otc_data.get("p2p_raw_price")
+        p2p_book_liquidity = float(otc_data.get("p2p_book_liquidity", 0.0) or 0.0)
+        bid_ask_spread_pct = float(otc_data.get("bid_ask_spread_pct", 0.0) or 0.0)
+        ofi_imbalance = float(otc_data.get("ofi_imbalance", 0.0) or 0.0)
 
         if spot_rate and spot_rate > 0:
             if p2p_raw_price and total_p2p_ads >= 4 and abs(p2p_raw_price - spot_rate) / spot_rate <= 0.25:
-                best_rate = round(p2p_raw_price, 2)
+                best_rate = round(float(p2p_raw_price), 2)
                 provenance = f"Live Multi-Exchange OTC Orderbook + Interbank Triangulation ({total_p2p_ads} active market makers)"
             else:
                 best_rate = round(spot_rate, 2)
                 provenance = f"{spot_prov} (Verified Institutional Clearing Rate)"
         elif p2p_raw_price and p2p_raw_price > 0:
-            best_rate = round(p2p_raw_price, 2)
+            best_rate = round(float(p2p_raw_price), 2)
             provenance = f"Live P2P OTC Orderbook ({total_p2p_ads} active market makers)"
         else:
             raise RuntimeError(f"CRITICAL LOSS OF TELEMETRY: All FX & OTC sensors unreachable for {fiat}. Halting.")
 
         self._rate_memory[fiat] = (time.time(), best_rate)
         official_rounded = round(spot_rate or best_rate, 2)
-
-        otc_ck = f"otc_book_v1:{fiat.upper()}"
-        if total_p2p_ads > 0 and p2p_book_liquidity > 0:
-            llm_router.set_cached(
-                otc_ck,
-                {
-                    "p2p_book_liquidity": float(p2p_book_liquidity),
-                    "best_rate": float(best_rate),
-                    "total_p2p_ads": int(total_p2p_ads),
-                    "ofi_imbalance": float(ofi_imbalance),
-                    "bid_ask_spread_pct": float(bid_ask_spread_pct),
-                },
-                ttl_seconds=1800,
-            )
-        else:
-            cached_otc = llm_router.get_cached(otc_ck)
-            if isinstance(cached_otc, dict) and cached_otc.get("total_p2p_ads", 0) > 0:
-                p2p_book_liquidity = float(cached_otc["p2p_book_liquidity"])
-                total_p2p_ads = int(cached_otc["total_p2p_ads"])
-                ofi_imbalance = float(cached_otc.get("ofi_imbalance", 0.0))
-                bid_ask_spread_pct = float(cached_otc.get("bid_ask_spread_pct", 0.0))
 
         logger.info(
             f"💱 Real FX & OTC Orderbook Locked: 1 USD = {best_rate:,.2f} {fiat} (Spot: {official_rounded:,.2f}) | "

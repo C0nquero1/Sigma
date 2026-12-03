@@ -6,17 +6,19 @@ from typing import Dict, Any
 
 logger = logging.getLogger("StreetAI.MacroSystems")
 
+
 def _haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     R = 6371.0
     dlat, dlon = math.radians(lat2 - lat1), math.radians(lon2 - lon1)
-    a = math.sin(dlat / 2)**2 + math.cos(math.radians(lat1)) * math.cos(math.radians(lat2)) * math.sin(dlon / 2)**2
+    a = math.sin(dlat / 2) ** 2 + math.cos(math.radians(lat1)) * math.cos(math.radians(lat2)) * math.sin(dlon / 2) ** 2
     return R * (2 * math.atan2(math.sqrt(a), math.sqrt(1 - a)))
+
 
 class MacroSystemsEngine:
     """
     100% Physical Reality Macro Engine.
     Multi-sensor meteorological physics (Open-Meteo + MET Norway + wttr.in)
-    and multi-sensor maritime port discovery (Overpass + SerpApi Google Local).
+    and multi-sensor maritime port discovery (Photon OSM multilingual verified infrastructure + optional SerpApi).
     """
     def __init__(self):
         self.weather_url = "https://api.open-meteo.com/v1/forecast"
@@ -38,7 +40,7 @@ class MacroSystemsEngine:
                             "live_precipitation_mm": rain_mm,
                             "live_wind_speed_kmh": wind_kmh,
                             "structural_status": "SEVERE_FRICTION" if rain_mm > 15.0 else "NOMINAL",
-                            "provenance": "Open-Meteo Live Satellite/Station Telemetry"
+                            "provenance": "Open-Meteo Live Satellite/Station Telemetry",
                         }
         except Exception as e:
             logger.debug(f"Open-Meteo degraded for {lat},{lon}: {e}")
@@ -60,7 +62,7 @@ class MacroSystemsEngine:
                             "live_precipitation_mm": rain_mm,
                             "live_wind_speed_kmh": wind_kmh,
                             "structural_status": "SEVERE_FRICTION" if rain_mm > 15.0 else "NOMINAL",
-                            "provenance": "MET Norway Global Atmospheric Telemetry"
+                            "provenance": "MET Norway Global Atmospheric Telemetry",
                         }
         except Exception as e:
             logger.debug(f"MET Norway degraded for {lat},{lon}: {e}")
@@ -78,16 +80,19 @@ class MacroSystemsEngine:
                         "live_precipitation_mm": rain_mm,
                         "live_wind_speed_kmh": wind_kmh,
                         "structural_status": "SEVERE_FRICTION" if rain_mm > 15.0 else "NOMINAL",
-                        "provenance": "wttr.in Surface Weather Station"
+                        "provenance": "wttr.in Surface Weather Station",
                     }
         except Exception as e:
             logger.debug(f"wttr.in degraded for {lat},{lon}: {e}")
 
         logger.warning(f"⚠️ All 3 meteorological sensors unreachable at {lat},{lon}; continuing with neutral weather friction 1.0.")
         return {
-            "weather_friction_multiplier": 1.0,
+            "live_precipitation_mm": 0.0,
+            "live_wind_speed_kmh": 0.0,
             "precipitation_mm": 0.0,
             "wind_speed_kmh": 0.0,
+            "weather_friction_multiplier": 1.0,
+            "structural_status": "NOMINAL",
             "weather_verified": False,
             "provenance": "WEATHER_OFFLINE_NEUTRAL",
         }
@@ -102,7 +107,7 @@ class MacroSystemsEngine:
                 params = {
                     "engine": "google_maps",
                     "type": "search",
-                    "q": "seaport container terminal cargo port harbour",
+                    "q": "seaport container terminal cargo port",
                     "ll": f"@{lat},{lon},11z",
                     "api_key": serpapi_key,
                 }
@@ -133,12 +138,28 @@ class MacroSystemsEngine:
             except Exception as e:
                 logger.debug(f"SerpApi maritime scan degraded: {e}")
 
-        # Sensor 2: Photon OSM Maritime/Harbour Search with STRICT OSM Tag & Keyword Verification
+        # Sensor 2: Photon OSM Multilingual Maritime Search with STRICT Tag & Non-Mountain Verification
         valid_maritime_values = {"port", "harbour", "seaport", "ferry_terminal", "marina", "dock", "shipyard"}
-        maritime_name_keywords = ("port of ", "porto ", "puerto ", "container terminal", "seaport", "harbour", "harbor", "cargo terminal", "maritime")
+        strict_maritime_name_keywords = (
+            "port of ", "port autonome", "port maritime", "vieux-port",
+            "container terminal", "seaport", "cargo terminal", "maritime terminal",
+            "tema port", "tanjung priok", "pelabuhan", "puerto de buenos aires",
+            "puerto del callao", "porto de santos",
+        )
+        blocked_osm_keys = {
+            "highway", "place", "aeroway", "shop", "amenity",
+            "building", "tourism", "office", "leisure", "man_made",
+            "natural", "mountain_pass", "peak", "saddle", "boundary", "railway", "waterway",
+        }
+        blocked_name_tokens = (
+            "airport", "aeropuerto", "road", "street", "avenue", "hotel", "house",
+            "bridge", "compound", "apartment", "restaurant", "cafe", "bar", "tower",
+            "mall", "plaza", "park", "gate", "residence", "condo", "villa",
+            "peña", "pena", "cerro", "sierra", "monte", "pass", "morette", "osasco",
+        )
 
         async with httpx.AsyncClient(timeout=6.0, headers=self.headers) as client:
-            for term in ("container terminal", "seaport", "port of", "harbour"):
+            for term in ("container terminal", "seaport", "port of", "port maritime", "puerto de", "porto de"):
                 try:
                     r_ph = await client.get(
                         "https://photon.komoot.io/api/",
@@ -160,15 +181,14 @@ class MacroSystemsEngine:
                             osm_val = str(props.get("osm_value") or "").lower()
                             name_low = name.lower()
 
-                            # Reject streets (highway=*), neighbourhoods/suburbs (place=*), and airports
-                            if osm_key in ("highway", "place", "aeroway", "shop", "amenity") and osm_val != "ferry_terminal":
+                            if osm_key in blocked_osm_keys and osm_val not in valid_maritime_values:
                                 continue
-                            if any(bad in name_low for bad in ("airport", "aeropuerto", "road", "street", "avenue", "hotel")):
+                            if any(bad in name_low for bad in blocked_name_tokens):
                                 continue
 
                             is_verified_port = (
                                 osm_val in valid_maritime_values
-                                or any(kw in name_low for kw in maritime_name_keywords)
+                                or any(kw in name_low for kw in strict_maritime_name_keywords)
                             )
                             if name and is_verified_port:
                                 logger.info(f"⚓ Maritime Port Locked: {name} ({dist}km from {lat},{lon})")

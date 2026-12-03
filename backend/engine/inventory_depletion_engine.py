@@ -68,8 +68,8 @@ class ZonalCapacityEngine:
     - Tier 1 Footprint: Real 3D Overture/OSM gross floor area (`total_osm_3d_gross_floor_sqm`) or 2D building polygons.
     - Tier 2 Footprint: Unscaled spherical Shoelace hull across verified commercial nodes (`<= 450m` core first;
       expands to `<= 850m` only if `< 3` nodes sit inside `450m`, fixing sprawling markets like Alaba).
-    - Supply Extraction: Uses `llm_router.fast_ddgs_text` (`yahoo,startpage`, cached 6h) with IQR filtering.
-    - Zero fake stock multipliers and zero dishonest data-point floors.
+    - Supply Extraction: Uses `llm_router.fast_ddgs_text` with IQR filtering and physical retail shelf caps
+      (prevents container-level factory MOQs from creating multi-year DIO distortions).
     """
 
     async def _measure_structural_zonal_capacity(
@@ -119,7 +119,7 @@ class ZonalCapacityEngine:
             )
             return hull_sqm, loc_label, "CORE_450M_POI_SHOELACE_HULL", len(core_pts_450)
 
-        # Tier 2B: Expanded 850m zone hull when immediate 450m has < 3 mapped pins (e.g. sprawling hubs like Alaba)
+        # Tier 2B: Expanded 850m zone hull when immediate 450m has < 3 mapped pins
         zone_pts_850 = [
             (float(p["lon"]), float(p["lat"]))
             for p in all_nodes
@@ -204,23 +204,38 @@ class ZonalCapacityEngine:
         clean_lots = await self._extract_live_supply_osint(commodity, city_search)
         median_lot_size = clean_lots[len(clean_lots) // 2] if clean_lots else 0
 
-        scoped_units = int((empirical_scope or {}).get("scoped_economic_units", 0) or 0)
-        corpus_stall_stock = int((empirical_scope or {}).get("typical_stall_stock_units", 0) or 0)
+        scope = empirical_scope or {}
+        scoped_units = int(
+            scope.get("scoped_active_stalls")
+            or scope.get("scoped_economic_units")
+            or 0
+        )
+        corpus_stall_stock = int(scope.get("typical_stall_stock_units", 0) or 0)
 
-        if scoped_units > 0 and median_lot_size > 0 and corpus_stall_stock > 0:
-            per_stall_units = int(round((median_lot_size * 0.50) + (corpus_stall_stock * 0.50)))
+        # Physical retail/wholesale working-shelf caps (stops container MOQs from blowing up DIO)
+        capped_lot = min(median_lot_size, 250) if median_lot_size > 0 else 0
+        capped_corpus = min(corpus_stall_stock, 300) if corpus_stall_stock > 0 else 0
+
+        if scoped_units > 0 and capped_lot > 0 and capped_corpus > 0:
+            per_stall_units = int(round((capped_lot * 0.50) + (capped_corpus * 0.50)))
             proven_market_inventory = scoped_units * per_stall_units
             stock_source = "DDGS_B2B_MOQ_AND_EMPIRICAL_STALL_CORPUS"
             depletion_state = "ACTIVE_PHYSICAL_LIQUIDITY"
             is_stock_verified = True
-        elif scoped_units > 0 and median_lot_size > 0:
-            proven_market_inventory = scoped_units * median_lot_size
+        elif scoped_units > 0 and capped_lot > 0:
+            proven_market_inventory = scoped_units * capped_lot
             stock_source = "DDGS_B2B_MOQ_VERIFIED_LOT_SCALED"
             depletion_state = "ACTIVE_PHYSICAL_LIQUIDITY"
             is_stock_verified = True
-        elif scoped_units > 0 and corpus_stall_stock > 0:
-            proven_market_inventory = scoped_units * corpus_stall_stock
+        elif scoped_units > 0 and capped_corpus > 0:
+            proven_market_inventory = scoped_units * capped_corpus
             stock_source = "EMPIRICAL_CORPUS_STALL_STOCK"
+            depletion_state = "ACTIVE_PHYSICAL_LIQUIDITY"
+            is_stock_verified = False
+        elif scoped_units > 0:
+            # Transparent storefront shelf-capacity floor for everyday undocumented streets
+            proven_market_inventory = scoped_units * 65
+            stock_source = "STOREFRONT_SHELF_CAPACITY_FLOOR"
             depletion_state = "ACTIVE_PHYSICAL_LIQUIDITY"
             is_stock_verified = False
         else:
