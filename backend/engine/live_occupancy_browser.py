@@ -461,6 +461,7 @@ def _parse_dom_popular_times_aria(
         "observed_dwell_minutes": dwell_mins,
     }
 
+
 class LiveOccupancyBrowser:
     """
     Sub-Second, Zero-Chromium Google Maps Live Telemetry Engine:
@@ -511,7 +512,14 @@ class LiveOccupancyBrowser:
         daily_budget = int(os.getenv("GMAPS_PLAYWRIGHT_DAILY_BUDGET", "80") or 80)
         today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
 
-        async with cls._get_pw_lock():
+        pw_lock = cls._get_pw_lock()
+        try:
+            await asyncio.wait_for(pw_lock.acquire(), timeout=15.0)
+        except asyncio.TimeoutError:
+            logger.warning(f"⏭️ GMaps Playwright lock busy (>15s); skipping browser fallback for '{venue_name}'.")
+            return {}
+
+        try:
             if cls._pw_daily_date != today_str:
                 cls._pw_daily_date = today_str
                 cls._pw_daily_count = 0
@@ -551,11 +559,14 @@ class LiveOccupancyBrowser:
                     pass
 
             async def _block_heavy_assets(route):
-                u = route.request.url.lower()
-                if any(heavy in u for heavy in ("/maps/vt", "streetviewpixels", "khms0.", "khms1.")):
-                    await route.abort()
-                else:
-                    await route.continue_()
+                try:
+                    u = route.request.url.lower()
+                    if any(heavy in u for heavy in ("/maps/vt", "streetviewpixels", "khms0.", "khms1.")):
+                        await route.abort()
+                    else:
+                        await route.continue_()
+                except Exception:
+                    pass
 
             headless_mode = os.getenv("GMAPS_PLAYWRIGHT_HEADLESS", "false").strip().lower() == "true"
             chrome_args = [
@@ -724,6 +735,14 @@ class LiveOccupancyBrowser:
                 cls._last_pw_ts = time.monotonic()
                 if ctx is not None:
                     try:
+                        for pg in list(ctx.pages):
+                            try:
+                                await pg.unroute_all(behavior="ignoreErrors")
+                            except Exception:
+                                pass
+                    except Exception:
+                        pass
+                    try:
                         await ctx.close()
                     except Exception:
                         pass
@@ -752,6 +771,8 @@ class LiveOccupancyBrowser:
             else:
                 logger.info(f"🔎 GMaps Playwright Diagnostic [{venue_name}]: {diag_info}")
             return merged
+        finally:
+            pw_lock.release()
 
     @classmethod
     def _get_auth_sem(cls) -> asyncio.Semaphore:

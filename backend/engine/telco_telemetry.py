@@ -14,6 +14,38 @@ from engine.overture_engine import LiveInfrastructureEngine
 
 logger = logging.getLogger("StreetAI.TelcoTelemetry")
 
+_WEEKDAYS_NOISE = {
+    "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
+    "open", "closed", "hours", "directions", "website", "share", "save",
+}
+_PROTOBUF_TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{20,}$")
+_URL_DOMAIN_RE = re.compile(r"^(https?://)?[a-z0-9.-]+\.[a-z]{2,}(/.*)?$", re.IGNORECASE)
+
+
+def sanitize_cico_rail_names(raw_rails: List[str], limit: int = 10) -> List[str]:
+    """Strip Google protobuf ved tokens, weekday strings, bare domains, and pure district noise."""
+    cleaned: List[str] = []
+    seen = set()
+    for item in raw_rails or []:
+        name = re.sub(r"\s+", " ", str(item or "")).strip(" ,.-|")
+        if len(name) < 2 or len(name) > 60:
+            continue
+        low = name.lower()
+        if low in _WEEKDAYS_NOISE:
+            continue
+        if _PROTOBUF_TOKEN_RE.match(name) or "2ahuke" in low:
+            continue
+        if _URL_DOMAIN_RE.match(name):
+            continue
+        if low.endswith("district") or low in ("seoul", "dublin", "kampala", "bogota", "warsaw"):
+            continue
+        if low not in seen:
+            seen.add(low)
+            cleaned.append(name)
+        if len(cleaned) >= limit:
+            break
+    return cleaned
+
 
 class TripartiteGlobalGateway:
     """
@@ -159,6 +191,8 @@ class TripartiteGlobalGateway:
                                 local_domains.append(p_url)
                 except Exception:
                     pass
+
+        ordered_rails = sanitize_cico_rail_names(ordered_rails, limit=10)
 
         logger.info(
             f"🏦 Empirical CICO Geometry Locked: {cico_count} verified physical financial nodes at {lat},{lon} "

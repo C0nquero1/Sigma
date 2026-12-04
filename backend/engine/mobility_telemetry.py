@@ -30,6 +30,17 @@ def _haversine_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     return 2.0 * r * math.asin(min(1.0, math.sqrt(a)))
 
 
+def _dedupe_probe_points(points: List[Tuple[float, float]]) -> List[Tuple[float, float]]:
+    seen = set()
+    unique: List[Tuple[float, float]] = []
+    for plat, plon in points:
+        key = (round(float(plat), 5), round(float(plon), 5))
+        if key not in seen:
+            seen.add(key)
+            unique.append((float(plat), float(plon)))
+    return unique
+
+
 def _get_yolo_model() -> Any:
     """Loads YOLOv8n once per process (auto-downloads 6MB `yolov8n.pt` if `ultralytics` installed)."""
     global _YOLO_MODEL_INSTANCE, _YOLO_LOAD_ATTEMPTED
@@ -223,7 +234,7 @@ def _capture_live_ytdlp_stream_person_count(query: str) -> Tuple[Optional[int], 
 class LiveMobilityTelemetry:
     """
     100% Real-Life Physical Mobility, Traffic Incidents, WiGLE RF, GBFS & Webcam CV Engine.
-      1. TomTom Zoom-13 4-Gate JSON Flow + TomTom Incident Details API v5 (zero-403 Waze replacement).
+      1. TomTom Zoom-13 2-Gate Fast-Fail JSON Flow + TomTom Incident Details API v5 (zero-403 Waze replacement).
       2. Mapbox Tilequery `mapbox.mapbox-traffic-v1` (auto-activates if MAPBOX_ACCESS_TOKEN(S) present).
       3. FOSSGIS OpenStreetMap Foot Routing (`routed-foot`) + Car Routing.
       4. 4-Account Rotating WiGLE RF Pool (`WIGLE_API_TOKENS`) with IPv4 socket + circuit breaker + Redis Edge RF Probes.
@@ -815,18 +826,31 @@ class LiveMobilityTelemetry:
             except Exception:
                 pass
 
-            # Probe snapped road center FIRST: if TomTom returns 400 (unsupported region), skip offset gate immediately (-75% quota burn)
+            probe_points = _dedupe_probe_points(probe_points)
+
+            # Probe snapped road center FIRST: if TomTom returns 400 (unsupported region), skip offset gate immediately
             try:
                 p0_lat, p0_lon = probe_points[0]
-                res0 = await client.get(self.tomtom_base, params={"key": self.tomtom_key, "point": f"{p0_lat:.6f},{p0_lon:.6f}"})
+                res0 = await client.get(
+                    self.tomtom_base,
+                    params={"key": self.tomtom_key, "point": f"{p0_lat:.6f},{p0_lon:.6f}"},
+                )
                 if res0.status_code == 200:
-                    for res in [
-                        res0,
-                        await client.get(
-                            self.tomtom_base,
-                            params={"key": self.tomtom_key, "point": f"{probe_points[1][0]:.6f},{probe_points[1][1]:.6f}"},
-                        ),
-                    ]:
+                    gate_responses: List[Any] = [res0]
+                    if len(probe_points) > 1:
+                        extra_responses = await asyncio.gather(
+                            *[
+                                client.get(
+                                    self.tomtom_base,
+                                    params={"key": self.tomtom_key, "point": f"{p_lat:.6f},{p_lon:.6f}"},
+                                )
+                                for p_lat, p_lon in probe_points[1:]
+                            ],
+                            return_exceptions=True,
+                        )
+                        gate_responses.extend(extra_responses)
+
+                    for res in gate_responses:
                         if isinstance(res, httpx.Response) and res.status_code == 200:
                             flow = res.json().get("flowSegmentData", {})
                             curr_s = float(flow.get("currentSpeed") or 0.0)
@@ -836,19 +860,6 @@ class LiveMobilityTelemetry:
                                 valid_flows.append((curr_s, free_s, cong))
             except Exception as e:
                 logger.debug(f"TomTom 2-gate flow probe pivot: {e}")
-
-            responses = await asyncio.gather(
-                *[client.get(self.tomtom_base, params={"key": self.tomtom_key, "point": f"{p_lat:.6f},{p_lon:.6f}"}) for p_lat, p_lon in probe_points],
-                return_exceptions=True,
-            )
-            for res in responses:
-                if isinstance(res, httpx.Response) and res.status_code == 200:
-                    flow = res.json().get("flowSegmentData", {})
-                    curr_s = float(flow.get("currentSpeed") or 0.0)
-                    free_s = float(flow.get("freeFlowSpeed") or 0.0)
-                    if curr_s > 0 and free_s > 0:
-                        cong = round(max(0.75, min(3.50, free_s / max(3.0, curr_s))), 3)
-                        valid_flows.append((curr_s, free_s, cong))
 
         inc_data, mb_data = await asyncio.gather(incidents_task, mapbox_task)
 

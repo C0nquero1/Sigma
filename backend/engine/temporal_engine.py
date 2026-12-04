@@ -112,6 +112,47 @@ def _evaluate_osm_opening_hours_string(oh_str: str, local_weekday: int, local_ho
     return is_open if matched_any_rule else None
 
 
+def _is_within_trading_window(local_hour: int, open_hour: int, close_hour: int) -> bool:
+    """Handles both standard daytime windows (07-19) and overnight markets (18-02)."""
+    if open_hour == close_hour:
+        return True
+    if open_hour < close_hour:
+        return open_hour <= local_hour < close_hour
+    return local_hour >= open_hour or local_hour < close_hour
+
+
+def enforce_clock_phase_invariant(
+    phase: str,
+    local_hour: int,
+    open_hour: int,
+    close_hour: int,
+    is_open_now: Optional[bool],
+    live_traffic_active: bool = False,
+) -> str:
+    """
+    Hard temporal invariant:
+      - An hour strictly inside [open_hour, close_hour) can NEVER be labeled AFTER_HOURS_CLOSED.
+      - An hour strictly before open_hour (00:00 .. open_hour-1) is CLOSED_PRE_OPEN.
+      - First 1-2 hours inside window with Google/OSM is_open_now=False -> OPENING_RAMP.
+    """
+    in_window = _is_within_trading_window(local_hour, open_hour, close_hour)
+
+    if in_window:
+        if phase in ("AFTER_HOURS_CLOSED", "CLOSED_PRE_OPEN"):
+            hours_since_open = (local_hour - open_hour) % 24
+            hours_until_close = (close_hour - local_hour) % 24
+            if hours_until_close <= 1:
+                return "CLOSING_HOUR"
+            if hours_since_open <= 1 and is_open_now is False:
+                return "OPENING_RAMP"
+            return "ACTIVE_TRADING"
+        return phase
+
+    if open_hour < close_hour and local_hour < open_hour:
+        return "CLOSED_PRE_OPEN"
+    return "AFTER_HOURS_CLOSED"
+
+
 class DynamicTemporalEngine:
     """
     100% Real-Life Temporal, OSM Schedule Evaluator, Live Occupancy & Bluesky/Mastodon/GDELT/News Pulse Engine.
@@ -659,7 +700,10 @@ class DynamicTemporalEngine:
             instant_density_index = 0
 
         if clock_open_ratio is not None:
-            operating_state = "OPEN_ACTIVE_TRADING" if clock_open_ratio >= 0.30 else "AFTER_HOURS_CLOSED"
+            if clock_open_ratio >= 0.30:
+                operating_state = "OPEN_ACTIVE_TRADING"
+            else:
+                operating_state = "CLOSED_PRE_OPEN" if local_hour < 10 else "AFTER_HOURS_CLOSED"
         else:
             operating_state = "DAYLIGHT_TRADING_WINDOW" if solar_data.get("is_day", True) else "NIGHT_CYCLE_UNVERIFIED_HOURS"
 

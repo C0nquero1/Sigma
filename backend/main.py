@@ -1,4 +1,5 @@
 import os
+import re
 import sys
 import time
 import shutil
@@ -33,6 +34,11 @@ from engine.query_compiler import compile_user_prompt
 from engine.ui_compiler import build_overview_ui
 from engine.deep_synthesizer import DeepAnalysisSynthesizer
 from engine.metric_engine import MetricExecutionEngine
+from engine.sovereign_registry import (
+    ACTIVE_CURRENCY_SPARQL_TEMPLATE,
+    SOVEREIGN_CURRENCY_BY_ISO2,
+    normalize_currency_code,
+)
 
 # 100% Empirical OSINT, Scope & Sensor Engines
 from engine.overture_engine import LiveInfrastructureEngine
@@ -60,6 +66,29 @@ from engine.card_orchestrator import card_orchestrator
 from engine.citation_ledger import citation_ledger
 
 logging.basicConfig(level=logging.INFO)
+
+
+class SensitiveKeyRedactionFilter(logging.Filter):
+    _PATTERNS = [
+        (re.compile(r"([?&](?:key|access_token|api_key|apikey|token)=)[^&\s\"']+", re.I), r"\1***REDACTED***"),
+        (re.compile(r"\b(ovp_[A-Za-z0-9_-]{12,})\b"), "***OVERPASS_KEY***"),
+        (re.compile(r"\b(pk\.[A-Za-z0-9._-]{16,})\b"), "***PUBLIC_KEY***"),
+    ]
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        msg = record.getMessage()
+        for pat, repl in self._PATTERNS:
+            msg = pat.sub(repl, msg)
+        record.msg = msg
+        record.args = ()
+        return True
+
+
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("httpcore").setLevel(logging.WARNING)
+for _h in logging.getLogger().handlers:
+    _h.addFilter(SensitiveKeyRedactionFilter())
+
 logger = logging.getLogger("StreetAI.Main")
 
 groq_api_key = os.getenv("GROQ_API_KEY", "").strip()
@@ -142,7 +171,7 @@ SPOT_FX_CACHE: Tuple[float, Dict[str, float]] = (0.0, {})
 async def _fetch_interbank_spot_rate(currency_code: str) -> float:
     """Fetches live interbank USD -> currency spot rate from open.er-api.com (30-min memory + SQLite cache)."""
     global SPOT_FX_CACHE
-    curr = (currency_code or "USD").upper().strip()
+    curr = normalize_currency_code(currency_code)
     if curr == "USD":
         return 1.0
 
@@ -178,7 +207,8 @@ async def _resolve_live_country_metadata(
     """
     100% Live OSINT Sovereign Country & Currency Resolver (30-day SQLite cached).
     Returns (verified_iso2_country_code, country_name, active_iso4217_currency_code).
-    Uses truthy `wdt:P38` + JSDelivr ISO-4217 table so historical colonial currencies (e.g. AU->GBP) never leak.
+    Uses deterministic ISO-4217 active sovereign mapping first + rank/end-date-filtered Wikidata fallback
+    so retired currencies (e.g. PL->PLZ, ZW->EUR/ZWL) never leak.
     """
     clean_cc = (country_code or "").strip().upper()
     c_name = ""
@@ -217,37 +247,40 @@ async def _resolve_live_country_metadata(
         if clean_cc in COUNTRY_METADATA_CACHE:
             return COUNTRY_METADATA_CACHE[clean_cc]
 
-        persisted_cc = llm_router.get_cached(f"country_meta_v2:{clean_cc}")
+        persisted_cc = llm_router.get_cached(f"country_meta_v3:{clean_cc}")
         if isinstance(persisted_cc, list) and len(persisted_cc) == 3:
-            res_tuple = (str(persisted_cc[0]), str(persisted_cc[1]), str(persisted_cc[2]))
+            res_tuple = (
+                str(persisted_cc[0]),
+                str(persisted_cc[1]),
+                normalize_currency_code(str(persisted_cc[2]), clean_cc),
+            )
             COUNTRY_METADATA_CACHE[clean_cc] = res_tuple
             return res_tuple
 
-        # Tier 3: Wikidata SPARQL (truthy `wdt:P38` current legal tender only)
-        try:
-            sparql = (
-                f'SELECT ?countryLabel ?isoCurr WHERE {{ '
-                f'?country wdt:P297 "{clean_cc}" ; wdt:P38 ?curr . '
-                f'?curr wdt:P498 ?isoCurr . '
-                f'FILTER(STRLEN(STR(?isoCurr)) = 3) '
-                f'SERVICE wikibase:label {{ bd:serviceParam wikibase:language "en". }} '
-                f'}} LIMIT 1'
-            )
-            r_wd = await client.get(
-                "https://query.wikidata.org/sparql",
-                params={"query": sparql, "format": "json"},
-                headers={
-                    "Accept": "application/sparql-results+json",
-                    "User-Agent": "StreetAI-PhysicalEngine/9.3 (https://streetai.io; contact@streetai.io) httpx/0.27",
-                },
-            )
-            if r_wd.status_code == 200:
-                bindings = r_wd.json().get("results", {}).get("bindings", [])
-                if bindings:
-                    c_name = c_name or bindings[0].get("countryLabel", {}).get("value", "").strip()
-                    c_curr = bindings[0].get("isoCurr", {}).get("value", "").strip().upper()
-        except Exception as e:
-            logger.debug(f"Wikidata sovereign currency lookup pivot for {clean_cc}: {e}")
+        # Tier 2.5: Deterministic active ISO-4217 sovereign currency lock (blocks PLZ/ZWL/colonial leaks)
+        if clean_cc in SOVEREIGN_CURRENCY_BY_ISO2:
+            c_curr = SOVEREIGN_CURRENCY_BY_ISO2[clean_cc]
+
+        # Tier 3: Rank- and end-date-filtered Wikidata SPARQL fallback (only if name or currency still missing)
+        if not c_name or len(c_curr) != 3:
+            try:
+                sparql = ACTIVE_CURRENCY_SPARQL_TEMPLATE.format(iso2=clean_cc)
+                r_wd = await client.get(
+                    "https://query.wikidata.org/sparql",
+                    params={"query": sparql, "format": "json"},
+                    headers={
+                        "Accept": "application/sparql-results+json",
+                        "User-Agent": "StreetAI-PhysicalEngine/9.3 (https://streetai.io; contact@streetai.io) httpx/0.27",
+                    },
+                )
+                if r_wd.status_code == 200:
+                    bindings = r_wd.json().get("results", {}).get("bindings", [])
+                    if bindings:
+                        c_name = c_name or bindings[0].get("countryLabel", {}).get("value", "").strip()
+                        if len(c_curr) != 3:
+                            c_curr = bindings[0].get("isoCurr", {}).get("value", "").strip().upper()
+            except Exception as e:
+                logger.debug(f"Wikidata sovereign currency lookup pivot for {clean_cc}: {e}")
 
         # Tier 4: JSDelivr World-Countries Official ISO-4217 CDN (authoritative verification & fallback)
         if not c_name or len(c_curr) != 3:
@@ -264,18 +297,19 @@ async def _resolve_live_country_metadata(
                         if isinstance(name_obj, dict):
                             c_name = c_name or str(name_obj.get("common") or name_obj.get("official") or "").strip()
                         currencies = item.get("currencies", {})
-                        if isinstance(currencies, dict) and currencies:
-                            c_curr = c_curr or next(iter(currencies.keys()), "").strip().upper()
+                        if isinstance(currencies, dict) and currencies and len(c_curr) != 3:
+                            c_curr = next(iter(currencies.keys()), "").strip().upper()
                         break
             except Exception as e:
                 logger.debug(f"World-Countries CDN lookup pivot for {clean_cc}: {e}")
 
+    c_curr = normalize_currency_code(c_curr, clean_cc)
     if not c_name or len(c_curr) != 3:
         raise RuntimeError(f"CRITICAL: Live sovereign currency lookup failed for ISO country '{clean_cc}'.")
 
     result_tuple = (clean_cc, c_name, c_curr)
     COUNTRY_METADATA_CACHE[clean_cc] = result_tuple
-    llm_router.set_cached(f"country_meta_v2:{clean_cc}", list(result_tuple), ttl_seconds=2592000)
+    llm_router.set_cached(f"country_meta_v3:{clean_cc}", list(result_tuple), ttl_seconds=2592000)
     return result_tuple
 
 

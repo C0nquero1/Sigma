@@ -1,6 +1,7 @@
 import math
 import logging
 from typing import Dict, Any, List, Optional, Tuple
+from engine.temporal_engine import enforce_clock_phase_invariant
 
 logger = logging.getLogger("StreetAI.MetricEngine")
 
@@ -33,16 +34,12 @@ class MetricExecutionEngine:
         in_core_daytime = (
             close_hr > open_hr and (open_hr < local_hour < close_hr - 1)
         )
+        observed_open_flag: Optional[bool] = (
+            (clock_open_ratio >= 0.20) if clock_open_ratio is not None else None
+        )
 
-        # Only let a <20% open ratio override core daytime hours if backed by >=3 OSM schedules
-        # AND street traffic is NOT actively congested (prevents Tanah Abang 12:00 PM / Chandni Chowk 10:00 AM false closures)
-        if clock_open_ratio is not None and clock_open_ratio < 0.20:
-            if not in_core_daytime or (osm_schedules_count >= 3 and congestion_idx < 1.35):
-                return ("CLOSED_PRE_OPEN" if local_hour <= open_hr else "AFTER_HOURS_CLOSED"), False
-
+        # Preserve explicit live evening extensions (e.g. night markets active past nominal close_hr)
         if not in_window:
-            # Only allow live GMaps/OSM open ratio to extend EVENING hours (close_hr..23:00),
-            # never override dead-of-night pre-open hours (00:00..open_hr-1) caused by 24h ATMs/hotels.
             evening_live_open = (
                 close_hr > open_hr
                 and close_hr <= local_hour <= 23
@@ -51,15 +48,33 @@ class MetricExecutionEngine:
             )
             if evening_live_open:
                 return "CLOSING_HOUR", True
-            return ("CLOSED_PRE_OPEN" if local_hour < open_hr else "AFTER_HOURS_CLOSED"), False
 
-        if local_hour == open_hr:
-            return "OPENING_HOUR", True
-        if close_hr > open_hr and local_hour == close_hr - 1:
-            return "CLOSING_HOUR", True
-        if peak_start <= peak_end and (peak_start <= local_hour <= peak_end):
-            return "PEAK_TRADING_WINDOW", True
-        return "ACTIVE_TRADING", True
+        if clock_open_ratio is not None and clock_open_ratio < 0.20:
+            if not in_core_daytime or (osm_schedules_count >= 3 and congestion_idx < 1.35):
+                raw_phase = "CLOSED_PRE_OPEN" if local_hour <= open_hr else "AFTER_HOURS_CLOSED"
+            else:
+                raw_phase = "ACTIVE_TRADING"
+        elif not in_window:
+            raw_phase = "CLOSED_PRE_OPEN" if local_hour < open_hr else "AFTER_HOURS_CLOSED"
+        elif local_hour == open_hr:
+            raw_phase = "OPENING_HOUR"
+        elif close_hr > open_hr and local_hour == close_hr - 1:
+            raw_phase = "CLOSING_HOUR"
+        elif peak_start <= peak_end and (peak_start <= local_hour <= peak_end):
+            raw_phase = "PEAK_TRADING_WINDOW"
+        else:
+            raw_phase = "ACTIVE_TRADING"
+
+        phase = enforce_clock_phase_invariant(
+            raw_phase,
+            local_hour=local_hour,
+            open_hour=open_hr,
+            close_hour=close_hr,
+            is_open_now=observed_open_flag,
+            live_traffic_active=(congestion_idx > 1.15),
+        )
+        is_open = phase not in ("AFTER_HOURS_CLOSED", "CLOSED_PRE_OPEN")
+        return phase, is_open
 
     def execute_plan(
         self,
@@ -134,10 +149,6 @@ class MetricExecutionEngine:
             base_hourly_visitors = 0
             base_conv_pct = 0.0
             buys_per_visitor = 1.0
-
-        realtime_phase, is_open_now = self._classify_realtime_market_phase(
-            local_hour, open_hr, close_hr, peak_start, peak_end, clock_open_ratio
-        )
 
         cico_nodes = int(gw_info.get("cico_nodes_count", active_mpos_hardware) or 0)
         congestion_idx = float(
@@ -227,6 +238,7 @@ class MetricExecutionEngine:
 
         # True clock-hour instantaneous ratio (strictly 0.0 when closed; never 100% peak at opening/closing)
         phase_ramp = {
+            "OPENING_RAMP": 0.35,
             "OPENING_HOUR": 0.45,
             "CLOSING_HOUR": 0.50,
             "ACTIVE_TRADING": 0.85,
@@ -241,7 +253,10 @@ class MetricExecutionEngine:
             instant_ratio = max(0.0, min(1.5, float(obs_current_occ) / float(obs_trading_occ)))
             is_instantaneous_flow_verified = True
         elif clock_open_ratio is not None and clock_open_ratio > 0:
-            cap_for_phase = 0.65 if realtime_phase in ("OPENING_HOUR", "CLOSING_HOUR") else 1.0
+            cap_for_phase = (
+                0.45 if realtime_phase == "OPENING_RAMP"
+                else (0.65 if realtime_phase in ("OPENING_HOUR", "CLOSING_HOUR") else 1.0)
+            )
             instant_ratio = max(0.15, min(cap_for_phase, float(clock_open_ratio)))
             is_instantaneous_flow_verified = True
         elif telraam_peds_hr is not None and telraam_peds_hr > 0:
