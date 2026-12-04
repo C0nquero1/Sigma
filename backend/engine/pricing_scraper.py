@@ -11,6 +11,8 @@ from urllib.parse import urlparse
 from typing import Dict, Any, List, Set, Optional, Tuple
 from engine.llm_router import llm_router
 from engine.overture_engine import GOOGLE_CONSENT_COOKIES
+from engine.sovereign_registry import resolve_commercial_language
+from engine.pricing_guard import filter_scraped_prices, is_equipment_contamination
 
 logger = logging.getLogger("StreetAI.PricingScraper")
 
@@ -66,6 +68,7 @@ class AbsolutePhysicalPricingEngine:
     - Schema-Priority Retail Extraction: JSON-LD Product/Offer (strict priceCurrency lock) ->
       Microdata/OpenGraph -> visible text fallback gated against bullion/service blogs.
     - Cross-border USD leak guard for non-USD `$` currencies + live FX minimum price floor.
+    - Commercial-equipment contamination guard + PPP-scaled sector bounds + log-MAD outlier trim.
     - Observed sold-volume weighting from marketplace listings + strict live-only harmonic clearing
       (UNVERIFIED_REF 0-pt guesses never enter the harmonic ticket denominator).
     - Food-gated & per-currency deduplicated Open Prices receipt proofs (`prices.openfoodfacts.org`).
@@ -542,10 +545,12 @@ class AbsolutePhysicalPricingEngine:
         curr: str,
         currency_tokens: List[str],
         fx_rate_per_usd: float,
-    ) -> List[float]:
+        target_item: str = "",
+    ) -> List[Dict[str, Any]]:
         """
         Strict relevance-gated crawler: ONLY fetches URLs whose host is not in the non-commerce
-        blocklist, passes the non-USD cross-border dollar guard, AND matches at least one product keyword.
+        blocklist, passes the non-USD cross-border dollar guard, passes the commercial-equipment
+        contamination filter, AND matches at least one product keyword.
         """
         cc_low = (country_code or "").lower()
         curr_up = curr.upper()
@@ -565,6 +570,8 @@ class AbsolutePhysicalPricingEngine:
 
             combined_meta = f"{hit.get('title', '')} {hit.get('body', '')} {url}".lower()
             if self._is_foreign_usd_leak(url, combined_meta, curr_up, country_code):
+                continue
+            if is_equipment_contamination(combined_meta, target_item):
                 continue
 
             url_low = url.lower()
@@ -605,7 +612,7 @@ class AbsolutePhysicalPricingEngine:
                 else:
                     candidate_urls.append(url)
 
-        prices: List[float] = []
+        samples: List[Dict[str, Any]] = []
         if candidate_urls:
             tasks = [client.get(u, timeout=4.5) for u in candidate_urls[:4]]
             responses = await asyncio.gather(*tasks, return_exceptions=True)
@@ -616,12 +623,18 @@ class AbsolutePhysicalPricingEngine:
                     and p_res.text
                     and "consent.google.com" not in str(p_res.url)
                 ):
+                    final_url = str(p_res.url)
+                    title_m = re.search(r"<title[^>]*>(.*?)</title>", p_res.text[:6000], flags=re.DOTALL | re.IGNORECASE)
+                    page_title = html.unescape(title_m.group(1)).strip() if title_m else ""
+                    if is_equipment_contamination(f"{page_title} {final_url}", target_item):
+                        continue
                     weighted_pts = self._extract_prices_priceghost_4layer(
                         p_res.text[:150000], curr, currency_tokens, fx_rate_per_usd
                     )
                     for pv, wt in weighted_pts:
-                        prices.extend([pv] * min(3, max(1, wt)))
-        return prices
+                        for _ in range(min(3, max(1, wt))):
+                            samples.append({"price": pv, "title": page_title, "url": final_url, "snippet": ""})
+        return samples
 
     @staticmethod
     def _compute_order_book_clearing_stats(
@@ -701,17 +714,24 @@ class AbsolutePhysicalPricingEngine:
         fx_rate_per_usd: float = 1.0,
         is_wholesale_band: bool = False,
         sector_emp_anchor: float = 0.0,
+        sector_name: str = "",
+        ppp_ratio: Optional[float] = None,
     ) -> Dict[str, Any]:
         city_part = self._extract_clean_city_name(location_label)
         clean_en = self._simplify_product_query(search_item)
-        clean_native = self._simplify_product_query(search_item_native or search_item)
+        commercial_lang = resolve_commercial_language(country_code, fallback="en")
+        clean_native = (
+            clean_en
+            if commercial_lang == "en"
+            else self._simplify_product_query(search_item_native or search_item)
+        )
         item_low = f"{clean_en} {clean_native}".lower()
         product_tokens = {w.lower() for w in (clean_en.split() + clean_native.split()) if len(w) >= 3}
 
         q_ddg_native = f"{clean_native} price {city_part} {short_sym}".strip()
         q_ddg_en = f"buy {clean_en} price {city_part} {curr}".strip()
 
-        ask_candidates: List[float] = []
+        ask_samples: List[Dict[str, Any]] = []
         receipt_candidates: List[float] = []
         exchange_tick: Optional[Dict[str, Any]] = None
 
@@ -765,19 +785,48 @@ class AbsolutePhysicalPricingEngine:
                 snippet_low = snippet_txt.lower()
                 if self._is_foreign_usd_leak(hit_url, snippet_low, curr_up, country_code):
                     continue
+                if is_equipment_contamination(f"{hit_url} {snippet_txt}", clean_en):
+                    continue
                 if product_tokens and not any(tok in snippet_low for tok in product_tokens):
                     continue
                 for p_val in self._extract_prices_from_text(snippet_txt, currency_tokens, fx_rate_per_usd):
                     if min_local <= p_val <= max_local:
-                        ask_candidates.append(round(p_val, 2))
+                        ask_samples.append({
+                            "price": round(p_val, 2),
+                            "title": hit.get("title", ""),
+                            "url": hit_url,
+                            "snippet": hit.get("body", "")[:160],
+                        })
 
-            if len(ask_candidates) < 6 and all_hits:
-                deep_asks = await self._crawl_relevant_commerce_urls(
-                    client, all_hits, product_tokens, country_code, curr, currency_tokens, fx_rate_per_usd
+            if len(ask_samples) < 6 and all_hits:
+                deep_samples = await self._crawl_relevant_commerce_urls(
+                    client,
+                    all_hits,
+                    product_tokens,
+                    country_code,
+                    curr,
+                    currency_tokens,
+                    fx_rate_per_usd,
+                    target_item=clean_en,
                 )
-                for p_val in deep_asks:
+                for ds in deep_samples:
+                    p_val = float(ds.get("price") or 0.0)
                     if min_local <= p_val <= max_local:
-                        ask_candidates.append(round(p_val, 2))
+                        ask_samples.append({
+                            "price": round(p_val, 2),
+                            "title": ds.get("title", ""),
+                            "url": ds.get("url", ""),
+                            "snippet": ds.get("snippet", ""),
+                        })
+
+        effective_sector = "wholesale_lot" if is_wholesale_band else (sector_name or search_item)
+        ask_candidates, _guard_stats = filter_scraped_prices(
+            ask_samples,
+            sector_name=effective_sector,
+            item_name=clean_en,
+            fx_local_per_usd=fx_rate_per_usd,
+            ppp_ratio=ppp_ratio,
+        )
 
         stats = self._compute_order_book_clearing_stats(ask_candidates, receipt_candidates)
         stats["receipt_samples"] = len(receipt_candidates)
@@ -848,6 +897,8 @@ class AbsolutePhysicalPricingEngine:
                     fx_rate_per_usd=fx_rate_per_usd,
                     is_wholesale_band=is_ws,
                     sector_emp_anchor=sec_anchor,
+                    sector_name=str(s.get("sector_name") or commodity),
+                    ppp_ratio=ppp_ratio,
                 )
             )
         sector_results = await asyncio.gather(*tasks)

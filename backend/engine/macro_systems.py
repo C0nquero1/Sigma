@@ -1,8 +1,8 @@
-import os
 import math
 import httpx
 import logging
 from typing import Dict, Any
+from engine.port_registry import find_nearest_commercial_port
 
 logger = logging.getLogger("StreetAI.MacroSystems")
 
@@ -18,7 +18,7 @@ class MacroSystemsEngine:
     """
     100% Physical Reality Macro Engine.
     Multi-sensor meteorological physics (Open-Meteo + MET Norway + wttr.in)
-    and multi-sensor maritime port discovery (Photon OSM multilingual verified infrastructure + optional SerpApi).
+    and deterministic verified commercial seaport lookup (`port_registry`).
     """
     def __init__(self):
         self.weather_url = "https://api.open-meteo.com/v1/forecast"
@@ -98,113 +98,32 @@ class MacroSystemsEngine:
         }
 
     async def get_nearest_physical_port(self, lat: float, lon: float) -> Dict[str, Any]:
-        from engine.overture_engine import LiveInfrastructureEngine
-        serpapi_key = os.getenv("SERPAPI_API_KEY")
+        port_match = find_nearest_commercial_port(lat, lon, max_coastal_km=65.0)
+        if port_match["is_coastal_port_access"]:
+            logger.info(
+                f"⚓ Maritime Port Locked: {port_match['port_name']} "
+                f"({port_match['distance_km']}km from {lat:.6f},{lon:.6f})"
+            )
+            return {
+                "port_name": port_match["port_name"],
+                "un_locode": port_match["un_locode"],
+                "lat": port_match["port_lat"],
+                "lon": port_match["port_lon"],
+                "distance_km": port_match["distance_km"],
+                "tier": port_match["tier"],
+                "provenance": port_match["source"],
+            }
 
-        # Sensor 1: SerpApi Google Maps Maritime Search (only if quota active)
-        if serpapi_key and not getattr(LiveInfrastructureEngine, "_serpapi_exhausted", False):
-            try:
-                params = {
-                    "engine": "google_maps",
-                    "type": "search",
-                    "q": "seaport container terminal cargo port",
-                    "ll": f"@{lat},{lon},11z",
-                    "api_key": serpapi_key,
-                }
-                async with httpx.AsyncClient(timeout=7.0) as client:
-                    res = await client.get("https://serpapi.com/search", params=params)
-                    if res.status_code == 429:
-                        LiveInfrastructureEngine._serpapi_exhausted = True
-                    elif res.status_code == 200:
-                        data = res.json()
-                        results = data.get("local_results", [])
-                        if isinstance(data.get("place_results"), dict):
-                            results.insert(0, data["place_results"])
-                        for r in results:
-                            gps = r.get("gps_coordinates", {})
-                            if "latitude" in gps and "longitude" in gps:
-                                p_lat, p_lon = float(gps["latitude"]), float(gps["longitude"])
-                                dist = round(_haversine_km(lat, lon, p_lat, p_lon), 2)
-                                if dist <= 65.0:
-                                    name = r.get("title", "Commercial Seaport")
-                                    logger.info(f"⚓ Maritime Port Locked: {name} ({dist}km from {lat},{lon})")
-                                    return {
-                                        "port_name": name,
-                                        "lat": p_lat,
-                                        "lon": p_lon,
-                                        "distance_km": dist,
-                                        "provenance": "SerpApi Google Maps Maritime Registry",
-                                    }
-            except Exception as e:
-                logger.debug(f"SerpApi maritime scan degraded: {e}")
-
-        # Sensor 2: Photon OSM Multilingual Maritime Search with STRICT Tag & Non-Mountain Verification
-        valid_maritime_values = {"port", "harbour", "seaport", "ferry_terminal", "marina", "dock", "shipyard"}
-        strict_maritime_name_keywords = (
-            "port of ", "port autonome", "port maritime", "vieux-port",
-            "container terminal", "seaport", "cargo terminal", "maritime terminal",
-            "tema port", "tanjung priok", "pelabuhan", "puerto de buenos aires",
-            "puerto del callao", "porto de santos",
+        logger.info(
+            f"Maritime Access: Verified inland logistics corridor (>65km from coast; "
+            f"nearest gateway {port_match['nearest_gateway_port']} @ "
+            f"{port_match['nearest_gateway_distance_km']}km) for {lat:.6f},{lon:.6f}."
         )
-        blocked_osm_keys = {
-            "highway", "place", "aeroway", "shop", "amenity",
-            "building", "tourism", "office", "leisure", "man_made",
-            "natural", "mountain_pass", "peak", "saddle", "boundary", "railway", "waterway",
-        }
-        blocked_name_tokens = (
-            "airport", "aeropuerto", "road", "street", "avenue", "hotel", "house",
-            "bridge", "compound", "apartment", "restaurant", "cafe", "bar", "tower",
-            "mall", "plaza", "park", "gate", "residence", "condo", "villa",
-            "peña", "pena", "cerro", "sierra", "monte", "pass", "morette", "osasco",
-        )
-
-        async with httpx.AsyncClient(timeout=6.0, headers=self.headers) as client:
-            for term in ("container terminal", "seaport", "port of", "port maritime", "puerto de", "porto de"):
-                try:
-                    r_ph = await client.get(
-                        "https://photon.komoot.io/api/",
-                        params={"q": term, "lat": lat, "lon": lon, "limit": 12},
-                    )
-                    if r_ph.status_code == 200:
-                        for feat in r_ph.json().get("features", []):
-                            coords = feat.get("geometry", {}).get("coordinates", [])
-                            props = feat.get("properties", {})
-                            if len(coords) < 2:
-                                continue
-                            p_lon, p_lat = float(coords[0]), float(coords[1])
-                            dist = round(_haversine_km(lat, lon, p_lat, p_lon), 2)
-                            if dist > 65.0:
-                                continue
-
-                            name = str(props.get("name") or "").strip()
-                            osm_key = str(props.get("osm_key") or "").lower()
-                            osm_val = str(props.get("osm_value") or "").lower()
-                            name_low = name.lower()
-
-                            if osm_key in blocked_osm_keys and osm_val not in valid_maritime_values:
-                                continue
-                            if any(bad in name_low for bad in blocked_name_tokens):
-                                continue
-
-                            is_verified_port = (
-                                osm_val in valid_maritime_values
-                                or any(kw in name_low for kw in strict_maritime_name_keywords)
-                            )
-                            if name and is_verified_port:
-                                logger.info(f"⚓ Maritime Port Locked: {name} ({dist}km from {lat},{lon})")
-                                return {
-                                    "port_name": name,
-                                    "lat": p_lat,
-                                    "lon": p_lon,
-                                    "distance_km": dist,
-                                    "provenance": "Photon OSM Verified Maritime Infrastructure",
-                                }
-                except Exception as e:
-                    logger.debug(f"Photon port scan pivot: {e}")
-
-        logger.info(f"Maritime Access: Verified inland logistics corridor (>65km from coast) for {lat},{lon}.")
         return {
             "port_name": "INLAND_DRY_PORT_CORRIDOR",
             "distance_km": -1,
+            "nearest_gateway_port": port_match["nearest_gateway_port"],
+            "nearest_gateway_distance_km": port_match["nearest_gateway_distance_km"],
             "status": "VERIFIED_INLAND_LOGISTICS",
+            "provenance": port_match["source"],
         }

@@ -8,6 +8,7 @@ from typing import Optional, List, Dict, Any, Tuple
 from engine.resilience_bus import EnterpriseResilienceBus
 from engine.overture_engine import LiveInfrastructureEngine
 from engine.llm_router import llm_router
+from engine.sovereign_registry import normalize_currency_code
 
 logger = logging.getLogger("StreetAI.Forex")
 
@@ -42,7 +43,7 @@ class LiveStreetForex:
             "Accept": "application/json, text/plain, */*",
             "Accept-Language": "en-US,en;q=0.9",
         }
-    
+
     @staticmethod
     def _get_otc_proxy() -> Optional[str]:
         """Optional local-dev proxy (e.g. http://127.0.0.1:10809 or socks5://127.0.0.1:1080) to bypass local ISP blocks."""
@@ -324,7 +325,8 @@ class LiveStreetForex:
         lon: float,
         empirical_scope: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
-        fiat = local_currency.upper().strip()
+        # Remap retired ISO-4217 codes (e.g. PLZ -> PLN, ZWL/ZWG -> USD) before probing FX rails
+        fiat = normalize_currency_code(local_currency, country_code)
 
         otc_data, (spot_rate, spot_prov), spatial_snapshot = await asyncio.gather(
             self._fetch_coalesced_otc_books(fiat, country_code),

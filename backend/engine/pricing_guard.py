@@ -1,0 +1,125 @@
+from __future__ import annotations
+import math
+import re
+import statistics
+from typing import Any, Dict, List, Optional, Tuple
+
+# Commercial equipment / heavy appliance tokens that pollute street-level retail scrapes
+COMMERCIAL_EQUIPMENT_RE = re.compile(
+    r"\b("
+    r"espresso\s+machine|coffee\s+machine|coffee\s+maker|bean\s+to\s+cup|commercial\s+grinder|"
+    r"coffee\s+roaster|vending\s+machine|display\s+fridge|commercial\s+oven|ice\s+maker|"
+    r"refrigerator|chest\s+freezer|washing\s+machine|dishwasher|air\s+conditioner|"
+    r"oled\s+tv|qled\s+tv|smart\s+tv|\b(?:55|65|75|85)\s*inch\b|macbook|gaming\s+laptop|"
+    r"workstation|desktop\s+pc|generator|solar\s+inverter|wholesale\s+pallet|container\s+load|"
+    r"sofa\s+set|sectional\s+sofa|king\s+mattress|treadmill|forklift"
+    r")\b",
+    re.IGNORECASE,
+)
+
+# Realistic single-transaction retail USD bounds per sector bucket (before PPP scaling)
+SECTOR_USD_BOUNDS: Dict[str, Tuple[float, float]] = {
+    "food_beverage": (0.40, 48.0),
+    "produce_staples": (0.25, 38.0),
+    "books_media": (1.50, 55.0),
+    "apparel_secondhand": (0.50, 48.0),
+    "apparel_retail": (2.50, 195.0),
+    "accessories_souvenirs": (1.00, 85.0),
+    "mobile_accessories": (1.50, 95.0),
+    "handicrafts_home": (2.00, 260.0),
+    "electronics_consumer": (8.00, 550.0),
+    "wholesale_lot": (8.00, 950.0),
+    "general_retail": (1.00, 210.0),
+}
+
+
+def infer_sector_bucket(sector_name: str, item_name: str = "") -> str:
+    txt = f"{sector_name} {item_name}".lower()
+    if any(k in txt for k in ("lot", "bulk", "wholesale", "bale", "bundle", "carton")):
+        return "wholesale_lot"
+    if any(k in txt for k in ("second-hand", "secondhand", "vintage", "thrift", "used jeans", "mitumba")):
+        return "apparel_secondhand"
+    if any(k in txt for k in ("coffee", "beverage", "snack", "street food", "bakery", "cafe", "food & beverage", "drink")):
+        return "food_beverage"
+    if any(k in txt for k in ("produce", "fruit", "vegetable", "spice", "herb", "grain", "maize", "staple", "grocery")):
+        return "produce_staples"
+    if any(k in txt for k in ("book", "novel", "stationery", "media")):
+        return "books_media"
+    if any(k in txt for k in ("phone case", "charger", "cable", "smartphone accessor", "mobile accessor")):
+        return "mobile_accessories"
+    if any(k in txt for k in ("souvenir", "keychain", "jewelry", "bracelet", "eyewear", "sunglass")):
+        return "accessories_souvenirs"
+    if any(k in txt for k in ("rug", "carpet", "lantern", "ceramic", "mug", "artisan", "handicraft", "kitchenware", "leather")):
+        return "handicrafts_home"
+    if any(k in txt for k in ("apparel", "clothing", "fashion", "shoe", "blouse", "fabric", "textile")):
+        return "apparel_retail"
+    if any(k in txt for k in ("electronic", "hardware", "gadget", "mobile phone")):
+        return "electronics_consumer"
+    return "general_retail"
+
+
+def is_equipment_contamination(text: str, target_item: str) -> bool:
+    """Reject commercial machinery/appliance listings unless the target item itself is one."""
+    if not text:
+        return False
+    if COMMERCIAL_EQUIPMENT_RE.search(target_item or ""):
+        return False
+    return bool(COMMERCIAL_EQUIPMENT_RE.search(text))
+
+
+def filter_scraped_prices(
+    samples: List[Dict[str, Any]],
+    sector_name: str,
+    item_name: str,
+    fx_local_per_usd: float,
+    ppp_ratio: Optional[float] = None,
+) -> Tuple[List[float], Dict[str, int]]:
+    """
+    Clean raw scraped listings:
+      1. Drop commercial equipment / appliance contamination by title/URL/snippet.
+      2. Enforce PPP-scaled per-sector USD ceilings and floors.
+      3. Trim extreme tail spikes via log-space Median Absolute Deviation (MAD).
+    Each sample dict expects: {"price": float, "title": str, "url": str}.
+    """
+    fx = max(float(fx_local_per_usd or 1.0), 1e-6)
+    ppp_scale = 1.0
+    if isinstance(ppp_ratio, (int, float)) and ppp_ratio > 0:
+        ppp_scale = max(0.30, min(1.35, float(ppp_ratio)))
+
+    bucket = infer_sector_bucket(sector_name, item_name)
+    min_usd, max_usd = SECTOR_USD_BOUNDS[bucket]
+    min_local = min_usd * ppp_scale * fx
+    max_local = max_usd * max(0.75, ppp_scale) * fx
+
+    stats = {"dropped_equipment": 0, "dropped_bounds": 0, "dropped_mad": 0}
+    bounded: List[float] = []
+
+    for s in samples:
+        price = float(s.get("price") or 0.0)
+        if price <= 0:
+            continue
+        blob = f"{s.get('title', '')} {s.get('url', '')} {s.get('snippet', '')}"
+        if is_equipment_contamination(blob, item_name):
+            stats["dropped_equipment"] += 1
+            continue
+        if price < min_local or price > max_local:
+            stats["dropped_bounds"] += 1
+            continue
+        bounded.append(price)
+
+    if len(bounded) < 4:
+        return bounded, stats
+
+    logs = [math.log(p) for p in bounded]
+    med_log = statistics.median(logs)
+    mad_log = statistics.median([abs(x - med_log) for x in logs])
+    # Floor MAD at 0.35 (~1.4x) so tight clusters don't over-prune legitimate price dispersion
+    sigma_log = max(0.35, 1.4826 * mad_log)
+    cleaned: List[float] = []
+    for p, lp in zip(bounded, logs):
+        if abs(lp - med_log) <= 2.5 * sigma_log:
+            cleaned.append(p)
+        else:
+            stats["dropped_mad"] += 1
+
+    return (cleaned or bounded), stats

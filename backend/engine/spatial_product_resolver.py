@@ -4,6 +4,7 @@ import logging
 from typing import Dict, Any, List, Optional
 from engine.overture_engine import LiveInfrastructureEngine
 from engine.llm_router import llm_router
+from engine.sovereign_registry import resolve_commercial_language
 
 logger = logging.getLogger("StreetAI.ProductResolver")
 
@@ -53,6 +54,7 @@ class SpatialProductResolver:
         city_clean = _clean_admin_city(str(loc_meta.get("city") or ""))
         country_str = str(loc_meta.get("country") or "").strip()
         country_code = str(loc_meta.get("country_code") or "US").upper()
+        commercial_lang = resolve_commercial_language(country_code, fallback="en")
         full_loc_label = loc_meta.get("label") or loc_meta.get("display_name") or f"{lat:.4f},{lon:.4f}"
 
         pois = spatial_snapshot.get("gmaps_pois", [])
@@ -107,7 +109,8 @@ class SpatialProductResolver:
 
         if not is_ecosystem:
             prompt = (
-                f"Target Market Complex: {hub_search_name} ({lat}, {lon}) | Country: {country_code} | Currency: {curr_str} ({fx_str})\n"
+                f"Target Market Complex: {hub_search_name} ({lat}, {lon}) | Country: {country_code} | "
+                f"Commercial E-Commerce Language: {commercial_lang} | Currency: {curr_str} ({fx_str})\n"
                 f"Live Web Reconnaissance on Market Specialty: {market_specialty_context[:1600]}\n"
                 f"Verified Ground Merchants & Landmarks: {'; '.join(poi_evidence[:16])}\n"
                 f"Target Commodity Vertical: '{clean_req}'\n\n"
@@ -116,21 +119,22 @@ class SpatialProductResolver:
                 "2. Commercial bulk/wholesale multi-unit lot SKU (always higher total value than a single retail unit).\n"
                 "CRITICAL:\n"
                 "- 'search_item': 2-3 word concise English product name (no weights/units like '0.5kg' or '2.5m').\n"
-                "- 'search_item_native': 2-3 word product name in the NATIVE language used by shoppers in this country.\n"
+                f"- 'search_item_native': 2-3 word product name in ISO language '{commercial_lang}' used on local e-commerce.\n"
                 f"- 'sector_clearing_ticket_local': realistic street transaction price in {curr_str} at {fx_str} (or 0.0 if unknown).\n"
                 "Return strictly valid JSON:\n"
                 "{\n"
                 '  "resolved_sku": "Specific localized commodity name",\n'
                 '  "sectors": [\n'
-                '    {"sector_name": "Standard Unit Trade", "search_item": "2-3 word English item", "search_item_native": "2-3 word native item", "weight": 0.65, "trade_band": "RETAIL_UNIT", "sector_clearing_ticket_local": 0.0},\n'
-                '    {"sector_name": "Bulk/Wholesale Lot Trade", "search_item": "2-3 word wholesale lot", "search_item_native": "2-3 word native wholesale lot", "weight": 0.35, "trade_band": "WHOLESALE_LOT", "sector_clearing_ticket_local": 0.0}\n'
+                '    {"sector_name": "Standard Unit Trade", "search_item": "2-3 word English item", "search_item_native": "2-3 word local commercial item", "weight": 0.65, "trade_band": "RETAIL_UNIT", "sector_clearing_ticket_local": 0.0},\n'
+                '    {"sector_name": "Bulk/Wholesale Lot Trade", "search_item": "2-3 word wholesale lot", "search_item_native": "2-3 word local wholesale lot", "weight": 0.35, "trade_band": "WHOLESALE_LOT", "sector_clearing_ticket_local": 0.0}\n'
                 "  ]\n"
                 "}"
             )
             scope_mode = "SPECIFIC_COMMODITY"
         else:
             prompt = (
-                f"Target Market Complex: {hub_search_name} ({lat}, {lon}) | Country: {country_code} | Currency: {curr_str} ({fx_str})\n"
+                f"Target Market Complex: {hub_search_name} ({lat}, {lon}) | Country: {country_code} | "
+                f"Commercial E-Commerce Language: {commercial_lang} | Currency: {curr_str} ({fx_str})\n"
                 f"Live Web Reconnaissance on Market Specialty: {market_specialty_context[:1800]}\n"
                 f"Verified Ground Merchants & Landmarks: {'; '.join(poi_evidence[:18])}\n\n"
                 "Decompose the ENTIRE named market complex into its 4 TRUE dominant real-world product sectors "
@@ -138,13 +142,13 @@ class SpatialProductResolver:
                 "CRITICAL:\n"
                 "- Name each sector by the real-world goods traded there (NOT generic labels like 'Shopping Center').\n"
                 "- 'search_item': 2-3 word concrete English product sold in that sector.\n"
-                "- 'search_item_native': 2-3 word concrete product name in the NATIVE local language used on local e-commerce/classifieds.\n"
+                f"- 'search_item_native': 2-3 word concrete product name in ISO language '{commercial_lang}' used on local e-commerce/classifieds.\n"
                 f"- 'sector_clearing_ticket_local': realistic local street clearing price in {curr_str} at {fx_str} (or 0.0 if unknown).\n"
                 "Return strictly valid JSON:\n"
                 "{\n"
                 '  "resolved_sku": "Descriptive name of the full market ecosystem",\n'
                 '  "sectors": [\n'
-                '    {"sector_name": "Specific Product Sector Name", "search_item": "2-3 word English item", "search_item_native": "2-3 word native item", "weight": 0.35, "trade_band": "ANCHOR_TRADE", "sector_clearing_ticket_local": 0.0}\n'
+                '    {"sector_name": "Specific Product Sector Name", "search_item": "2-3 word English item", "search_item_native": "2-3 word local commercial item", "weight": 0.35, "trade_band": "ANCHOR_TRADE", "sector_clearing_ticket_local": 0.0}\n'
                 "  ]\n"
                 "}"
             )
@@ -162,7 +166,11 @@ class SpatialProductResolver:
                 for s in raw_list[:4]:
                     s_name = str(s.get("sector_name") or "").strip()
                     s_item = str(s.get("search_item") or "").strip()
-                    s_native = str(s.get("search_item_native") or s_item).strip()
+                    s_native = (
+                        s_item
+                        if commercial_lang == "en"
+                        else str(s.get("search_item_native") or s_item).strip()
+                    )
                     s_ticket = float(s.get("sector_clearing_ticket_local", 0.0) or 0.0)
                     if s_name and s_item:
                         parsed_sectors.append({

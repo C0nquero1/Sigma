@@ -7,6 +7,11 @@ import logging
 import asyncio
 from typing import Dict, Any, List, Tuple, Optional
 from engine.llm_router import llm_router, locationiq_pool, overpass_ch_pool, nextgis_pool
+from engine.sovereign_registry import (
+    ACTIVE_CURRENCY_SPARQL_TEMPLATE,
+    SOVEREIGN_CURRENCY_BY_ISO2,
+    normalize_currency_code,
+)
 
 logger = logging.getLogger("StreetAI.OvertureMultiplexer")
 
