@@ -186,6 +186,7 @@ export function PlanPaywallModal({ isOpen, reason = 'onboarding', onClose, onPla
 
   return (
     <div
+      className="sigma-mono-scroll"
       style={{
         position: 'fixed',
         inset: 0,
@@ -194,9 +195,10 @@ export function PlanPaywallModal({ isOpen, reason = 'onboarding', onClose, onPla
         backdropFilter: 'blur(14px)',
         display: 'flex',
         justifyContent: 'center',
-        alignItems: 'center',
-        padding: '24px',
+        alignItems: 'flex-start',
+        padding: '32px 24px',
         overflowY: 'auto',
+        boxSizing: 'border-box',
       }}
     >
       <div
@@ -204,6 +206,7 @@ export function PlanPaywallModal({ isOpen, reason = 'onboarding', onClose, onPla
           position: 'relative',
           width: '100%',
           maxWidth: '1040px',
+          margin: 'auto',
           background: '#050706',
           border: '1px solid rgba(255, 255, 255, 0.14)',
           borderRadius: '14px',
@@ -211,6 +214,7 @@ export function PlanPaywallModal({ isOpen, reason = 'onboarding', onClose, onPla
           boxShadow: '0 40px 100px rgba(0, 0, 0, 0.95)',
           fontFamily: sans,
           color: '#ffffff',
+          boxSizing: 'border-box',
         }}
       >
         <CornerReticles color="rgba(16, 185, 129, 0.6)" size={10} />
@@ -367,6 +371,15 @@ export function PlanPaywallModal({ isOpen, reason = 'onboarding', onClose, onPla
           })}
         </div>
       </div>
+
+      <style>{`
+        .sigma-mono-scroll { color-scheme: dark; }
+        .sigma-mono-scroll::-webkit-scrollbar { width: 5px; height: 5px; }
+        .sigma-mono-scroll::-webkit-scrollbar-track { background: #000000; }
+        .sigma-mono-scroll::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
+        .sigma-mono-scroll::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.16); border-radius: 999px; }
+        .sigma-mono-scroll::-webkit-scrollbar-thumb:hover { background: rgba(255,255,255,0.38); }
+      `}</style>
     </div>
   );
 }
@@ -775,9 +788,11 @@ export default function BillingPage({ onNavigateToApi }) {
           .bil-grid-3 { grid-template-columns: 1fr; }
         }
         .sigma-mono-scroll { color-scheme: dark; }
-        .sigma-mono-scroll::-webkit-scrollbar { width: 5px; }
+        .sigma-mono-scroll::-webkit-scrollbar { width: 5px; height: 5px; }
         .sigma-mono-scroll::-webkit-scrollbar-track { background: #000000; }
+        .sigma-mono-scroll::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
         .sigma-mono-scroll::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.16); border-radius: 999px; }
+        .sigma-mono-scroll::-webkit-scrollbar-thumb:hover { background: rgba(255,255,255,0.38); }
       `}</style>
     </div>
   );

@@ -68,7 +68,7 @@ export default function App() {
       {currentPage === 'platform' && (
         <div style={{ width: '100%', height: '100%', position: 'relative' }}>
           <div style={{ width: '100%', height: '100%', pointerEvents: isAuthenticated ? 'auto' : 'none', userSelect: isAuthenticated ? 'auto' : 'none' }}>
-            <Dashboard onNavigate={handleNavigate} />
+            <Dashboard onNavigate={handleNavigate} isAuthenticated={isAuthenticated} />
           </div>
           {showAuthModal && !isAuthenticated && (
             <AuthPage

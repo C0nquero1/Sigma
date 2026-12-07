@@ -13,7 +13,7 @@ import SettingsPage from '../components/SettingsPage';
 
 const API_BASE = (import.meta?.env?.VITE_API_BASE_URL || 'http://127.0.0.1:8000').replace(/\/$/, '');
 
-export default function Dashboard({ onNavigate }) {
+export default function Dashboard({ onNavigate, isAuthenticated = true }) {
   const [navExpanded, setNavExpanded] = useState(false);
   const [deckExpanded, setDeckExpanded] = useState(true);
   const [activePage, setActivePage] = useState('Command');
@@ -31,20 +31,22 @@ export default function Dashboard({ onNavigate }) {
   const [activeTourNode, setActiveTourNode] = useState(null);
   const [paywallReason, setPaywallReason] = useState(null); // null | 'onboarding' | 'exhausted'
 
-  // Trigger plan paywall once right after Sign in / Sign up onboarding
+  // Trigger plan paywall ONLY AFTER authentication completes (so AuthPage runs first and clicks are unlocked)
   useEffect(() => {
+    if (!isAuthenticated) {
+      setPaywallReason(null);
+      return;
+    }
     try {
-      const authGate = sessionStorage.getItem('sigma_auth_gate');
       const seen = sessionStorage.getItem('sigma_paywall_seen');
-      if (authGate || !seen) {
-        sessionStorage.removeItem('sigma_auth_gate');
+      if (!seen) {
         sessionStorage.setItem('sigma_paywall_seen', '1');
         setPaywallReason('onboarding');
       }
     } catch {
       // ignore storage restrictions
     }
-  }, []);
+  }, [isAuthenticated]);
 
   // CRITICAL FIX: Automatically close Deep Analysis when navigating away
   useEffect(() => {
@@ -109,7 +111,7 @@ export default function Dashboard({ onNavigate }) {
 
       {/* Plan Paywall Modal (Post-Auth Onboarding + Monthly Scan Limit Exhausted) */}
       <PlanPaywallModal
-        isOpen={Boolean(paywallReason)}
+        isOpen={isAuthenticated && Boolean(paywallReason)}
         reason={paywallReason || 'onboarding'}
         onClose={() => setPaywallReason(null)}
       />
