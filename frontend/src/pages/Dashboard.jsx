@@ -5,10 +5,13 @@ import TelemetryPanel from '../components/TelemetryPanel';
 import MapCanvas from '../components/MapCanvas';
 import DeepAnalysisTab from '../components/DeepAnalysisTab';
 import BusinessDashboard from '../components/BusinessDashboard';
-import API from '../components/API'; 
-import ExportData from '../components/ExportData'; 
+import API from '../components/API';
+import ExportData from '../components/ExportData';
+import BillingPage, { PlanPaywallModal, hasRemainingScans, recordScanUsage } from '../components/BillingPage';
 import Website from './Website';
 import SettingsPage from '../components/SettingsPage';
+
+const API_BASE = (import.meta?.env?.VITE_API_BASE_URL || 'http://127.0.0.1:8000').replace(/\/$/, '');
 
 export default function Dashboard({ onNavigate }) {
   const [navExpanded, setNavExpanded] = useState(false);
@@ -18,6 +21,7 @@ export default function Dashboard({ onNavigate }) {
   const [commandTab, setCommandTab] = useState('chat');
 
   const [scanData, setScanData] = useState(null);
+  const [scanError, setScanError] = useState(null);
   const [isSearching, setIsSearching] = useState(false);
   const [isDataGenerated, setIsDataGenerated] = useState(false);
   const [resolvedLocation, setResolvedLocation] = useState(null);
@@ -25,6 +29,22 @@ export default function Dashboard({ onNavigate }) {
 
   const [searchQuery, setSearchQuery] = useState('');
   const [activeTourNode, setActiveTourNode] = useState(null);
+  const [paywallReason, setPaywallReason] = useState(null); // null | 'onboarding' | 'exhausted'
+
+  // Trigger plan paywall once right after Sign in / Sign up onboarding
+  useEffect(() => {
+    try {
+      const authGate = sessionStorage.getItem('sigma_auth_gate');
+      const seen = sessionStorage.getItem('sigma_paywall_seen');
+      if (authGate || !seen) {
+        sessionStorage.removeItem('sigma_auth_gate');
+        sessionStorage.setItem('sigma_paywall_seen', '1');
+        setPaywallReason('onboarding');
+      }
+    } catch {
+      // ignore storage restrictions
+    }
+  }, []);
 
   // CRITICAL FIX: Automatically close Deep Analysis when navigating away
   useEffect(() => {
@@ -34,46 +54,65 @@ export default function Dashboard({ onNavigate }) {
   }, [activePage]);
 
   const executeIntelligenceScan = async (promptText, candidateToForce = null) => {
+    // Enforce monthly scan quota before calling backend
+    if (!hasRemainingScans()) {
+      setPaywallReason('exhausted');
+      return;
+    }
+
     setIsSearching(true);
     setIsDataGenerated(false);
+    setScanError(null);
     setContextHub(promptText);
     setSearchQuery(promptText);
 
-    setTimeout(() => {
-      const mockData = {
-        status: "TARGET_LOCKED",
-        city_overview: {
-          lat: candidateToForce ? candidateToForce.latitude : 6.5244,
-          lon: candidateToForce ? candidateToForce.longitude : 3.3792,
-          city_name: candidateToForce ? candidateToForce.name : promptText
-        },
-        financial_metrics: { daily_volume: 4218500, velocity: 84, digital_percentage: 15, markup: 12, digital_cash: 632775, physical_cash: 3585725, time_horizon: "Last 24hrs" },
-        taxonomy_metrics: { active_contributors: 12500, buyers: 8420, merchants: 1450 },
-        commodity_intelligence: { commodity: promptText.split(' ')[0] || "Commercial", live_street_price: 14500, unit: "kg", import_origin: "Southeast Asia via Apapa", formal_spread: "+18.4%" },
-        executive_summary: { overview_pill: `Live unbanked market data simulated for ${promptText}. The spatial analysis indicates a highly concentrated liquidity vortex within the primary aggregator hub.` },
-        deep_analysis: {
-          supply_chain_origin: "Tier-1 Port Corridors", buyer_demographic: "High-frequency micro-retailers", operational_risks: "Severe logistics bottleneck at North Gate",
-          overview_executive_summary: `Deep spatial analysis for ${promptText} reveals unrecorded cash velocity outperforming formal sector baselines by a factor of 3.2x.`,
-          micro_hotspots: [
-            { name: "Central Wholesale Hub", flow_share: "42.8%", peak_time: "14:00 - 16:30" },
-            { name: "Outer Transit Perimeter", flow_share: "18.2%", peak_time: "06:00 - 09:00" },
-            { name: "Capillary Retail Alley", flow_share: "39.0%", peak_time: "18:00 - 21:00" }
-          ],
-          data_provenance: { intercept_type: "Sentinel-1 SAR + Cellular RF", dwell_time: "Avg 42 min", engine_confidence: 96.4 }
-        }
-      };
+    try {
+      const payload = { prompt: promptText };
+      if (candidateToForce && candidateToForce.latitude != null && candidateToForce.longitude != null) {
+        payload.explicit_lat = Number(candidateToForce.latitude);
+        payload.explicit_lon = Number(candidateToForce.longitude);
+      }
 
-      setScanData(mockData);
-      setResolvedLocation({ lat: mockData.city_overview.lat, lng: mockData.city_overview.lon, name: mockData.city_overview.city_name });
-      setContextHub(mockData.city_overview.city_name);
+      const res = await fetch(`${API_BASE}/api/v1/intelligence/scan`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
 
-      setIsSearching(false);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data?.detail || `Backend returned HTTP ${res.status}`);
+      }
+      if (data?.status === 'AMBIGUOUS_TARGET') {
+        throw new Error(data?.message || 'Specify a more precise street, corridor, or city.');
+      }
+
+      setScanData(data);
+      const ov = data?.city_overview || {};
+      const resolvedName = ov.city_name || data?.temporal_context?.mobile_device_telemetry?.venue_anchor || promptText;
+      if (ov.lat != null && ov.lon != null) {
+        setResolvedLocation({ lat: Number(ov.lat), lng: Number(ov.lon), name: resolvedName });
+      }
+      setContextHub(resolvedName);
       setIsDataGenerated(true);
-    }, 2000);
+      recordScanUsage();
+    } catch (err) {
+      setScanError(err?.message || 'Unable to reach Sigma backend at http://127.0.0.1:8000.');
+      setIsDataGenerated(false);
+    } finally {
+      setIsSearching(false);
+    }
   };
 
   return (
     <div style={{ display: 'flex', height: '100vh', width: '100vw', background: '#000000', color: '#ededef', overflow: 'hidden', position: 'relative' }}>
+
+      {/* Plan Paywall Modal (Post-Auth Onboarding + Monthly Scan Limit Exhausted) */}
+      <PlanPaywallModal
+        isOpen={Boolean(paywallReason)}
+        reason={paywallReason || 'onboarding'}
+        onClose={() => setPaywallReason(null)}
+      />
 
       {/* Renders the Website over the dashboard if these tabs are clicked */}
       {['About', 'Documentation', 'Support'].includes(activePage) && (
@@ -91,7 +130,7 @@ export default function Dashboard({ onNavigate }) {
         pointerEvents: (activePage === 'Command' && canvasMode === 'analysis') ? 'auto' : 'none',
         transition: 'opacity 0.4s cubic-bezier(0.16, 1, 0.3, 1), padding-left 0.4s ease-in-out',
         zIndex: 40,
-        background: '#000000' // Changed to pure black
+        background: '#000000'
       }}>
         <div style={{ position: 'relative', width: '100%', height: '100%' }}>
           <DeepAnalysisTab canvasMode={canvasMode} scanData={scanData} contextHub={contextHub} setCanvasMode={setCanvasMode} />
@@ -105,19 +144,27 @@ export default function Dashboard({ onNavigate }) {
         ) : ['API', 'Export', 'Billing', 'Settings'].includes(activePage) ? (
           <div style={{ flex: 1, background: '#000000', color: '#fff', overflowY: 'auto' }}>
             {activePage === 'API' && <API />}
-            {activePage === 'Export' && <ExportData />}
-            {activePage === 'Settings' && <SettingsPage onNavigate={onNavigate} />}
+            {activePage === 'Export' && <ExportData scanData={scanData} contextHub={contextHub} />}
+            {activePage === 'Billing' && <BillingPage onNavigateToApi={() => setActivePage('API')} />}
+            {activePage === 'Settings' && (
+              <SettingsPage
+                onNavigate={onNavigate}
+                onReturn={() => setActivePage('Command')}
+                onNavigateToApi={() => setActivePage('API')}
+              />
+            )}
           </div>
         ) : (
-        <>
+        <div style={{ flex: 1, display: 'flex', minWidth: 0, height: '100%', position: 'relative' }}>
+          {/* 40% Command / Data Panel */}
           <div style={{ 
-            width: deckExpanded ? '460px' : '0px', 
-            minWidth: deckExpanded ? '460px' : '0px', 
-            maxWidth: deckExpanded ? '460px' : '0px', 
-            flex: deckExpanded ? '0 0 460px' : '0 0 0px', 
+            width: deckExpanded ? '40%' : '0%', 
+            minWidth: deckExpanded ? '360px' : '0px', 
+            maxWidth: deckExpanded ? '40%' : '0%', 
+            flex: deckExpanded ? '0 0 40%' : '0 0 0%', 
             display: 'flex', flexDirection: 'column', 
             background: '#000000', 
-            borderRight: '1px solid rgba(255,255,255,0.08)', // Pure black with white-lining grid aesthetic
+            borderRight: '1px solid rgba(255,255,255,0.08)',
             position: 'relative', 
             zIndex: 20, 
             transition: 'all 0.3s ease-in-out' 
@@ -142,6 +189,8 @@ export default function Dashboard({ onNavigate }) {
                   isSearching={isSearching}
                   isDataGenerated={isDataGenerated}
                   scanData={scanData}
+                  scanError={scanError}
+                  searchQuery={searchQuery}
                   contextHub={contextHub}
                   setCanvasMode={setCanvasMode}
                   activeTourNode={activeTourNode}
@@ -152,10 +201,11 @@ export default function Dashboard({ onNavigate }) {
             </div>
           </div>
 
-          <div style={{ flex: 1, position: 'relative' }}>
+          {/* 60% Map Canvas */}
+          <div style={{ flex: deckExpanded ? '1 1 60%' : '1 1 100%', minWidth: 0, position: 'relative' }}>
             <MapCanvas searchQuery={searchQuery} resolvedLocation={resolvedLocation} isDataGenerated={isDataGenerated} scanData={scanData} canvasMode={canvasMode} setCanvasMode={setCanvasMode} setActiveTourNode={setActiveTourNode} />
           </div>
-        </>
+        </div>
       )}
     </div>
   );

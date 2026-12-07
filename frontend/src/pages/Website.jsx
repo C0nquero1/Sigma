@@ -1,283 +1,1366 @@
-import React, { useState, useEffect } from 'react';
-import { 
-  Command, ArrowRight, Menu, X, Activity, 
-  Database, ShieldCheck, ChevronDown,TrendingUp, Check, Globe
-} from 'lucide-react';
+import React, { useState, useEffect, useRef } from 'react';
+import { ArrowRight, Menu, X, ChevronDown, Check, CornerDownLeft } from 'lucide-react';
 
-const sans = "'SF Pro Display', 'Inter', 'Geist', -apple-system, BlinkMacSystemFont, sans-serif";
-const mono = "'JetBrains Mono', 'Geist Mono', 'Fira Code', ui-monospace, monospace";
+const sans = "'Inter', 'SF Pro Display', -apple-system, BlinkMacSystemFont, sans-serif";
+const mono = "'JetBrains Mono', 'Geist Mono', ui-monospace, SFMono-Regular, monospace";
 
-const faqs = [
+/* --- Sleek Custom Modernist Architectural SVG Icons --- */
+const SigmaMark = ({ size = 18 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <path d="M4 5H20L12.5 12L20 19H4" stroke="currentColor" strokeWidth="2.1" strokeLinecap="square" strokeLinejoin="miter" />
+    <rect x="3" y="4" width="2" height="2" fill="#10b981" />
+    <rect x="19" y="18" width="2" height="2" fill="#10b981" />
+  </svg>
+);
+
+const IconSensorGrid = ({ size = 22 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <circle cx="12" cy="12" r="2.2" fill="#10b981" />
+    <circle cx="12" cy="12" r="6.5" stroke="currentColor" strokeWidth="1.3" strokeDasharray="2.5 2.5" />
+    <circle cx="12" cy="12" r="10.2" stroke="currentColor" strokeWidth="1.1" strokeOpacity="0.45" />
+    <path d="M12 1.8V4.5M12 19.5V22.2M1.8 12H4.5M19.5 12H22.2" stroke="currentColor" strokeWidth="1.3" />
+  </svg>
+);
+
+const IconCashPulse = ({ size = 22 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <rect x="2.5" y="4.5" width="19" height="15" rx="2" stroke="currentColor" strokeWidth="1.3" strokeOpacity="0.6" />
+    <path d="M5.5 14.5L9.5 10.5L13 13L18.5 7.5" stroke="#10b981" strokeWidth="1.8" strokeLinecap="square" />
+    <path d="M15.5 7.5H18.5V10.5" stroke="#10b981" strokeWidth="1.8" strokeLinecap="square" />
+    <circle cx="5.5" cy="14.5" r="1.2" fill="currentColor" />
+  </svg>
+);
+
+const IconSpatialCore = ({ size = 22 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <polygon points="12,2.2 20.5,7.1 20.5,16.9 12,21.8 3.5,16.9 3.5,7.1" stroke="currentColor" strokeWidth="1.3" />
+    <polygon points="12,6.5 16.8,9.3 16.8,14.7 12,17.5 7.2,14.7 7.2,9.3" stroke="#10b981" strokeWidth="1.3" />
+    <path d="M12 2.2V6.5M20.5 7.1L16.8 9.3M3.5 7.1L7.2 9.3M12 17.5V21.8" stroke="currentColor" strokeWidth="1.1" strokeOpacity="0.55" />
+  </svg>
+);
+
+const IconDeltaVerify = ({ size = 20 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <path d="M12 3.5L21 19.5H3L12 3.5Z" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="miter" />
+    <path d="M12 9.5V14" stroke="#10b981" strokeWidth="1.6" />
+    <rect x="11.2" y="15.8" width="1.6" height="1.6" fill="#10b981" />
+  </svg>
+);
+
+const IconCitationSeal = ({ size = 20 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <rect x="4" y="3" width="16" height="18" rx="1.5" stroke="currentColor" strokeWidth="1.3" />
+    <path d="M8 8.5H16M8 12H13.5" stroke="currentColor" strokeWidth="1.3" strokeOpacity="0.7" />
+    <path d="M8.5 16L10.5 18L15.5 13.5" stroke="#10b981" strokeWidth="1.7" strokeLinecap="square" />
+  </svg>
+);
+
+/* --- Rotating Multi-Category Hero Prompts --- */
+const HERO_PROMPTS = [
   {
-    q: "How exactly does the AI track cash velocity?",
-    a: "Our intelligence engine integrates with existing POS systems, mobile money APIs, and ground-fleet telemetry. It aggregates this data in real-time, mapping transaction densities to specific spatial zones to calculate exact cash flow per hour."
+    category: 'CASHFLOW & VELOCITY',
+    code: '01',
+    prompt: 'Map live hourly cash velocity across Oxford Street, London right now',
+    tag: 'Real-time local inflow vs. daily benchmark',
   },
   {
-    q: "Do I need technical knowledge to use the dashboard?",
-    a: "No. The Business Dashboard is designed for logistics executives and operators. The AI synthesizes complex data arrays into plain-English 'Master Execution Plans'. However, a Developer API is available for your engineering teams."
+    category: 'LIVE BUYERS & FOOTFALL',
+    code: '02',
+    prompt: 'How many active buyers are on the ground at Shibuya Crossing right now?',
+    tag: 'Active buyers, dwell time & live crowd phase',
   },
   {
-    q: "How accurate are the demand surge predictions?",
-    a: "Our predictive models operate at a 94.2% accuracy rate for 24-hour windows. By analyzing trailing 7-day historical baselines, competitor stock levels, and local friction points, the engine predicts surges before inventory depletes."
+    category: 'REALITY DELTA & PRICING',
+    code: '03',
+    prompt: 'Compare live street clearing prices vs. online listings in Namdaemun Market, Seoul',
+    tag: 'Expose price drift against stale assumptions',
   },
   {
-    q: "What is the pricing model?",
-    a: "We operate on a Hybrid Compute model. You pay a base subscription which includes an allowance of Compute Credits. Running live updates, AI chats, and deep exports consume credits. You can top-up instantly at any time."
-  }
+    category: 'CORRIDOR & SITE ENTRY',
+    code: '04',
+    prompt: 'Evaluate peak trading windows and buyer conversion on Nørrebrogade, Copenhagen',
+    tag: 'Before signing a lease or opening a branch',
+  },
+  {
+    category: 'INVENTORY & STOCKOUT',
+    code: '05',
+    prompt: 'Track wholesale apparel turnover and restock pressure in San Victorino, Bogotá',
+    tag: 'Days inventory outstanding & demand spikes',
+  },
+  {
+    category: 'SETTLEMENT & LIQUIDITY',
+    code: '06',
+    prompt: 'Measure cash-to-digital settlement split and liquidity in Souk Semmarine, Marrakech',
+    tag: 'In-transit float, CICO rails & clearing speed',
+  },
 ];
 
-const MatrixGrid = () => {
-  return (
-    <div style={{ position: 'absolute', top: 0, left: 0, right: 0, height: '900px', zIndex: 0, pointerEvents: 'none', display: 'flex', justifyContent: 'center', overflow: 'hidden' }}>
-      <div style={{ 
-        width: '100%', maxWidth: '1400px', height: '100%', 
-        display: 'grid', gridTemplateColumns: 'repeat(12, 1fr)', gridTemplateRows: 'repeat(8, 100px)',
-        borderLeft: '1px solid rgba(255,255,255,0.06)', borderTop: '1px solid rgba(255,255,255,0.06)'
-      }}>
-        {[...Array(96)].map((_, i) => {
-          let glow = null;
-          if (i === 10) glow = 'linear-gradient(90deg, transparent, #012a14, #02401f)';
-          if (i === 11) glow = 'linear-gradient(90deg, #02401f, transparent)';
-          if (i === 21) glow = 'linear-gradient(90deg, transparent, #011a0c, #034a26)';
-          if (i === 22) glow = 'linear-gradient(90deg, #034a26, #02401f, #011a0c)';
-          if (i === 23) glow = 'linear-gradient(90deg, #011a0c, transparent)';
-          if (i === 33) glow = 'linear-gradient(90deg, transparent, #02401f)';
-          if (i === 34) glow = 'linear-gradient(90deg, #02401f, #011a0c)';
-          if (i === 45) glow = 'linear-gradient(90deg, transparent, #034a26)';
-          if (i === 46) glow = 'linear-gradient(90deg, #034a26, #012a14)';
-          if (i === 47) glow = 'linear-gradient(90deg, #012a14, transparent)';
+/* --- 3-Column Sensor Architecture --- */
+const SENSOR_COLUMNS = [
+  {
+    index: '01',
+    title: 'Physical & Mobility Sensors',
+    icon: IconSensorGrid,
+    summary: 'Measures real human movement, crowd density, and corridor reach without deploying hardware.',
+    signals: [
+      'Cellular & commercial RF signal density',
+      'Live pedestrian & vehicular kinematics',
+      'Observed venue occupancy & dwell histograms',
+      'Transit hub, crossing & micro-mobility telemetry',
+      'Public optical feeds & spatial flow dynamics, and more',
+    ],
+  },
+  {
+    index: '02',
+    title: 'Commerce & Settlement Rails',
+    icon: IconCashPulse,
+    summary: 'Captures what people are actually paying on the street and how liquidity clears.',
+    signals: [
+      'Live localized retail & wholesale clearing prices',
+      'Verified multi-sector basket & ticket distributions',
+      'Cash-in / cash-out (CICO) node & financial switch health',
+      'Sovereign interbank & live OTC liquidity spreads',
+      'Observed merchant density & active trading schedules, and more',
+    ],
+  },
+  {
+    index: '03',
+    title: 'Spatial & Predictive Synthesis',
+    icon: IconSpatialCore,
+    summary: 'Turns raw multi-sensor telemetry into audited cashflow, Reality Deltas, and executable briefs.',
+    signals: [
+      'H3 hexagonal spatial indexing & 3D urban footprints',
+      'Clock-phase verification (open, ramping, peaking, closed)',
+      'Atmospheric & local event-pulse demand elasticity',
+      'Trailing 7-day ledger calibration & ML forecasting',
+      'Cryptographically hashed Living Citations, and more',
+    ],
+  },
+];
 
-          return (
-            <div key={i} style={{ borderRight: '1px solid rgba(255,255,255,0.06)', borderBottom: '1px solid rgba(255,255,255,0.06)', position: 'relative' }}>
-              {glow && (
-                <div style={{ 
-                  position: 'absolute', inset: '1px', background: glow, 
-                  opacity: 0.8, filter: 'blur(8px)', animation: 'pulseSlow 4s ease-in-out infinite alternate' 
-                }} />
-              )}
-            </div>
-          );
-        })}
-      </div>
-    </div>
-  );
+const faqTagStyle = {
+  fontFamily: mono,
+  fontSize: '12px',
+  color: '#e4e4e7',
+  background: 'rgba(255,255,255,0.06)',
+  border: '1px solid rgba(255,255,255,0.1)',
+  padding: '1px 6px',
+  borderRadius: '4px',
 };
+
+/* --- Honest, Physical-Reality FAQs (5 Skeptic Questions, Zero Jargon) --- */
+const FAQS = [
+  {
+    q: 'Do you have people physically counting shoppers on every street?',
+    a: (
+      <>
+        No—and no company could scale globally if it did. Just like Waze measures traffic without standing on every highway and Zillow values homes without entering every living room, Sigma triangulates{' '}
+        <strong style={{ color: '#ffffff', fontWeight: '600' }}>real-time digital exhaust emitted by physical reality</strong>: live traffic flow and queue sensors, public street cameras, live OTC currency orderbooks, local retail price listings, scanned receipt ledgers, bank/ATM gateway geometry, weather radar, and local clocks.
+      </>
+    ),
+  },
+  {
+    q: 'How accurate are the numbers really?',
+    a: (
+      <>
+        Accuracy depends on sensor density—which is why Sigma never hides behind a single mysterious score. Every metric displays its exact{' '}
+        <strong style={{ color: '#ffffff', fontWeight: '600' }}>Provenance Tag</strong> (<span style={faqTagStyle}>Live Sensor</span>,{' '}
+        <span style={faqTagStyle}>Corpus Benchmark</span>, or <span style={faqTagStyle}>Sensor Modeled</span>) and its{' '}
+        <strong style={{ color: '#ffffff', fontWeight: '600' }}>P25–P75 empirical range</strong>. Direct sensor feeds (FX, street speed, weather, clearing prices) reflect real-time ground conditions; modeled footfall on small undocumented streets represents a physically grounded range built from mapped storefronts, transit, crossings, and congestion.
+      </>
+    ),
+  },
+  {
+    q: 'Why did a market show 0 live visitors when I checked it?',
+    a: (
+      <>
+        Because it is physically closed right now in its local timezone. Unlike static tools that display the same averages at 3:00 AM and 2:00 PM, Sigma locks to the exact legal clock of the street—showing{' '}
+        <span style={faqTagStyle}>0</span> live activity after hours while keeping the daytime trading benchmark separate for planning.
+      </>
+    ),
+  },
+  {
+    q: 'Why use Sigma instead of ChatGPT, Google, or a Statista report?',
+    a: (
+      <>
+        General AI models guess from stale training text, and market-research PDFs are often 1–3 years out of date. Sigma queries live physical sensors, real-time street FX orderbooks, and current local retail listings at the moment you ask—and shows you the exact{' '}
+        <strong style={{ color: '#ffffff', fontWeight: '600' }}>Reality Delta</strong> between outdated static reports and what is happening on the street today.
+      </>
+    ),
+  },
+  {
+    q: 'How should a business owner actually use this data?',
+    a: 'Treat Sigma as your live field scout before spending money: validate a new shop location before signing a lease, check your replacement-cost price floor every morning when FX moves, schedule staff and local ads around actual peak conversion windows, and route deliveries around live congestion and weather friction.',
+  },
+];
+
+/* --- Precision Dot-Matrix & Emerald Grid Background --- */
+const MatrixGrid = () => (
+  <div
+    style={{
+      position: 'absolute',
+      top: 0,
+      left: 0,
+      right: 0,
+      height: '960px',
+      zIndex: 0,
+      pointerEvents: 'none',
+      display: 'flex',
+      justifyContent: 'center',
+      overflow: 'hidden',
+    }}
+  >
+    <div
+      style={{
+        width: '100%',
+        maxWidth: '1440px',
+        height: '100%',
+        position: 'relative',
+        backgroundImage:
+          'radial-gradient(rgba(255,255,255,0.09) 1px, transparent 1px), linear-gradient(to right, rgba(255,255,255,0.035) 1px, transparent 1px), linear-gradient(to bottom, rgba(255,255,255,0.035) 1px, transparent 1px)',
+        backgroundSize: '24px 24px, 120px 120px, 120px 120px',
+        maskImage: 'radial-gradient(ellipse 85% 75% at 50% 22%, #000 40%, transparent 100%)',
+        WebkitMaskImage: 'radial-gradient(ellipse 85% 75% at 50% 22%, #000 40%, transparent 100%)',
+      }}
+    >
+      {/* Subtle restrained dark-emerald architectural glow */}
+      <div
+        style={{
+          position: 'absolute',
+          top: '90px',
+          right: '8%',
+          width: '420px',
+          height: '320px',
+          background: 'radial-gradient(circle, rgba(6, 78, 59, 0.34) 0%, rgba(2, 44, 22, 0.14) 48%, transparent 75%)',
+          filter: 'blur(36px)',
+          animation: 'pulseSlow 5s ease-in-out infinite alternate',
+        }}
+      />
+    </div>
+  </div>
+);
+
+/* --- Architectural Corner Reticle Brackets (Frontier Style) --- */
+const CornerReticles = ({ color = 'rgba(16, 185, 129, 0.55)', size = 10 }) => (
+  <>
+    <span style={{ position: 'absolute', top: -1, left: -1, width: size, height: size, borderTop: `1.5px solid ${color}`, borderLeft: `1.5px solid ${color}`, pointerEvents: 'none' }} />
+    <span style={{ position: 'absolute', top: -1, right: -1, width: size, height: size, borderTop: `1.5px solid ${color}`, borderRight: `1.5px solid ${color}`, pointerEvents: 'none' }} />
+    <span style={{ position: 'absolute', bottom: -1, left: -1, width: size, height: size, borderBottom: `1.5px solid ${color}`, borderLeft: `1.5px solid ${color}`, pointerEvents: 'none' }} />
+    <span style={{ position: 'absolute', bottom: -1, right: -1, width: size, height: size, borderBottom: `1.5px solid ${color}`, borderRight: `1.5px solid ${color}`, pointerEvents: 'none' }} />
+  </>
+);
 
 export default function Website({ onNavigate }) {
   const [scrolled, setScrolled] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [openFaq, setOpenFaq] = useState(0);
 
-  useEffect(() => {
-    const handleScroll = () => setScrolled(window.scrollY > 20);
-    window.addEventListener('scroll', handleScroll);
-    return () => window.removeEventListener('scroll', handleScroll);
-  }, []);
+  // Swiping Hero Prompt State
+  const [promptIndex, setPromptIndex] = useState(0);
+  const [isSwiping, setIsSwiping] = useState(false);
+  const [userPrompt, setUserPrompt] = useState('');
+  const [inputFocused, setInputFocused] = useState(false);
+  const [promptHovered, setPromptHovered] = useState(false);
+  const inputRef = useRef(null);
 
-  // Safe navigation handler
-  const handleNav = (route) => {
-    if (onNavigate) onNavigate(route);
+  // Swipe smoothly across categories every 4s unless user is typing or hovering
+  useEffect(() => {
+    if (inputFocused || promptHovered || userPrompt.trim().length > 0) return;
+    const interval = setInterval(() => {
+      setIsSwiping(true);
+      setTimeout(() => {
+        setPromptIndex((prev) => (prev + 1) % HERO_PROMPTS.length);
+        setIsSwiping(false);
+      }, 240);
+    }, 4000);
+    return () => clearInterval(interval);
+  }, [inputFocused, promptHovered, userPrompt]);
+
+  const activeExample = HERO_PROMPTS[promptIndex];
+
+  // Platform-first entry flow: routes directly into the platform view and arms the auth modal gate
+  const enterPlatform = (authMode = 'signup', explicitPrompt = '') => {
+    const chosenPrompt = (explicitPrompt || userPrompt || activeExample.prompt).trim();
+    try {
+      sessionStorage.setItem('sigma_auth_gate', authMode);
+      if (chosenPrompt) {
+        sessionStorage.setItem('sigma_pending_prompt', chosenPrompt);
+      }
+    } catch {
+      // ignore storage restrictions
+    }
+    if (onNavigate) {
+      onNavigate('platform');
+    }
+  };
+
+  const handleHeroSubmit = (e) => {
+    e.preventDefault();
+    enterPlatform('signup', userPrompt.trim() || activeExample.prompt);
+  };
+
+  const selectCategory = (idx) => {
+    setIsSwiping(true);
+    setTimeout(() => {
+      setPromptIndex(idx);
+      setIsSwiping(false);
+    }, 150);
   };
 
   return (
-    <div style={{ background: '#000000', height: '100vh', color: '#fff', fontFamily: sans, position: 'relative', overflowX: 'hidden', overflowY: 'auto' }}>
-      
+    <div
+      className="sigma-scroll"
+      onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 20)}
+      style={{
+        background: '#000000',
+        height: '100vh',
+        color: '#ffffff',
+        fontFamily: sans,
+        position: 'relative',
+        overflowX: 'hidden',
+        overflowY: 'auto',
+        scrollBehavior: 'smooth',
+      }}
+    >
       <MatrixGrid />
 
-      <nav style={{ 
-        position: 'fixed', top: 0, left: 0, right: 0, zIndex: 100,
-        background: scrolled ? 'rgba(0,0,0,0.85)' : 'transparent',
-        backdropFilter: scrolled ? 'blur(20px)' : 'none',
-        borderBottom: scrolled ? '1px solid rgba(255,255,255,0.08)' : '1px solid transparent',
-        transition: 'all 0.3s ease'
-      }}>
-        <div style={{ maxWidth: '1400px', margin: '0 auto', padding: '20px 5vw', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          
-          <div style={{ display: 'flex', alignItems: 'center', gap: '12px', cursor: 'pointer' }} onClick={() => handleNav('landing')}>
-            <div style={{ width: '28px', height: '28px', border: '1px solid #fff', borderRadius: '6px', display: 'flex', justifyContent: 'center', alignItems: 'center', color: '#fff' }}>
-              <Command size={14} strokeWidth={2.5} />
+      {/* --- Navigation --- */}
+      <nav
+        style={{
+          position: 'fixed',
+          top: 0,
+          left: 0,
+          right: 0,
+          zIndex: 100,
+          background: scrolled ? 'rgba(0, 0, 0, 0.86)' : 'transparent',
+          backdropFilter: scrolled ? 'blur(18px)' : 'none',
+          borderBottom: scrolled ? '1px solid rgba(255,255,255,0.08)' : '1px solid transparent',
+          transition: 'all 0.25s ease',
+        }}
+      >
+        <div
+          style={{
+            maxWidth: '1360px',
+            margin: '0 auto',
+            padding: '18px 5vw',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+          }}
+        >
+          <div
+            style={{ display: 'flex', alignItems: 'center', gap: '11px', cursor: 'pointer' }}
+            onClick={() => onNavigate && onNavigate('landing')}
+          >
+            <div
+              style={{
+                width: '30px',
+                height: '30px',
+                border: '1px solid rgba(255,255,255,0.22)',
+                background: '#070908',
+                borderRadius: '6px',
+                display: 'flex',
+                justifyContent: 'center',
+                alignItems: 'center',
+                color: '#fff',
+              }}
+            >
+              <SigmaMark size={16} />
             </div>
-            <span style={{ fontSize: '18px', fontWeight: '800', letterSpacing: '-0.5px' }}>Platform</span>
+            <span style={{ fontSize: '17px', fontWeight: '700', letterSpacing: '-0.03em' }}>Sigma</span>
+            <span
+              style={{
+                fontFamily: mono,
+                fontSize: '10px',
+                color: '#10b981',
+                border: '1px solid rgba(16, 185, 129, 0.3)',
+                background: 'rgba(2, 44, 22, 0.5)',
+                padding: '2px 7px',
+                borderRadius: '4px',
+                letterSpacing: '0.08em',
+              }}
+            >
+              LIVE
+            </span>
           </div>
 
-          <div className="desktop-nav" style={{ display: 'flex', gap: '40px', alignItems: 'center' }}>
-            {['About', 'Docs', 'Support'].map(link => (
-              <a key={link} href={`#${link.toLowerCase()}`} style={{ fontSize: '14px', color: '#a1a1aa', textDecoration: 'none', fontWeight: '500', transition: 'color 0.2s' }} className="nav-link-hover">
-                {link}
+          <div className="desktop-nav" style={{ display: 'flex', gap: '36px', alignItems: 'center' }}>
+            {[
+              { label: 'How It Works', href: '#sensors' },
+              { label: 'Product', href: '#product' },
+              { label: 'API', href: '#docs' },
+              { label: 'FAQ', href: '#support' },
+            ].map((link) => (
+              <a
+                key={link.label}
+                href={link.href}
+                style={{ fontSize: '13.5px', color: '#a1a1aa', textDecoration: 'none', fontWeight: '500', transition: 'color 0.2s' }}
+                className="nav-link-hover"
+              >
+                {link.label}
               </a>
             ))}
           </div>
 
-          <div className="desktop-nav" style={{ display: 'flex', alignItems: 'center', gap: '24px' }}>
-            <button onClick={() => handleNav('login')} style={{ background: 'transparent', border: 'none', fontSize: '14px', color: '#fff', textDecoration: 'none', fontWeight: '600', cursor: 'pointer' }} className="nav-link-hover">
-              Log in
+          <div className="desktop-nav" style={{ display: 'flex', alignItems: 'center', gap: '20px' }}>
+            <button
+              onClick={() => enterPlatform('login')}
+              style={{
+                background: 'transparent',
+                border: 'none',
+                fontSize: '13.5px',
+                color: '#d4d4d8',
+                fontWeight: '600',
+                cursor: 'pointer',
+              }}
+              className="nav-link-hover"
+            >
+              Sign in
             </button>
-            <button onClick={() => handleNav('signup')} style={{ background: '#fff', color: '#000', border: 'none', padding: '10px 24px', borderRadius: '100px', fontSize: '14px', fontWeight: '700', cursor: 'pointer', transition: 'transform 0.2s' }} className="btn-scale">
-              Get Started
+            <button
+              onClick={() => enterPlatform('signup')}
+              style={{
+                background: '#ffffff',
+                color: '#000000',
+                border: 'none',
+                padding: '9px 20px',
+                borderRadius: '100px',
+                fontSize: '13.5px',
+                fontWeight: '700',
+                cursor: 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '6px',
+                transition: 'transform 0.2s ease',
+              }}
+              className="btn-scale"
+            >
+              Get Started <ArrowRight size={14} />
             </button>
           </div>
 
-          <button className="mobile-nav-toggle" onClick={() => setMobileMenuOpen(!mobileMenuOpen)} style={{ background: 'transparent', border: 'none', color: '#fff', cursor: 'pointer' }}>
-            {mobileMenuOpen ? <X size={24} /> : <Menu size={24} />}
+          <button
+            className="mobile-nav-toggle"
+            onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
+            style={{ background: 'transparent', border: 'none', color: '#fff', cursor: 'pointer' }}
+            aria-label="Toggle Menu"
+          >
+            {mobileMenuOpen ? <X size={22} /> : <Menu size={22} />}
           </button>
         </div>
+
+        {/* Mobile Drawer */}
+        {mobileMenuOpen && (
+          <div
+            style={{
+              background: '#050606',
+              borderBottom: '1px solid rgba(255,255,255,0.1)',
+              padding: '20px 5vw 28px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '18px',
+            }}
+          >
+            {[
+              { label: 'How It Works', href: '#sensors' },
+              { label: 'Product', href: '#product' },
+              { label: 'API', href: '#docs' },
+              { label: 'FAQ', href: '#support' },
+            ].map((link) => (
+              <a
+                key={link.label}
+                href={link.href}
+                onClick={() => setMobileMenuOpen(false)}
+                style={{ fontSize: '15px', color: '#e4e4e7', textDecoration: 'none', fontWeight: '500' }}
+              >
+                {link.label}
+              </a>
+            ))}
+            <div style={{ display: 'flex', gap: '12px', paddingTop: '8px' }}>
+              <button
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  enterPlatform('login');
+                }}
+                style={{
+                  flex: 1,
+                  background: 'transparent',
+                  color: '#fff',
+                  border: '1px solid rgba(255,255,255,0.2)',
+                  padding: '11px',
+                  borderRadius: '100px',
+                  fontSize: '14px',
+                  fontWeight: '600',
+                }}
+              >
+                Sign in
+              </button>
+              <button
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  enterPlatform('signup');
+                }}
+                style={{
+                  flex: 1,
+                  background: '#fff',
+                  color: '#000',
+                  border: 'none',
+                  padding: '11px',
+                  borderRadius: '100px',
+                  fontSize: '14px',
+                  fontWeight: '700',
+                }}
+              >
+                Get Started
+              </button>
+            </div>
+          </div>
+        )}
       </nav>
 
-      <main style={{ position: 'relative', zIndex: 1, maxWidth: '1400px', margin: '0 auto', padding: '160px 5vw 120px 5vw', display: 'flex', flexDirection: 'column' }}>
-        <div style={{ maxWidth: '600px', paddingTop: '80px', animation: 'fadeInUp 0.8s ease-out backwards' }}>
-          
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '40px' }}>
-            <div style={{ background: 'rgba(255,255,255,0.1)', padding: '4px', borderRadius: '4px' }}>
-              <Command size={12} color="#a1a1aa" />
-            </div>
-            <span style={{ fontSize: '13px', color: '#e4e4e7', fontFamily: sans, fontWeight: '500' }}>
-              Command Engine is live now. <span onClick={() => handleNav('signup')} style={{ color: '#a1a1aa', textDecoration: 'underline', cursor: 'pointer' }} className="nav-link-hover">Try the first intelligence agent.</span>
+      {/* --- HERO: Personal Pain Point + Swiping Multi-Category Command Input --- */}
+      <main
+        style={{
+          position: 'relative',
+          zIndex: 1,
+          maxWidth: '1360px',
+          margin: '0 auto',
+          padding: '148px 5vw 110px 5vw',
+        }}
+      >
+        <div style={{ maxWidth: '860px', animation: 'fadeInUp 0.7s ease-out backwards' }}>
+          {/* Live Telemetry Eyebrow */}
+          <div
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '10px',
+              padding: '6px 12px',
+              borderRadius: '6px',
+              border: '1px solid rgba(255,255,255,0.1)',
+              background: 'rgba(10, 12, 11, 0.85)',
+              marginBottom: '32px',
+            }}
+          >
+            <span
+              style={{
+                width: '7px',
+                height: '7px',
+                borderRadius: '50%',
+                background: '#10b981',
+                boxShadow: '0 0 10px rgba(16, 185, 129, 0.8)',
+              }}
+            />
+            <span style={{ fontFamily: mono, fontSize: '11px', color: '#d4d4d8', letterSpacing: '0.07em' }}>
+              PHYSICAL REALITY ENGINE // LIVE STREET TELEMETRY
             </span>
           </div>
 
-          <h1 style={{ fontSize: 'clamp(48px, 6vw, 72px)', fontWeight: '800', lineHeight: '1.05', letterSpacing: '-0.04em', marginBottom: '24px', color: '#fff' }}>
-            Business intelligence in real-time.
+          {/* Reconstructed Pain-Point Headline */}
+          <h1
+            style={{
+              fontSize: 'clamp(40px, 5.6vw, 68px)',
+              fontWeight: '700',
+              lineHeight: '1.05',
+              letterSpacing: '-0.04em',
+              margin: '0 0 24px 0',
+              color: '#ffffff',
+            }}
+          >
+            Stop basing your next move on word-of-mouth and yesterday&apos;s news.
+            <span style={{ display: 'block', color: '#a1a1aa', marginTop: '6px' }}>
+              See live money moving on any street.
+            </span>
           </h1>
 
-          <p style={{ fontSize: 'clamp(16px, 2vw, 18px)', color: '#a1a1aa', lineHeight: '1.6', marginBottom: '48px', fontWeight: '400', maxWidth: '500px' }}>
-            The most powerful serverless platform for tracking physical cash velocity and mapping supply chain liquidity. Build. Deploy. Scale.
+          <p
+            style={{
+              fontSize: 'clamp(16px, 1.8vw, 18.5px)',
+              color: '#a1a1aa',
+              lineHeight: '1.65',
+              margin: '0 0 42px 0',
+              maxWidth: '680px',
+              fontWeight: '400',
+            }}
+          >
+            Most commercial decisions still rely on second-hand recommendations, yesterday&apos;s articles,
+            or months-old research reports. Sigma reads live ground reality—showing active buyers,
+            real clearing prices, and hourly cash velocity anywhere on earth.
           </p>
 
-          <div style={{ display: 'flex', gap: '16px', alignItems: 'center', flexWrap: 'wrap' }}>
-            <button onClick={() => handleNav('signup')} style={{ background: '#fff', color: '#000', border: 'none', padding: '14px 28px', borderRadius: '100px', fontSize: '15px', fontWeight: '700', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '8px', transition: 'transform 0.2s' }} className="btn-scale">
-              <Command size={16} /> Get Started
+          {/* Interactive Multi-Category Swiping Prompt Box */}
+          <form
+            onSubmit={handleHeroSubmit}
+            onMouseEnter={() => setPromptHovered(true)}
+            onMouseLeave={() => setPromptHovered(false)}
+            style={{ maxWidth: '760px', marginBottom: '26px' }}
+          >
+            <div
+              style={{
+                position: 'relative',
+                background: '#070908',
+                border: inputFocused
+                  ? '1px solid rgba(16, 185, 129, 0.55)'
+                  : '1px solid rgba(255, 255, 255, 0.14)',
+                borderRadius: '10px',
+                padding: '8px 8px 8px 18px',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '12px',
+                boxShadow: inputFocused
+                  ? '0 0 0 1px rgba(16, 185, 129, 0.15), 0 24px 70px rgba(0,0,0,0.85)'
+                  : '0 24px 70px rgba(0,0,0,0.75)',
+                transition: 'border-color 0.2s ease, box-shadow 0.2s ease',
+              }}
+            >
+              <CornerReticles color={inputFocused ? '#10b981' : 'rgba(16, 185, 129, 0.45)'} size={9} />
+
+              <span style={{ fontFamily: mono, fontSize: '13px', color: '#10b981', flexShrink: 0 }}>&gt;_</span>
+
+              {/* Input + Swiping Prompt Overlay */}
+              <div style={{ position: 'relative', flex: 1, minHeight: '42px', display: 'flex', alignItems: 'center' }}>
+                <input
+                  ref={inputRef}
+                  type="text"
+                  value={userPrompt}
+                  onChange={(e) => setUserPrompt(e.target.value)}
+                  onFocus={() => setInputFocused(true)}
+                  onBlur={() => setInputFocused(false)}
+                  placeholder={inputFocused ? 'Ask Sigma about any street, corridor, or product...' : ''}
+                  aria-label="Ask Sigma a live commercial intelligence prompt"
+                  style={{
+                    width: '100%',
+                    background: 'transparent',
+                    border: 'none',
+                    outline: 'none',
+                    color: '#ffffff',
+                    fontSize: '15px',
+                    fontFamily: sans,
+                    fontWeight: '450',
+                    position: 'relative',
+                    zIndex: 2,
+                  }}
+                />
+                {!userPrompt && !inputFocused && (
+                  <div
+                    onClick={() => inputRef.current && inputRef.current.focus()}
+                    style={{
+                      position: 'absolute',
+                      inset: 0,
+                      display: 'flex',
+                      alignItems: 'center',
+                      pointerEvents: 'none',
+                      overflow: 'hidden',
+                    }}
+                  >
+                    <span
+                      style={{
+                        fontSize: '15px',
+                        color: '#d4d4d8',
+                        whiteSpace: 'nowrap',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        transition: 'opacity 0.24s ease, transform 0.24s ease',
+                        opacity: isSwiping ? 0 : 1,
+                        transform: isSwiping ? 'translateY(-8px)' : 'translateY(0)',
+                      }}
+                    >
+                      {activeExample.prompt}
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              <button
+                type="submit"
+                style={{
+                  background: '#ffffff',
+                  color: '#000000',
+                  border: 'none',
+                  padding: '12px 20px',
+                  borderRadius: '7px',
+                  fontSize: '13.5px',
+                  fontWeight: '700',
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '7px',
+                  flexShrink: 0,
+                  transition: 'transform 0.18s ease',
+                }}
+                className="btn-scale"
+              >
+                Run Scan <CornerDownLeft size={14} />
+              </button>
+            </div>
+
+            {/* Active Category Indicator Bar Underneath */}
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                flexWrap: 'wrap',
+                gap: '12px',
+                marginTop: '14px',
+                padding: '0 4px',
+              }}
+            >
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '10px',
+                  transition: 'opacity 0.24s ease',
+                  opacity: isSwiping ? 0.35 : 1,
+                }}
+              >
+                <span
+                  style={{
+                    fontFamily: mono,
+                    fontSize: '10.5px',
+                    fontWeight: '700',
+                    color: '#10b981',
+                    background: 'rgba(2, 44, 22, 0.7)',
+                    border: '1px solid rgba(16, 185, 129, 0.35)',
+                    padding: '3px 9px',
+                    borderRadius: '4px',
+                    letterSpacing: '0.07em',
+                  }}
+                >
+                  [{activeExample.code}] {activeExample.category}
+                </span>
+                <span style={{ fontSize: '12.5px', color: '#71717a' }}>{activeExample.tag}</span>
+              </div>
+
+              {/* Interactive Category Swipe Indicators */}
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                {HERO_PROMPTS.map((item, idx) => (
+                  <button
+                    key={item.category}
+                    type="button"
+                    onClick={() => selectCategory(idx)}
+                    title={item.category}
+                    style={{
+                      width: idx === promptIndex ? '22px' : '6px',
+                      height: '6px',
+                      borderRadius: '100px',
+                      border: 'none',
+                      padding: 0,
+                      cursor: 'pointer',
+                      background: idx === promptIndex ? '#10b981' : 'rgba(255,255,255,0.2)',
+                      transition: 'all 0.25s ease',
+                    }}
+                  />
+                ))}
+              </div>
+            </div>
+          </form>
+
+          {/* Secondary Action Strip */}
+          <div style={{ display: 'flex', gap: '16px', alignItems: 'center', flexWrap: 'wrap', paddingTop: '8px' }}>
+            <button
+              onClick={() => enterPlatform('signup')}
+              style={{
+                background: 'rgba(2, 44, 22, 0.45)',
+                color: '#ecfdf5',
+                border: '1px solid rgba(16, 185, 129, 0.4)',
+                padding: '11px 22px',
+                borderRadius: '100px',
+                fontSize: '13.5px',
+                fontWeight: '600',
+                cursor: 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '8px',
+                transition: 'all 0.2s',
+              }}
+              className="btn-scale"
+            >
+              Launch Sigma Platform <ArrowRight size={14} />
             </button>
-            <button style={{ background: '#000', color: '#fff', border: '1px solid rgba(255,255,255,0.2)', padding: '14px 28px', borderRadius: '100px', fontSize: '15px', fontWeight: '600', cursor: 'pointer', transition: 'all 0.2s' }} className="btn-outline">
-              Explore docs
-            </button>
+            <a
+              href="#sensors"
+              style={{
+                color: '#a1a1aa',
+                textDecoration: 'none',
+                fontSize: '13.5px',
+                fontWeight: '500',
+                padding: '11px 8px',
+              }}
+              className="nav-link-hover"
+            >
+              See how Sigma verifies ground truth
+            </a>
           </div>
         </div>
       </main>
 
-      <section id="about" style={{ position: 'relative', zIndex: 1, background: '#000', borderTop: '1px solid rgba(255,255,255,0.08)', padding: '120px 5vw' }}>
-        <div style={{ maxWidth: '1200px', margin: '0 auto' }}>
-          <div style={{ marginBottom: '80px', maxWidth: '600px' }}>
-            <h3 style={{ fontSize: '40px', fontWeight: '800', color: '#fff', letterSpacing: '-0.03em', margin: '0 0 16px 0', lineHeight: 1.1 }}>Not just a dashboard.<br/>An autonomous brain.</h3>
-            <p style={{ fontSize: '16px', color: '#a1a1aa', lineHeight: '1.6' }}>The platform pulls live signals from your infrastructure to map exact liquidity flow, predict demand surges, and execute commands.</p>
+      {/* --- SECTION 2: "Nobody believes a landing page. Everyone believes their own eyes." --- */}
+      <section
+        id="proof"
+        style={{
+          position: 'relative',
+          zIndex: 1,
+          background: '#030404',
+          borderTop: '1px solid rgba(255,255,255,0.08)',
+          padding: '110px 5vw',
+        }}
+      >
+        <div style={{ maxWidth: '1240px', margin: '0 auto' }}>
+          <div style={{ maxWidth: '720px', marginBottom: '64px' }}>
+            <div style={{ fontFamily: mono, fontSize: '11px', color: '#10b981', letterSpacing: '0.1em', marginBottom: '16px' }}>
+              ■ WHY IT WORKS [01]
+            </div>
+            <h2
+              style={{
+                fontSize: 'clamp(32px, 4vw, 46px)',
+                fontWeight: '700',
+                letterSpacing: '-0.035em',
+                lineHeight: '1.1',
+                margin: '0 0 18px 0',
+                color: '#ffffff',
+              }}
+            >
+              Nobody believes a landing page.
+              <br />
+              <span style={{ color: '#a1a1aa' }}>Everyone believes their own eyes.</span>
+            </h2>
+            <p style={{ fontSize: '16px', color: '#a1a1aa', lineHeight: '1.65', margin: 0 }}>
+              Test Sigma on the street you already know best. It shows you live cash moving on the
+              ground, how many buyers are active right now, what transactions are actually clearing for, and
+              whether demand is ramping, peaking, or draining.
+            </p>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '32px' }}>
-            <div className="feature-block">
-              <div style={{ width: '48px', height: '48px', borderRadius: '12px', background: 'rgba(255,255,255,0.05)', color: '#fff', display: 'flex', justifyContent: 'center', alignItems: 'center', marginBottom: '24px', border: '1px solid rgba(255,255,255,0.1)' }}>
-                <Activity size={20} />
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))',
+              gap: '20px',
+            }}
+          >
+            {[
+              {
+                num: '01',
+                title: 'Live Cash Velocity',
+                desc: 'See how money is moving through a corridor right now—hourly inflow, daily trading volume, and cash-vs-digital settlement split.',
+                metric: 'HOURLY + DAILY CLEARING',
+              },
+              {
+                num: '02',
+                title: 'Live Visitors & Active Buyers',
+                desc: 'Separate passersby from actual buying cohorts—grounded in observed crowd occupancy, dwell duration, and conversion physics.',
+                metric: 'ACTIVE COHORT TELEMETRY',
+              },
+              {
+                num: '03',
+                title: 'Real Street Clearing Prices',
+                desc: 'Cut through outdated articles and inflated online listings with live localized ticket prices and a verified Reality Delta.',
+                metric: 'LIVE ORDER-BOOK MATRIX',
+              },
+              {
+                num: '04',
+                title: 'Trading Window & Surge Timing',
+                desc: 'Know immediately whether a corridor is pre-open, ramping, peaking, or closed—and forecast the next 24h and 7-day curve.',
+                metric: 'CLOCK-PHASE VERIFIED',
+              },
+            ].map((item) => (
+              <div key={item.num} className="architect-card">
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '22px' }}>
+                  <span style={{ fontFamily: mono, fontSize: '11px', color: '#71717a' }}>{item.num}</span>
+                  <span
+                    style={{
+                      fontFamily: mono,
+                      fontSize: '10px',
+                      color: '#10b981',
+                      letterSpacing: '0.06em',
+                    }}
+                  >
+                    {item.metric}
+                  </span>
+                </div>
+                <h3 style={{ fontSize: '18px', fontWeight: '650', color: '#fff', margin: '0 0 10px 0', letterSpacing: '-0.02em' }}>
+                  {item.title}
+                </h3>
+                <p style={{ fontSize: '14px', color: '#a1a1aa', lineHeight: '1.6', margin: 0 }}>{item.desc}</p>
               </div>
-              <h4 style={{ fontSize: '18px', fontWeight: '700', color: '#fff', marginBottom: '12px', letterSpacing: '-0.5px' }}>Real-Time Telemetry</h4>
-              <p style={{ fontSize: '14px', color: '#a1a1aa', lineHeight: '1.6' }}>The engine pulls live signals from POS terminals, dispatch riders, and digital transfers to map exact liquidity flow per minute.</p>
-            </div>
-            
-            <div className="feature-block">
-              <div style={{ width: '48px', height: '48px', borderRadius: '12px', background: 'rgba(2, 51, 27, 0.4)', color: '#00e676', display: 'flex', justifyContent: 'center', alignItems: 'center', marginBottom: '24px', border: '1px solid rgba(4, 92, 50, 0.5)' }}>
-                <TrendingUp size={20} />
-              </div>
-              <h4 style={{ fontSize: '18px', fontWeight: '700', color: '#fff', marginBottom: '12px', letterSpacing: '-0.5px' }}>Predictive Surge Analysis</h4>
-              <p style={{ fontSize: '14px', color: '#a1a1aa', lineHeight: '1.6' }}>By mapping historical matrices against live friction points, the AI predicts demand spikes before your inventory burns out.</p>
-            </div>
-            
-            <div className="feature-block">
-              <div style={{ width: '48px', height: '48px', borderRadius: '12px', background: 'rgba(255,255,255,0.05)', color: '#fff', display: 'flex', justifyContent: 'center', alignItems: 'center', marginBottom: '24px', border: '1px solid rgba(255,255,255,0.1)' }}>
-                <ShieldCheck size={20} />
-              </div>
-              <h4 style={{ fontSize: '18px', fontWeight: '700', color: '#fff', marginBottom: '12px', letterSpacing: '-0.5px' }}>Execution Protocol</h4>
-              <p style={{ fontSize: '14px', color: '#a1a1aa', lineHeight: '1.6' }}>The AI synthesizes raw data into a Master Action Plan, telling you exactly where to reroute fleets or adjust pricing.</p>
-            </div>
+            ))}
           </div>
         </div>
       </section>
 
-      <section id="velocity" style={{ position: 'relative', zIndex: 1, padding: '120px 5vw', background: '#050505', borderTop: '1px solid rgba(255,255,255,0.05)' }}>
-        <div style={{ maxWidth: '1200px', margin: '0 auto', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '64px', alignItems: 'center' }} className="grid-split">
-          
-          <div>
-            <h3 style={{ fontSize: '40px', fontWeight: '800', color: '#fff', letterSpacing: '-0.03em', margin: '0 0 24px 0', lineHeight: 1.1 }}>See exactly where<br/>the money is moving.</h3>
-            <p style={{ fontSize: '16px', color: '#a1a1aa', lineHeight: '1.6', marginBottom: '32px' }}>
-              Stop guessing where your capital is locked. The Cash Velocity matrix maps highest density zones, tracks modality splits (Cash vs. Digital), and calculates average transaction values in real-time.
+      {/* --- SECTION 3: "How does Sigma know without standing there?" --- */}
+      <section
+        id="sensors"
+        style={{
+          position: 'relative',
+          zIndex: 1,
+          background: '#000000',
+          borderTop: '1px solid rgba(255,255,255,0.08)',
+          padding: '110px 5vw',
+        }}
+      >
+        <div style={{ maxWidth: '1240px', margin: '0 auto' }}>
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'flex-end',
+              flexWrap: 'wrap',
+              gap: '24px',
+              marginBottom: '64px',
+            }}
+          >
+            <div style={{ maxWidth: '640px' }}>
+              <div style={{ fontFamily: mono, fontSize: '11px', color: '#10b981', letterSpacing: '0.1em', marginBottom: '16px' }}>
+                ■ MULTI-SENSOR ARCHITECTURE [02]
+              </div>
+              <h2
+                style={{
+                  fontSize: 'clamp(32px, 4vw, 44px)',
+                  fontWeight: '700',
+                  letterSpacing: '-0.035em',
+                  lineHeight: '1.1',
+                  margin: 0,
+                }}
+              >
+                How does Sigma know without even standing there?
+              </h2>
+            </div>
+            <p style={{ fontSize: '14.5px', color: '#a1a1aa', maxWidth: '420px', lineHeight: '1.6', margin: 0 }}>
+              Every figure is triangulated live across independent physical, commercial, and spatial signal
+              layers—never guessed from static training data.
             </p>
-            <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'flex', flexDirection: 'column', gap: '16px' }}>
-              {['Spot liquidity vortexes instantly', 'Monitor live digital conversion rates', 'Deploy capital to the most profitable sectors'].map((item, i) => (
-                <li key={i} style={{ display: 'flex', alignItems: 'center', gap: '12px', fontSize: '15px', color: '#e4e4e7', fontWeight: '500' }}>
-                  <div style={{ width: '18px', height: '18px', borderRadius: '50%', background: 'rgba(255,255,255,0.1)', color: '#fff', display: 'flex', justifyContent: 'center', alignItems: 'center' }}><Check size={10} strokeWidth={3} /></div>
-                  {item}
-                </li>
-              ))}
-            </ul>
           </div>
 
-          <div style={{ background: '#000', borderRadius: '24px', border: '1px solid rgba(255,255,255,0.1)', padding: '32px', boxShadow: '0 40px 100px rgba(0,0,0,0.8), inset 0 1px 1px rgba(255,255,255,0.05)' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '24px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#fff', fontSize: '14px', fontWeight: '600' }}><Globe size={16} /> Cash velocity heatmap</div>
-              <div style={{ border: '1px solid rgba(255,255,255,0.2)', color: '#fff', padding: '4px 10px', borderRadius: '16px', fontSize: '11px', fontFamily: mono, fontWeight: '700' }}>LIVE</div>
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))',
+              gap: '24px',
+            }}
+          >
+            {SENSOR_COLUMNS.map((col) => {
+              const IconComp = col.icon;
+              return (
+                <div key={col.index} className="architect-card" style={{ position: 'relative' }}>
+                  <CornerReticles color="rgba(255,255,255,0.18)" size={8} />
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '24px' }}>
+                    <div
+                      style={{
+                        width: '44px',
+                        height: '44px',
+                        borderRadius: '8px',
+                        background: '#080b0a',
+                        border: '1px solid rgba(255,255,255,0.12)',
+                        display: 'flex',
+                        justifyContent: 'center',
+                        alignItems: 'center',
+                        color: '#ffffff',
+                      }}
+                    >
+                      <IconComp size={22} />
+                    </div>
+                    <span style={{ fontFamily: mono, fontSize: '11px', color: '#71717a', letterSpacing: '0.08em' }}>
+                      LAYER // {col.index}
+                    </span>
+                  </div>
+
+                  <h3 style={{ fontSize: '20px', fontWeight: '650', color: '#fff', margin: '0 0 10px 0', letterSpacing: '-0.02em' }}>
+                    {col.title}
+                  </h3>
+                  <p style={{ fontSize: '14px', color: '#a1a1aa', lineHeight: '1.6', margin: '0 0 24px 0' }}>
+                    {col.summary}
+                  </p>
+
+                  <ul
+                    style={{
+                      listStyle: 'none',
+                      padding: '20px 0 0 0',
+                      margin: 0,
+                      borderTop: '1px solid rgba(255,255,255,0.07)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '12px',
+                    }}
+                  >
+                    {col.signals.map((sig) => (
+                      <li
+                        key={sig}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'flex-start',
+                          gap: '10px',
+                          fontSize: '13.5px',
+                          color: '#d4d4d8',
+                          lineHeight: '1.45',
+                        }}
+                      >
+                        <span
+                          style={{
+                            width: '5px',
+                            height: '5px',
+                            borderRadius: '1px',
+                            background: '#10b981',
+                            marginTop: '7px',
+                            flexShrink: 0,
+                          }}
+                        />
+                        <span>{sig}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </section>
+
+      {/* --- SECTION 4: Inside the Product (Dynamic 6-Card Brief, Reality Delta & Living Citations) --- */}
+      <section
+        id="product"
+        style={{
+          position: 'relative',
+          zIndex: 1,
+          padding: '110px 5vw',
+          background: '#030404',
+          borderTop: '1px solid rgba(255,255,255,0.08)',
+        }}
+      >
+        <div
+          style={{
+            maxWidth: '1240px',
+            margin: '0 auto',
+            display: 'grid',
+            gridTemplateColumns: '1fr 1.15fr',
+            gap: '56px',
+            alignItems: 'center',
+          }}
+          className="grid-split"
+        >
+          <div>
+            <div style={{ fontFamily: mono, fontSize: '11px', color: '#10b981', letterSpacing: '0.1em', marginBottom: '16px' }}>
+              ■ GENERATIVE INTELLIGENCE BRIEF [03]
             </div>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+            <h2
+              style={{
+                fontSize: 'clamp(30px, 3.8vw, 42px)',
+                fontWeight: '700',
+                color: '#fff',
+                letterSpacing: '-0.035em',
+                margin: '0 0 20px 0',
+                lineHeight: '1.1',
+              }}
+            >
+              Six adaptive cards built live for every question.
+            </h2>
+            <p style={{ fontSize: '15.5px', color: '#a1a1aa', lineHeight: '1.65', marginBottom: '30px' }}>
+              Sigma never forces every decision into the same static dashboard. Each prompt compiles a dynamic
+              6-card executive brief—surfacing Reality Deltas, executable commercial actions, and verifiable
+              Living Citations you can drop directly into investor decks or board memos.
+            </p>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', marginBottom: '34px' }}>
               {[
-                { n: 'Central Wholesale', v: '$428K/hr', bg: 'rgba(2, 51, 27, 0.6)', b: 'rgba(4, 92, 50, 0.8)', c: '#fff' },
-                { n: 'Retail Alley', v: '$142K/hr', bg: 'rgba(2, 51, 27, 0.3)', b: 'rgba(4, 92, 50, 0.4)', c: '#fff' },
-                { n: 'Transit Hub', v: '$281K/hr', bg: 'rgba(2, 51, 27, 0.4)', b: 'rgba(4, 92, 50, 0.5)', c: '#fff' },
-                { n: 'North Gate', v: '$54K/hr', bg: 'rgba(255,255,255,0.03)', b: 'rgba(255,255,255,0.05)', c: '#a1a1aa' },
-              ].map((z, i) => (
-                <div key={i} style={{ background: z.bg, padding: '16px', borderRadius: '12px', display: 'flex', flexDirection: 'column', gap: '8px', border: `1px solid ${z.b}` }}>
-                  <span style={{ fontSize: '12px', color: z.c, fontWeight: '600' }}>{z.n}</span>
-                  <span style={{ fontSize: '16px', color: '#fff', fontFamily: mono, fontWeight: '800' }}>{z.v}</span>
+                {
+                  icon: IconDeltaVerify,
+                  title: 'Reality Delta Engine',
+                  text: 'Automatically quantifies how far live street reality diverges from stale baselines.',
+                },
+                {
+                  icon: IconCitationSeal,
+                  title: 'SHA-256 Living Citations',
+                  text: 'Freeze any scan into an auditable link that compares then vs. live-now on demand.',
+                },
+              ].map((feat) => {
+                const FIcon = feat.icon;
+                return (
+                  <div
+                    key={feat.title}
+                    style={{
+                      display: 'flex',
+                      gap: '14px',
+                      alignItems: 'flex-start',
+                      padding: '14px 16px',
+                      background: '#070908',
+                      border: '1px solid rgba(255,255,255,0.08)',
+                      borderRadius: '10px',
+                    }}
+                  >
+                    <div style={{ color: '#fff', paddingTop: '2px' }}>
+                      <FIcon size={19} />
+                    </div>
+                    <div>
+                      <div style={{ fontSize: '14.5px', fontWeight: '650', color: '#fff', marginBottom: '4px' }}>
+                        {feat.title}
+                      </div>
+                      <div style={{ fontSize: '13px', color: '#a1a1aa', lineHeight: '1.5' }}>{feat.text}</div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            <button
+              onClick={() => enterPlatform('signup')}
+              style={{
+                background: '#fff',
+                color: '#000',
+                border: 'none',
+                padding: '12px 24px',
+                borderRadius: '100px',
+                fontSize: '14px',
+                fontWeight: '700',
+                cursor: 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '8px',
+              }}
+              className="btn-scale"
+            >
+              Open Live Workspace <ArrowRight size={15} />
+            </button>
+          </div>
+
+          {/* Sleek Monochrome + Emerald Preview of Sigma's 6-Card Brief */}
+          <div
+            style={{
+              position: 'relative',
+              background: '#050706',
+              borderRadius: '14px',
+              border: '1px solid rgba(255,255,255,0.12)',
+              padding: '24px',
+              boxShadow: '0 40px 100px rgba(0,0,0,0.85)',
+            }}
+          >
+            <CornerReticles color="rgba(16, 185, 129, 0.55)" size={11} />
+
+            {/* Preview Header */}
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                paddingBottom: '16px',
+                marginBottom: '18px',
+                borderBottom: '1px solid rgba(255,255,255,0.08)',
+              }}
+            >
+              <div>
+                <div style={{ fontFamily: mono, fontSize: '10px', color: '#71717a', letterSpacing: '0.08em' }}>
+                  CORE_CASH_VELOCITY_BRIEF // H3: 893983B489B
+                </div>
+                <div style={{ fontSize: '15px', fontWeight: '650', color: '#fff', marginTop: '3px' }}>
+                  Active Corridor Telemetry
+                </div>
+              </div>
+              <span
+                style={{
+                  fontFamily: mono,
+                  fontSize: '10px',
+                  color: '#10b981',
+                  background: 'rgba(2, 44, 22, 0.75)',
+                  border: '1px solid rgba(16, 185, 129, 0.4)',
+                  padding: '4px 9px',
+                  borderRadius: '4px',
+                }}
+              >
+                PEAK_TRADING
+              </span>
+            </div>
+
+            {/* Reality Delta Alert Strip */}
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                padding: '10px 14px',
+                borderRadius: '8px',
+                background: 'rgba(2, 44, 22, 0.35)',
+                border: '1px solid rgba(16, 185, 129, 0.28)',
+                marginBottom: '16px',
+              }}
+            >
+              <span style={{ fontFamily: mono, fontSize: '11px', color: '#a7f3d0' }}>
+                REALITY DELTA // STREET VS. BASELINE
+              </span>
+              <span style={{ fontFamily: mono, fontSize: '12px', fontWeight: '700', color: '#10b981' }}>
+                +38.4% VERIFIED
+              </span>
+            </div>
+
+            {/* 4 Mini Cards Representing the Dynamic 6-Card Grid */}
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '16px' }}>
+              {[
+                { k: 'HOURLY CASH VELOCITY', v: '$184.2K', sub: 'Daily: $2.02M' },
+                { k: 'LIVE ACTIVE BUYERS', v: '1,420', sub: 'Dwell: 34m · 41% conv' },
+                { k: 'CLEARING BASKET', v: '$42.80', sub: '75% live price lock' },
+                { k: 'SETTLEMENT SPLIT', v: '62 / 38', sub: 'Cash vs. Digital rails' },
+              ].map((cell) => (
+                <div
+                  key={cell.k}
+                  style={{
+                    background: '#090b0a',
+                    border: '1px solid rgba(255,255,255,0.07)',
+                    borderRadius: '8px',
+                    padding: '14px',
+                  }}
+                >
+                  <div style={{ fontFamily: mono, fontSize: '9.5px', color: '#71717a', letterSpacing: '0.06em' }}>
+                    {cell.k}
+                  </div>
+                  <div style={{ fontFamily: mono, fontSize: '20px', fontWeight: '700', color: '#fff', margin: '6px 0 3px' }}>
+                    {cell.v}
+                  </div>
+                  <div style={{ fontSize: '11.5px', color: '#a1a1aa' }}>{cell.sub}</div>
                 </div>
               ))}
             </div>
-          </div>
 
+            {/* Living Citation Footer Strip */}
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                paddingTop: '14px',
+                borderTop: '1px solid rgba(255,255,255,0.07)',
+                fontFamily: mono,
+                fontSize: '10.5px',
+                color: '#71717a',
+              }}
+            >
+              <span>LIVING CITATION // SHA-256 VERIFIED</span>
+              <span style={{ color: '#d4d4d8' }}>sigma.live/ref/9a4c</span>
+            </div>
+          </div>
         </div>
       </section>
 
-      <section id="docs" style={{ position: 'relative', zIndex: 1, background: '#000', borderTop: '1px solid rgba(255,255,255,0.05)', borderBottom: '1px solid rgba(255,255,255,0.05)', padding: '120px 5vw' }}>
-        <div style={{ maxWidth: '1000px', margin: '0 auto', textAlign: 'center' }}>
-          <h3 style={{ fontSize: '40px', fontWeight: '800', color: '#fff', letterSpacing: '-0.03em', marginBottom: '24px' }}>Pipe intelligence directly into your ERP.</h3>
-          <p style={{ fontSize: '16px', color: '#a1a1aa', lineHeight: '1.6', marginBottom: '48px', maxWidth: '600px', margin: '0 auto 48px auto' }}>
-            Build custom supply chain routing algorithms or financial triggers using our robust, sub-50ms REST API and live Webhook architecture.
+      {/* --- SECTION 5: Developer API & Living Citations Endpoint --- */}
+      <section
+        id="docs"
+        style={{
+          position: 'relative',
+          zIndex: 1,
+          background: '#000000',
+          borderTop: '1px solid rgba(255,255,255,0.08)',
+          padding: '110px 5vw',
+        }}
+      >
+        <div style={{ maxWidth: '960px', margin: '0 auto', textAlign: 'center' }}>
+          <div style={{ fontFamily: mono, fontSize: '11px', color: '#10b981', letterSpacing: '0.1em', marginBottom: '16px' }}>
+            ■ DEVELOPER INFRASTRUCTURE [04]
+          </div>
+          <h2 style={{ fontSize: 'clamp(30px, 3.8vw, 42px)', fontWeight: '700', color: '#fff', letterSpacing: '-0.035em', margin: '0 0 18px 0' }}>
+            Pipe ground truth directly into your stack.
+          </h2>
+          <p style={{ fontSize: '15.5px', color: '#a1a1aa', lineHeight: '1.65', maxWidth: '600px', margin: '0 auto 44px auto' }}>
+            Query live corridor cashflow, subscribe to WebSocket telemetry streams, or mint verifiable Living
+            Citations through one clean REST contract.
           </p>
 
-          <div style={{ background: '#050505', border: '1px solid rgba(255,255,255,0.1)', borderRadius: '16px', padding: '32px', fontFamily: mono, fontSize: '14px', lineHeight: '1.8', textAlign: 'left', maxWidth: '700px', margin: '0 auto' }}>
-            <div style={{ display: 'flex', gap: '8px', marginBottom: '24px' }}>
-              <div style={{ width: '12px', height: '12px', borderRadius: '50%', background: 'rgba(255,255,255,0.2)' }} />
-              <div style={{ width: '12px', height: '12px', borderRadius: '50%', background: 'rgba(255,255,255,0.2)' }} />
-              <div style={{ width: '12px', height: '12px', borderRadius: '50%', background: 'rgba(255,255,255,0.2)' }} />
+          <div
+            style={{
+              position: 'relative',
+              background: '#060807',
+              border: '1px solid rgba(255,255,255,0.1)',
+              borderRadius: '12px',
+              padding: '28px 32px',
+              fontFamily: mono,
+              fontSize: '13.5px',
+              lineHeight: '1.85',
+              textAlign: 'left',
+              maxWidth: '720px',
+              margin: '0 auto',
+            }}
+          >
+            <CornerReticles color="rgba(16, 185, 129, 0.45)" size={8} />
+            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '18px', fontSize: '11px', color: '#71717a' }}>
+              <span>POST /api/v1/intelligence/scan</span>
+              <span style={{ color: '#10b981' }}>200 TARGET_LOCKED</span>
             </div>
-            <div style={{ color: '#71717a', marginBottom: '8px' }}>// Listen for predictive demand surges via Webhook</div>
-            <div style={{ color: '#e4e4e7' }}>engine.on(<span style={{ color: '#fff' }}>'surge_detected'</span>, (data) =&gt; {'{'}</div>
-            <div style={{ color: '#e4e4e7', paddingLeft: '20px' }}>
-              console.log(<span style={{ color: '#fff' }}>`Surge at {"${data.zone}"}: {"${data.intensity}"}`</span>);
+            <div style={{ color: '#71717a' }}>// Query live physical reality for any street or product</div>
+            <div style={{ color: '#e4e4e7' }}>
+              <span style={{ color: '#10b981' }}>const</span> brief = <span style={{ color: '#10b981' }}>await</span> sigma.scan({'{'}
             </div>
-            <div style={{ color: '#e4e4e7', paddingLeft: '20px' }}>
-              <span style={{ color: '#71717a' }}>// Automatically trigger SAP inventory transfer</span>
+            <div style={{ color: '#d4d4d8', paddingLeft: '20px' }}>
+              prompt: <span style={{ color: '#ffffff' }}>&quot;Live cash velocity on Nørrebrogade, Copenhagen&quot;</span>
             </div>
-            <div style={{ color: '#e4e4e7', paddingLeft: '20px' }}>erp.executeTransfer(data.recommendedAction);</div>
             <div style={{ color: '#e4e4e7' }}>{'});'}</div>
+            <div style={{ color: '#71717a', marginTop: '8px' }}>// Returns 6 adaptive cards, Reality Delta &amp; Living Citation hash</div>
+            <div style={{ color: '#e4e4e7' }}>
+              console.log(brief.dynamic_cards, brief.reality_delta);
+            </div>
           </div>
         </div>
       </section>
 
-      <section id="support" style={{ position: 'relative', zIndex: 1, padding: '120px 5vw', background: '#050505' }}>
-        <div style={{ maxWidth: '800px', margin: '0 auto' }}>
-          <div style={{ textAlign: 'center', marginBottom: '64px' }}>
-            <h3 style={{ fontSize: '40px', fontWeight: '800', color: '#fff', letterSpacing: '-0.03em', marginBottom: '16px' }}>Support & FAQ</h3>
-            <p style={{ fontSize: '16px', color: '#a1a1aa' }}>Everything you need to know about the Intelligence Engine.</p>
+      {/* --- SECTION 6: FAQ --- */}
+      <section
+        id="support"
+        style={{
+          position: 'relative',
+          zIndex: 1,
+          padding: '110px 5vw',
+          background: '#030404',
+          borderTop: '1px solid rgba(255,255,255,0.08)',
+        }}
+      >
+        <div style={{ maxWidth: '820px', margin: '0 auto' }}>
+          <div style={{ textAlign: 'center', marginBottom: '56px' }}>
+            <div style={{ fontFamily: mono, fontSize: '11px', color: '#10b981', letterSpacing: '0.1em', marginBottom: '14px' }}>
+              ■ SUPPORT &amp; CLARITY [05]
+            </div>
+            <h2 style={{ fontSize: 'clamp(30px, 3.8vw, 40px)', fontWeight: '700', color: '#fff', letterSpacing: '-0.035em', margin: '0 0 12px 0' }}>
+              Frequently Asked Questions
+            </h2>
+            <p style={{ fontSize: '15px', color: '#a1a1aa', margin: 0 }}>
+              Straight answers on how Sigma captures and verifies physical reality.
+            </p>
           </div>
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-            {faqs.map((faq, i) => (
-              <div 
-                key={i} 
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+            {FAQS.map((faq, i) => (
+              <div
+                key={faq.q}
                 onClick={() => setOpenFaq(openFaq === i ? null : i)}
-                style={{ background: '#000', border: '1px solid rgba(255,255,255,0.08)', borderRadius: '16px', padding: '24px', cursor: 'pointer', transition: 'all 0.3s' }}
+                style={{
+                  background: '#070908',
+                  border: openFaq === i ? '1px solid rgba(16, 185, 129, 0.35)' : '1px solid rgba(255,255,255,0.08)',
+                  borderRadius: '10px',
+                  padding: '22px 24px',
+                  cursor: 'pointer',
+                  transition: 'all 0.25s ease',
+                }}
                 className="faq-block"
               >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <h4 style={{ fontSize: '16px', fontWeight: '600', color: '#fff', margin: 0 }}>{faq.q}</h4>
-                  <ChevronDown size={20} color="#71717a" style={{ transform: openFaq === i ? 'rotate(180deg)' : 'rotate(0)', transition: 'transform 0.3s' }} />
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '16px' }}>
+                  <h3 style={{ fontSize: '15.5px', fontWeight: '600', color: '#fff', margin: 0 }}>{faq.q}</h3>
+                  <ChevronDown
+                    size={18}
+                    color={openFaq === i ? '#10b981' : '#71717a'}
+                    style={{
+                      flexShrink: 0,
+                      transform: openFaq === i ? 'rotate(180deg)' : 'rotate(0deg)',
+                      transition: 'transform 0.25s ease',
+                    }}
+                  />
                 </div>
                 {openFaq === i && (
-                  <div style={{ marginTop: '16px', paddingTop: '16px', borderTop: '1px solid rgba(255,255,255,0.05)', fontSize: '15px', color: '#a1a1aa', lineHeight: '1.6' }}>
+                  <div
+                    style={{
+                      marginTop: '14px',
+                      paddingTop: '14px',
+                      borderTop: '1px solid rgba(255,255,255,0.06)',
+                      fontSize: '14.5px',
+                      color: '#a1a1aa',
+                      lineHeight: '1.65',
+                    }}
+                  >
                     {faq.a}
                   </div>
                 )}
@@ -287,59 +1370,168 @@ export default function Website({ onNavigate }) {
         </div>
       </section>
 
-      <footer style={{ borderTop: '1px solid rgba(255,255,255,0.1)', background: '#000', padding: '64px 5vw', position: 'relative', zIndex: 1 }}>
-        <div style={{ maxWidth: '1400px', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '48px' }}>
-          <div className="grid-split" style={{ gap: '64px' }}>
-            <div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '24px' }}>
-                <div style={{ width: '24px', height: '24px', border: '1px solid #fff', borderRadius: '6px', display: 'flex', justifyContent: 'center', alignItems: 'center', color: '#fff' }}>
-                  <Command size={14} strokeWidth={2.5} />
-                </div>
-                <span style={{ fontSize: '18px', fontWeight: '800', letterSpacing: '-0.5px' }}>Platform</span>
+      {/* --- FOOTER --- */}
+      <footer
+        style={{
+          borderTop: '1px solid rgba(255,255,255,0.08)',
+          background: '#000000',
+          padding: '64px 5vw',
+          position: 'relative',
+          zIndex: 1,
+        }}
+      >
+        <div
+          style={{
+            maxWidth: '1360px',
+            margin: '0 auto',
+            display: 'flex',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: '48px',
+          }}
+        >
+          <div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '18px' }}>
+              <div
+                style={{
+                  width: '26px',
+                  height: '26px',
+                  border: '1px solid rgba(255,255,255,0.22)',
+                  borderRadius: '6px',
+                  display: 'flex',
+                  justifyContent: 'center',
+                  alignItems: 'center',
+                }}
+              >
+                <SigmaMark size={14} />
               </div>
-              <p style={{ fontSize: '14px', color: '#71717a', maxWidth: '300px', lineHeight: '1.6' }}>
-                The most powerful serverless platform for building business intelligence agents.
-              </p>
+              <span style={{ fontSize: '16px', fontWeight: '700', letterSpacing: '-0.03em' }}>Sigma</span>
             </div>
-            
-            <div style={{ display: 'flex', gap: '64px', flexWrap: 'wrap' }}>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-                <span style={{ fontSize: '12px', color: '#fff', fontWeight: '700', textTransform: 'uppercase', letterSpacing: '1px' }}>Platform</span>
-                {['Dashboard', 'API Keys', 'Webhooks', 'Compute Billing'].map(link => <a key={link} href="#" style={{ fontSize: '14px', color: '#a1a1aa', textDecoration: 'none' }} className="nav-link-hover">{link}</a>)}
-              </div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-                <span style={{ fontSize: '12px', color: '#fff', fontWeight: '700', textTransform: 'uppercase', letterSpacing: '1px' }}>Resources</span>
-                {['Documentation', 'API Reference', 'Case Studies', 'Support'].map(link => <a key={link} href="#" style={{ fontSize: '14px', color: '#a1a1aa', textDecoration: 'none' }} className="nav-link-hover">{link}</a>)}
-              </div>
+            <p style={{ fontSize: '13.5px', color: '#71717a', maxWidth: '300px', lineHeight: '1.6', margin: 0 }}>
+              Real-time physical commercial intelligence. Verified cash velocity, live buyers, and Living Citations.
+            </p>
+          </div>
+
+          <div style={{ display: 'flex', gap: '64px', flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+              <span style={{ fontFamily: mono, fontSize: '11px', color: '#fff', fontWeight: '700', letterSpacing: '0.08em' }}>
+                PLATFORM
+              </span>
+              {['Workspace', 'Living Citations', 'API Keys', 'Status'].map((link) => (
+                <button
+                  key={link}
+                  onClick={() => enterPlatform('signup')}
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    padding: 0,
+                    textAlign: 'left',
+                    fontSize: '13.5px',
+                    color: '#a1a1aa',
+                    cursor: 'pointer',
+                  }}
+                  className="nav-link-hover"
+                >
+                  {link}
+                </button>
+              ))}
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+              <span style={{ fontFamily: mono, fontSize: '11px', color: '#fff', fontWeight: '700', letterSpacing: '0.08em' }}>
+                RESOURCES
+              </span>
+              {[
+                { label: 'How It Works', href: '#sensors' },
+                { label: 'API Reference', href: '#docs' },
+                { label: 'FAQ', href: '#support' },
+              ].map((link) => (
+                <a
+                  key={link.label}
+                  href={link.href}
+                  style={{ fontSize: '13.5px', color: '#a1a1aa', textDecoration: 'none' }}
+                  className="nav-link-hover"
+                >
+                  {link.label}
+                </a>
+              ))}
             </div>
           </div>
         </div>
       </footer>
 
       <style>{`
-        @keyframes pulseSlow { 0% { opacity: 0.5; filter: blur(8px); transform: scale(0.95); } 100% { opacity: 0.9; filter: blur(12px); transform: scale(1.05); } }
-        @keyframes fadeInUp { from { opacity: 0; transform: translateY(20px); filter: blur(4px); } to { opacity: 1; transform: translateY(0); filter: blur(0); } }
-        @keyframes slideDown { from { opacity: 0; transform: translateY(-20px); } to { opacity: 1; transform: translateY(0); } }
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap');
 
-        .nav-link-hover:hover { color: #fff !important; text-shadow: 0 0 10px rgba(255,255,255,0.3); }
-        .btn-scale:hover { transform: scale(1.03); }
-        .btn-outline:hover { background: rgba(255,255,255,0.05) !important; border-color: rgba(255,255,255,0.3) !important; }
-        
-        .feature-block { padding: 32px; border-radius: 20px; background: rgba(255,255,255,0.02); border: 1px solid rgba(255,255,255,0.05); transition: all 0.3s; cursor: default; }
-        .feature-block:hover { background: rgba(255,255,255,0.04); border-color: rgba(255,255,255,0.1); transform: translateY(-4px); }
+        @keyframes pulseSlow {
+          0% { opacity: 0.55; transform: scale(0.96); }
+          100% { opacity: 0.95; transform: scale(1.04); }
+        }
+        @keyframes fadeInUp {
+          from { opacity: 0; transform: translateY(16px); }
+          to { opacity: 1; transform: translateY(0); }
+        }
 
-        .faq-block:hover { background: rgba(255,255,255,0.03) !important; border-color: rgba(255,255,255,0.15) !important; }
+        .sigma-scroll {
+          color-scheme: dark;
+        }
+        .sigma-scroll::-webkit-scrollbar {
+          width: 5px;
+          height: 5px;
+        }
+        .sigma-scroll::-webkit-scrollbar-track {
+          background: #000000;
+        }
+        .sigma-scroll::-webkit-scrollbar-button {
+          display: none;
+          width: 0;
+          height: 0;
+        }
+        .sigma-scroll::-webkit-scrollbar-thumb {
+          background: rgba(255, 255, 255, 0.14);
+          border-radius: 999px;
+        }
+        .sigma-scroll::-webkit-scrollbar-thumb:hover {
+          background: rgba(255, 255, 255, 0.34);
+        }
+        .sigma-scroll::-webkit-scrollbar-thumb:active {
+          background: rgba(16, 185, 129, 0.65);
+        }
+        .sigma-scroll::-webkit-scrollbar-corner {
+          background: transparent;
+        }
+        @supports not selector(::-webkit-scrollbar) {
+          .sigma-scroll {
+            scrollbar-width: thin;
+            scrollbar-color: rgba(255, 255, 255, 0.16) #000000;
+          }
+        }
 
-        .grid-split { display: grid; grid-template-columns: 1fr 1fr; }
+        .nav-link-hover:hover { color: #ffffff !important; }
+        .btn-scale:hover { transform: translateY(-1px); }
+
+        .architect-card {
+          padding: 28px;
+          border-radius: 10px;
+          background: #060807;
+          border: 1px solid rgba(255,255,255,0.08);
+          transition: border-color 0.25s ease, transform 0.25s ease;
+        }
+        .architect-card:hover {
+          border-color: rgba(16, 185, 129, 0.35);
+          transform: translateY(-3px);
+        }
+
+        .faq-block:hover { border-color: rgba(255,255,255,0.18) !important; }
         .mobile-nav-toggle { display: none; }
 
-        @media (max-width: 900px) { .grid-split { grid-template-columns: 1fr !important; } }
-        @media (max-width: 768px) { .desktop-nav { display: none !important; } .mobile-nav-toggle { display: block; } }
-
-        ::-webkit-scrollbar { width: 6px; }
-        ::-webkit-scrollbar-track { background: transparent; }
-        ::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.2); border-radius: 10px; }
-        ::-webkit-scrollbar-thumb:hover { background: rgba(255,255,255,0.4); }
+        @media (max-width: 900px) {
+          .grid-split { grid-template-columns: 1fr !important; }
+        }
+        @media (max-width: 768px) {
+          .desktop-nav { display: none !important; }
+          .mobile-nav-toggle { display: block; }
+        }
       `}</style>
     </div>
   );

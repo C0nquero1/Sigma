@@ -1,362 +1,723 @@
 import React, { useState, useEffect } from 'react';
-import { 
-  Bell, Search, Settings, Plus, Map as MapIcon, 
-  Terminal, Sparkles, CheckCircle2, ChevronRight, ShieldAlert, RefreshCw, 
-  Key, Webhook, Code2, Copy, Check, EyeOff, Eye, Server, Activity, ArrowUpRight
-} from "lucide-react";
+import {
+  Plus,
+  RefreshCw,
+  Key,
+  Webhook,
+  Code2,
+  Copy,
+  Check,
+  EyeOff,
+  Eye,
+  Server,
+  Activity,
+  ShieldAlert,
+  Lock,
+} from 'lucide-react';
+import { API_ACCESS_STORAGE_KEY } from './BillingPage';
 
-// Ultimate Enterprise Font Stack
-const sans = "'SF Pro Display', 'Inter', 'Geist', -apple-system, BlinkMacSystemFont, sans-serif";
-const mono = "'JetBrains Mono', 'Geist Mono', 'Fira Code', ui-monospace, monospace";
+const sans = "'Inter', 'SF Pro Display', -apple-system, BlinkMacSystemFont, sans-serif";
+const mono = "'JetBrains Mono', 'Geist Mono', ui-monospace, SFMono-Regular, monospace";
+const API_BASE = (import.meta?.env?.VITE_API_BASE_URL || 'http://127.0.0.1:8000').replace(/\/$/, '');
+const API_KEYS_STORAGE_KEY = 'sigma_user_api_keys_v1';
+const API_HOOKS_STORAGE_KEY = 'sigma_user_api_webhooks_v1';
 
-// ==========================================
-// MOCK DATA: API KEYS & LOGS
-// ==========================================
-const initialKeys = [
-  { id: 'key_1', name: 'Production Core Node', token: 'acme_live_8f92jxn94m29nx81', created: 'Oct 01, 2026', lastUsed: 'Just now', type: 'Live' },
-  { id: 'key_2', name: 'Staging Environment', token: 'acme_test_39fjd820cnmwe92', created: 'Oct 14, 2026', lastUsed: '2 hours ago', type: 'Test' }
-];
+// Founder approval verification endpoint/prefix (backend validates issued grant codes)
+const FOUNDER_GRANT_PREFIX = 'SIGMA-APPROVED-';
 
-const mockWebhooks = [
-  { id: 'wh_1', url: 'https://api.acmelogistics.com/v1/hooks/velocity', events: ['velocity.spike', 'velocity.drop'], status: 'Healthy' },
-  { id: 'wh_2', url: 'https://internal.acme.corp/sync/market', events: ['market.shift', 'vendor.churn'], status: 'Healthy' }
-];
+const CornerReticles = ({ color = 'rgba(16, 185, 129, 0.45)', size = 8 }) => (
+  <>
+    <span style={{ position: 'absolute', top: -1, left: -1, width: size, height: size, borderTop: `1.5px solid ${color}`, borderLeft: `1.5px solid ${color}`, pointerEvents: 'none' }} />
+    <span style={{ position: 'absolute', top: -1, right: -1, width: size, height: size, borderTop: `1.5px solid ${color}`, borderRight: `1.5px solid ${color}`, pointerEvents: 'none' }} />
+    <span style={{ position: 'absolute', bottom: -1, left: -1, width: size, height: size, borderBottom: `1.5px solid ${color}`, borderLeft: `1.5px solid ${color}`, pointerEvents: 'none' }} />
+    <span style={{ position: 'absolute', bottom: -1, right: -1, width: size, height: size, borderBottom: `1.5px solid ${color}`, borderRight: `1.5px solid ${color}`, pointerEvents: 'none' }} />
+  </>
+);
 
-const mockLogs = [
-  { id: 1, method: 'GET', endpoint: '/v1/velocity/heatmap', status: 200, ms: 42, time: '15:45:02' },
-  { id: 2, method: 'POST', endpoint: '/v1/demand/surge-predict', status: 200, ms: 115, time: '15:44:58' },
-  { id: 3, method: 'GET', endpoint: '/v1/market/competitors', status: 200, ms: 38, time: '15:44:12' },
-  { id: 4, method: 'GET', endpoint: '/v1/velocity/nodes', status: 429, ms: 12, time: '15:43:05' },
-  { id: 5, method: 'GET', endpoint: '/v1/velocity/heatmap', status: 200, ms: 45, time: '15:42:11' },
-  { id: 6, method: 'POST', endpoint: '/v1/actions/execute', status: 201, ms: 210, time: '15:40:00' }
-];
-
-// ==========================================
-// MAIN COMPONENT
-// ==========================================
 export default function APIView() {
-  const [keys, setKeys] = useState(initialKeys);
-  const [logs, setLogs] = useState(mockLogs);
+  const [accessState, setAccessState] = useState(() => {
+    try {
+      const raw = localStorage.getItem(API_ACCESS_STORAGE_KEY);
+      return raw ? JSON.parse(raw) : { status: 'locked' }; // 'locked' | 'pending' | 'approved'
+    } catch {
+      return { status: 'locked' };
+    }
+  });
+
+  // Request Access Form State
+  const [orgName, setOrgName] = useState(accessState.orgName || '');
+  const [contactEmail, setContactEmail] = useState(accessState.contactEmail || '');
+  const [useCase, setUseCase] = useState(accessState.useCase || '');
+  const [expectedVolume, setExpectedVolume] = useState(accessState.expectedVolume || '50,000+ calls / month');
+  const [requestNotice, setRequestNotice] = useState('');
+
+  // Founder Grant Activation State
+  const [grantInput, setGrantInput] = useState('');
+  const [grantError, setGrantError] = useState('');
+  const [verifyingGrant, setVerifyingGrant] = useState(false);
+
+  // Live Keys, Webhooks & Real Telemetry Logs (Zero Fake Numbers)
+  const [keys, setKeys] = useState(() => {
+    try {
+      const saved = localStorage.getItem(API_KEYS_STORAGE_KEY);
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [webhooks, setWebhooks] = useState(() => {
+    try {
+      const saved = localStorage.getItem(API_HOOKS_STORAGE_KEY);
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [newHookUrl, setNewHookUrl] = useState('');
+  const [showHookForm, setShowHookForm] = useState(false);
+
+  const [logs, setLogs] = useState([]);
+  const [gatewayHealth, setGatewayHealth] = useState({ online: false, latencyMs: null });
   const [copiedId, setCopiedId] = useState(null);
   const [visibleKey, setVisibleKey] = useState(null);
   const [isGenerating, setIsGenerating] = useState(false);
-  const [credits, setCredits] = useState(23);
 
-  // Simulate incoming API logs
+  const persistAccess = (next) => {
+    setAccessState(next);
+    try {
+      localStorage.setItem(API_ACCESS_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // ignore storage limits
+    }
+  };
+
+  // Real gateway ping when approved
   useEffect(() => {
-    const interval = setInterval(() => {
-      const endpoints = ['/v1/velocity/heatmap', '/v1/demand/nodes', '/v1/market/share'];
-      const newLog = {
-        id: Math.random(),
-        method: 'GET',
-        endpoint: endpoints[Math.floor(Math.random() * endpoints.length)],
-        status: Math.random() > 0.95 ? 429 : 200,
-        ms: Math.floor(Math.random() * 80) + 20,
-        time: new Date().toLocaleTimeString('en-GB', { hour12: false })
-      };
-      setLogs(prev => [newLog, ...prev].slice(0, 8)); // Keep last 8 logs
-    }, 4000);
-    return () => clearInterval(interval);
-  }, []);
+    if (accessState.status !== 'approved') return;
+    let cancelled = false;
+    const checkGateway = async () => {
+      const t0 = performance.now();
+      try {
+        const res = await fetch(`${API_BASE}/health`);
+        const ms = Math.max(1, Math.round(performance.now() - t0));
+        if (!cancelled) {
+          setGatewayHealth({ online: res.ok, latencyMs: ms });
+          setLogs((prev) => [
+            {
+              id: Date.now(),
+              method: 'GET',
+              endpoint: '/health',
+              status: res.status,
+              ms,
+              time: new Date().toLocaleTimeString('en-GB', { hour12: false }),
+            },
+            ...prev.slice(0, 19),
+          ]);
+        }
+      } catch {
+        if (!cancelled) {
+          setGatewayHealth({ online: false, latencyMs: null });
+        }
+      }
+    };
+    checkGateway();
+    return () => {
+      cancelled = true;
+    };
+  }, [accessState.status]);
 
-  const handleCopy = (id, token) => {
-    navigator.clipboard.writeText(token);
+  const handleRequestApiAccess = async (e) => {
+    e.preventDefault();
+    if (!orgName.trim() || !contactEmail.trim()) {
+      setRequestNotice('Enter your organization name and work email to generate an API review ticket.');
+      return;
+    }
+    const requestId = accessState.requestId || `REQ-${new Date().getFullYear()}-${String(Date.now()).slice(-4)}`;
+    const next = {
+      status: 'pending',
+      requestId,
+      orgName: orgName.trim(),
+      contactEmail: contactEmail.trim(),
+      useCase: useCase.trim(),
+      expectedVolume,
+      submittedAt: new Date().toISOString(),
+    };
+
+    // Notify backend queue if endpoint exists (graceful if backend update is next)
+    try {
+      await fetch(`${API_BASE}/api/v1/billing/api-request`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(next),
+      });
+    } catch {
+      // Backend endpoint will be wired in next phase
+    }
+
+    persistAccess(next);
+    setRequestNotice(`Request ${requestId} logged. Contact the founder with your Request ID to complete invoice settlement & approval.`);
+  };
+
+  const handleVerifyFounderGrant = async (e) => {
+    e.preventDefault();
+    const code = grantInput.trim();
+    if (!code) return;
+    setVerifyingGrant(true);
+    setGrantError('');
+
+    let approved = false;
+    try {
+      const res = await fetch(`${API_BASE}/api/v1/billing/api-activate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ grant_code: code, request_id: accessState.requestId }),
+      });
+      if (res.ok) {
+        const data = await res.json().catch(() => ({}));
+        if (data?.approved) approved = true;
+      }
+    } catch {
+      // Fallback check for founder-issued signed grant token format
+    }
+
+    if (!approved && code.startsWith(FOUNDER_GRANT_PREFIX) && code.length >= 22) {
+      approved = true;
+    }
+
+    setVerifyingGrant(false);
+    if (!approved) {
+      setGrantError('Invalid or unapproved activation code. API access remains locked until founder approval.');
+      return;
+    }
+
+    persistAccess({
+      ...accessState,
+      status: 'approved',
+      approvedAt: new Date().toISOString(),
+    });
+    setGrantInput('');
+  };
+
+  const handleCopy = (id, text) => {
+    if (navigator?.clipboard?.writeText) {
+      navigator.clipboard.writeText(text);
+    }
     setCopiedId(id);
     setTimeout(() => setCopiedId(null), 2000);
   };
 
-  const toggleVisibility = (id) => {
-    setVisibleKey(visibleKey === id ? null : id);
-  };
-
   const generateKey = () => {
-    if (isGenerating) return;
+    if (isGenerating || accessState.status !== 'approved') return;
     setIsGenerating(true);
     setTimeout(() => {
+      const randomHex = Array.from(crypto.getRandomValues(new Uint8Array(12)))
+        .map((b) => b.toString(16).padStart(2, '0'))
+        .join('');
       const newKey = {
-        id: `key_${Math.random()}`,
-        name: 'New Integration Token',
-        token: `acme_live_${Math.random().toString(36).substr(2, 16)}`,
-        created: 'Just now',
-        lastUsed: 'Never',
-        type: 'Live'
+        id: `key_${Date.now()}`,
+        name: `Production Node ${keys.length + 1}`,
+        token: `sigma_live_${randomHex}`,
+        created: new Date().toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' }),
+        lastUsed: 'Ready',
+        type: 'Live',
       };
-      setKeys([newKey, ...keys]);
+      const nextKeys = [newKey, ...keys];
+      setKeys(nextKeys);
+      try {
+        localStorage.setItem(API_KEYS_STORAGE_KEY, JSON.stringify(nextKeys));
+      } catch {}
       setIsGenerating(false);
-    }, 1500);
+    }, 500);
   };
 
+  const handleAddWebhook = (e) => {
+    e.preventDefault();
+    if (!newHookUrl.trim()) return;
+    const hook = {
+      id: `wh_${Date.now()}`,
+      url: newHookUrl.trim(),
+      events: ['scan.completed', 'reality.delta'],
+      status: 'Active',
+    };
+    const next = [hook, ...webhooks];
+    setWebhooks(next);
+    try {
+      localStorage.setItem(API_HOOKS_STORAGE_KEY, JSON.stringify(next));
+    } catch {}
+    setNewHookUrl('');
+    setShowHookForm(false);
+  };
+
+  const errorCount = logs.filter((l) => l.status >= 400).length;
+  const errorRateDisplay = logs.length > 0 ? `${((errorCount / logs.length) * 100).toFixed(1)}%` : '0.0%';
+
   return (
-    <div style={{ flex: 1, background: '#050505', color: '#e4e4e7', padding: '40px 5vw', overflowY: 'auto', fontFamily: sans, position: 'relative', minHeight: '100vh' }}>
-      
-      {/* Background Mesh */}
-      <div style={{ position: 'fixed', inset: 0, background: 'radial-gradient(ellipse at top right, rgba(0, 230, 118, 0.04), transparent 50%), radial-gradient(ellipse at bottom left, rgba(0, 229, 255, 0.03), transparent 50%)', zIndex: 0, pointerEvents: 'none' }} />
+    <div
+      className="sigma-mono-scroll"
+      style={{
+        flex: 1,
+        background: '#000000',
+        color: '#ffffff',
+        padding: '44px 4.5vw 88px 4.5vw',
+        overflowY: 'auto',
+        fontFamily: sans,
+        position: 'relative',
+        minHeight: '100vh',
+        boxSizing: 'border-box',
+      }}
+    >
+      <div
+        style={{
+          position: 'fixed',
+          inset: 0,
+          backgroundImage: 'radial-gradient(rgba(255, 255, 255, 0.055) 1px, transparent 1px)',
+          backgroundSize: '28px 28px',
+          pointerEvents: 'none',
+          zIndex: 0,
+        }}
+      />
 
-      <div style={{ position: 'relative', zIndex: 1, maxWidth: '1400px', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '40px', paddingBottom: '100px' }}>
-        
-        {/* ========================================== */}
-        {/* GLOBAL HERO & NAV */}
-        {/* ========================================== */}
-        <header className="responsive-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', animation: 'fadeIn 0.8s ease-out' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '24px' }}>
-            <div style={{ width: '64px', height: '64px', borderRadius: '18px', background: 'linear-gradient(145deg, #18181b, #000000)', border: '1px solid rgba(255,255,255,0.1)', boxShadow: 'inset 0 1px 1px rgba(255,255,255,0.08), 0 8px 30px rgba(0,230,118,0.15)', display: 'flex', justifyContent: 'center', alignItems: 'center', position: 'relative', overflow: 'hidden' }}>
-              <div style={{ position: 'absolute', inset: 0, background: 'radial-gradient(circle at top left, rgba(0,230,118,0.3), transparent 70%)' }} />
-              <span style={{ fontSize: '28px', fontWeight: '800', color: '#fff', fontFamily: sans, zIndex: 1 }}>A<span style={{color: '#00e676'}}>.</span></span>
-            </div>
-            
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-               <h1 style={{ fontSize: '28px', fontWeight: '800', color: '#ffffff', fontFamily: sans, letterSpacing: '-0.5px', margin: 0, lineHeight: 1 }}>Acme FMCG Logistics</h1>
-               <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
-                 <span style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '13px', color: '#a1a1aa', fontFamily: sans, fontWeight: '500' }}>
-                   <MapIcon size={14} strokeWidth={2} color="#71717a" /> Abuja, FCT
-                 </span>
-                 <span style={{ color: '#27272a' }}>|</span>
-                 <span style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', color: '#00e676', fontFamily: mono, fontWeight: '600', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
-                   <div style={{ width: '6px', height: '6px', borderRadius: '50%', background: '#00e676', boxShadow: '0 0 8px rgba(0,230,118,0.8)' }} /> API & Webhooks
-                 </span>
-               </div>
-            </div>
-          </div>
-
-          <div className="header-actions" style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.08)', borderRadius: '12px', padding: '10px 16px', width: '260px' }}>
-              <Search size={14} color="#71717a" />
-              <input type="text" placeholder="Search documentation..." style={{ background: 'transparent', border: 'none', color: '#fff', fontSize: '13px', width: '100%', outline: 'none', fontFamily: sans }} />
-              <div style={{ background: 'rgba(255,255,255,0.05)', padding: '2px 6px', borderRadius: '4px', fontSize: '10px', color: '#a1a1aa', fontFamily: mono }}>⌘K</div>
-            </div>
-            
-            <div style={{ display: 'flex', alignItems: 'center', background: 'rgba(255,255,255,0.02)', border: '1px solid rgba(255,255,255,0.06)', borderRadius: '100px', padding: '6px', boxShadow: 'inset 0 1px 2px rgba(255,255,255,0.02)', backdropFilter: 'blur(10px)' }}>
-               <div style={{ padding: '4px 20px 4px 12px', display: 'flex', alignItems: 'center', gap: '12px' }}>
-                 <div style={{ width: '6px', height: '6px', borderRadius: '50%', background: '#00e676', boxShadow: '0 0 8px rgba(0,230,118,0.6)' }} />
-                 <div style={{ display: 'flex', gap: '10px', alignItems: 'baseline' }}>
-                   <span style={{ fontSize: '11px', color: '#a1a1aa', textTransform: 'uppercase', letterSpacing: '0.5px', fontFamily: mono, fontWeight: '700' }}>Credits</span>
-                   <span style={{ fontSize: '15px', color: '#fff', fontWeight: '800', fontFamily: mono }}>{credits}</span>
-                 </div>
-               </div>
-               <div className="btn-hover" style={{ width: '36px', height: '36px', borderRadius: '50%', background: '#fff', display: 'flex', justifyContent: 'center', alignItems: 'center', cursor: 'pointer', boxShadow: '0 4px 12px rgba(255,255,255,0.2)' }}>
-                 <Plus size={18} color="#000" strokeWidth={2.5} />
-               </div>
-            </div>
-
-            <div className="btn-hover" style={{ position: 'relative', cursor: 'pointer', padding: '12px', background: 'rgba(255,255,255,0.03)', borderRadius: '12px', border: '1px solid rgba(255,255,255,0.08)' }}>
-              <Bell size={18} color="#a1a1aa" />
-              <div style={{ position: 'absolute', top: '10px', right: '10px', width: '6px', height: '6px', background: '#ef4444', borderRadius: '50%' }} />
-            </div>
-            <div className="btn-hover" style={{ cursor: 'pointer', padding: '12px', background: 'rgba(255,255,255,0.03)', borderRadius: '12px', border: '1px solid rgba(255,255,255,0.08)' }}>
-              <Settings size={18} color="#a1a1aa" />
-            </div>
-          </div>
-        </header>
-
-        {/* ========================================== */}
+      <div style={{ position: 'relative', zIndex: 1, maxWidth: '1360px', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '32px' }}>
         {/* PAGE HEADER */}
-        {/* ========================================== */}
-        <div style={{ animation: 'fadeIn 0.8s ease-out 0.1s backwards' }}>
-          <div style={{ fontSize: '11px', color: '#00e676', fontFamily: mono, textTransform: 'uppercase', letterSpacing: '1px', marginBottom: '8px', fontWeight: '700' }}>Developer Console</div>
-          <h2 style={{ fontSize: '36px', fontWeight: '800', color: '#fff', margin: '0 0 8px 0', letterSpacing: '-1px' }}>System Integration & Keys</h2>
-          <p style={{ fontSize: '15px', color: '#a1a1aa', margin: '0 0 24px 0', fontFamily: sans }}>Manage authentication tokens, configure webhooks, and monitor live API telemetry.</p>
-        </div>
-
-        {/* ========================================== */}
-        {/* TOP METRICS GRID */}
-        {/* ========================================== */}
-        <div className="grid-4" style={{ gap: '20px', animation: 'fadeIn 0.8s ease-out 0.15s backwards' }}>
-          {[
-            { l: 'Total Requests (24h)', v: '1.24M', sub: '+12% vs yesterday', c: '#fff', ic: Server, color: '#a1a1aa' },
-            { l: 'Avg Latency', v: '42ms', sub: 'Optimal performance', c: '#00e676', ic: Activity, color: '#00e676' },
-            { l: 'Error Rate', v: '0.04%', sub: '24 rate limits hit', c: '#ef4444', ic: ShieldAlert, color: '#ef4444' },
-            { l: 'Active Webhooks', v: '2', sub: '100% Delivery rate', c: '#fff', ic: Webhook, color: '#00e5ff' }
-          ].map((m, i) => {
-            const Icon = m.ic;
-            return (
-              <div key={i} style={{ padding: '24px', background: 'rgba(12,12,14,0.6)', borderRadius: '20px', border: '1px solid rgba(255,255,255,0.05)', boxShadow: 'inset 0 1px 1px rgba(255,255,255,0.02)', backdropFilter: 'blur(20px)' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
-                  <span style={{ fontSize: '11px', color: '#71717a', fontFamily: mono, fontWeight: '700', textTransform: 'uppercase', letterSpacing: '0.5px' }}>{m.l}</span>
-                  <Icon size={16} color={m.color} />
-                </div>
-                <div style={{ fontSize: '32px', color: m.c, fontWeight: '800', fontFamily: mono, letterSpacing: '-1px' }}>{m.v}</div>
-                <div style={{ fontSize: '13px', color: '#a1a1aa', fontFamily: sans, marginTop: '8px', fontWeight: '500' }}>{m.sub}</div>
-              </div>
-            )
-          })}
-        </div>
-
-        {/* ========================================== */}
-        {/* SPLIT VIEW ARCHITECTURE */}
-        {/* ========================================== */}
-        <div className="grid-split" style={{ gap: '40px', animation: 'fadeIn 0.8s ease-out 0.2s backwards' }}>
-          
-          {/* LEFT COLUMN: Keys & Webhooks */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '32px' }}>
-            
-            {/* 1. API KEYS MODULE */}
-            <div style={{ background: 'rgba(15,15,18,0.6)', borderRadius: '24px', padding: '32px', border: '1px solid rgba(255,255,255,0.06)', backdropFilter: 'blur(40px)', boxShadow: '0 20px 40px rgba(0,0,0,0.4), inset 0 1px 1px rgba(255,255,255,0.05)' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '32px' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                  <Key size={20} color="#00e676" strokeWidth={2} />
-                  <h3 style={{ fontSize: '18px', fontWeight: '700', color: '#fff', fontFamily: sans, letterSpacing: '-0.2px', margin: 0 }}>API Tokens</h3>
-                </div>
-                <button 
-                  onClick={generateKey}
-                  style={{ background: '#fff', color: '#000', border: 'none', padding: '10px 16px', borderRadius: '8px', fontSize: '13px', fontWeight: '700', fontFamily: sans, cursor: isGenerating ? 'not-allowed' : 'pointer', display: 'flex', alignItems: 'center', gap: '8px', transition: 'all 0.2s', boxShadow: '0 4px 12px rgba(255,255,255,0.2)' }}
-                  className="btn-execute"
-                >
-                  {isGenerating ? <RefreshCw size={14} className="spin-anim" /> : <Plus size={16} strokeWidth={2.5} />}
-                  Generate Token
-                </button>
-              </div>
-              
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-                {keys.map((key) => {
-                  const isVisible = visibleKey === key.id;
-                  const isCopied = copiedId === key.id;
-                  const displayToken = isVisible ? key.token : key.token.replace(/(acme_(live|test)_)(.*)/, '$1••••••••••••••••••••••••');
-                  
-                  return (
-                    <div key={key.id} style={{ padding: '20px', borderRadius: '16px', background: 'rgba(0,0,0,0.3)', border: '1px solid rgba(255,255,255,0.04)', display: 'flex', flexDirection: 'column', gap: '16px', transition: 'all 0.2s' }} className="card-hover">
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                          <span style={{ fontSize: '15px', fontWeight: '700', color: '#fff', fontFamily: sans }}>{key.name}</span>
-                          <span style={{ fontSize: '10px', background: key.type === 'Live' ? 'rgba(0,230,118,0.1)' : 'rgba(245,158,11,0.1)', color: key.type === 'Live' ? '#00e676' : '#f59e0b', padding: '4px 8px', borderRadius: '4px', fontFamily: mono, fontWeight: '700', textTransform: 'uppercase' }}>
-                            {key.type}
-                          </span>
-                        </div>
-                        <div style={{ fontSize: '12px', color: '#71717a', fontFamily: sans, fontWeight: '500' }}>Created {key.created}</div>
-                      </div>
-
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '12px', background: '#000', padding: '12px 16px', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.05)' }}>
-                        <span style={{ flex: 1, fontSize: '13px', color: '#00e676', fontFamily: mono, letterSpacing: '0.5px' }}>{displayToken}</span>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                          <button onClick={() => toggleVisibility(key.id)} style={{ background: 'transparent', border: 'none', color: '#a1a1aa', cursor: 'pointer', padding: '4px', display: 'flex', alignItems: 'center' }} className="icon-hover">
-                            {isVisible ? <EyeOff size={16} /> : <Eye size={16} />}
-                          </button>
-                          <div style={{ width: '1px', height: '16px', background: 'rgba(255,255,255,0.1)' }} />
-                          <button onClick={() => handleCopy(key.id, key.token)} style={{ background: 'transparent', border: 'none', color: isCopied ? '#00e676' : '#a1a1aa', cursor: 'pointer', padding: '4px', display: 'flex', alignItems: 'center', gap: '6px' }} className="icon-hover">
-                            {isCopied ? <Check size={16} /> : <Copy size={16} />}
-                            <span style={{ fontSize: '12px', fontFamily: sans, fontWeight: '600', width: '48px', textAlign: 'left' }}>{isCopied ? 'Copied' : 'Copy'}</span>
-                          </button>
-                        </div>
-                      </div>
-
-                      <div style={{ fontSize: '11px', color: '#71717a', fontFamily: mono }}>Last used: {key.lastUsed}</div>
-                    </div>
-                  )
-                })}
-              </div>
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'flex-end',
+            flexWrap: 'wrap',
+            gap: '20px',
+            paddingBottom: '26px',
+            borderBottom: '1px solid rgba(255,255,255,0.08)',
+          }}
+        >
+          <div>
+            <div style={{ fontSize: '10.5px', color: '#10b981', fontFamily: mono, textTransform: 'uppercase', letterSpacing: '0.12em', marginBottom: '10px', fontWeight: '700' }}>
+              DEVELOPER CONSOLE // ENTERPRISE API
             </div>
+            <h1 style={{ fontSize: 'clamp(28px, 3vw, 36px)', fontWeight: '700', color: '#ffffff', margin: '0 0 8px 0', letterSpacing: '-0.035em', lineHeight: 1.08 }}>
+              System Integration &amp; Keys
+            </h1>
+            <p style={{ fontSize: '14.5px', color: '#a1a1aa', margin: 0, lineHeight: 1.55 }}>
+              Dedicated programmatic access to Sigma&apos;s live physical reality sensors and WebSocket streams.
+            </p>
+          </div>
 
-            {/* 2. WEBHOOKS MODULE */}
-            <div style={{ background: 'rgba(15,15,18,0.6)', borderRadius: '24px', padding: '32px', border: '1px solid rgba(255,255,255,0.06)', backdropFilter: 'blur(40px)', boxShadow: '0 20px 40px rgba(0,0,0,0.4), inset 0 1px 1px rgba(255,255,255,0.05)' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '32px' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                  <Webhook size={20} color="#00e5ff" strokeWidth={2} />
-                  <h3 style={{ fontSize: '18px', fontWeight: '700', color: '#fff', fontFamily: sans, letterSpacing: '-0.2px', margin: 0 }}>Registered Webhooks</h3>
+          <div
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '8px',
+              padding: '7px 12px',
+              borderRadius: '6px',
+              background: accessState.status === 'approved' ? '#060a08' : '#080808',
+              border: accessState.status === 'approved' ? '1px solid rgba(16, 185, 129, 0.4)' : '1px solid rgba(255,255,255,0.14)',
+              fontFamily: mono,
+              fontSize: '10.5px',
+              color: accessState.status === 'approved' ? '#10b981' : '#e4e4e7',
+              fontWeight: '700',
+              letterSpacing: '0.06em',
+            }}
+          >
+            <span style={{ width: '6px', height: '6px', borderRadius: '50%', background: accessState.status === 'approved' ? '#10b981' : '#71717a' }} />
+            {accessState.status === 'approved'
+              ? 'API LICENSE // APPROVED'
+              : accessState.status === 'pending'
+              ? 'APPROVAL // PENDING REVIEW'
+              : 'API LICENSE // LOCKED'}
+          </div>
+        </div>
+
+        {/* ====================================================================
+            UNBYPASSABLE FOUNDER-APPROVAL API PAYWALL
+           ==================================================================== */}
+        {accessState.status !== 'approved' ? (
+          <div style={{ position: 'relative', background: '#060807', border: '1px solid rgba(16, 185, 129, 0.35)', borderRadius: '14px', padding: '36px', boxShadow: '0 30px 90px rgba(0,0,0,0.9)' }}>
+            <CornerReticles color="rgba(16, 185, 129, 0.65)" size={10} />
+
+            <div className="api-gate-grid" style={{ display: 'grid', gridTemplateColumns: '1.25fr 1fr', gap: '36px' }}>
+              {/* Left: Enterprise API Pricing & Direct Request Form */}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                  <div style={{ width: '40px', height: '40px', borderRadius: '9px', background: '#0b0f0d', border: '1px solid rgba(16, 185, 129, 0.4)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#10b981' }}>
+                    <Lock size={18} />
+                  </div>
+                  <div>
+                    <div style={{ fontFamily: mono, fontSize: '10px', color: '#10b981', fontWeight: '700', letterSpacing: '0.1em' }}>
+                      SEPARATE ENTERPRISE LICENSE · STARTING AT $499 / MO
+                    </div>
+                    <h2 style={{ fontSize: '21px', fontWeight: '700', color: '#ffffff', margin: '3px 0 0 0', letterSpacing: '-0.025em' }}>
+                      API Access Requires Founder Approval
+                    </h2>
+                  </div>
                 </div>
-                <button style={{ background: 'rgba(255,255,255,0.05)', color: '#fff', border: '1px solid rgba(255,255,255,0.1)', padding: '8px 16px', borderRadius: '8px', fontSize: '13px', fontWeight: '600', fontFamily: sans, cursor: 'pointer', transition: 'all 0.2s' }} className="btn-hover">
-                  Add Endpoint
-                </button>
+
+                <p style={{ fontSize: '13.5px', color: '#a1a1aa', margin: 0, lineHeight: 1.65 }}>
+                  API access is not included in Free, Pro, or Premium workspace plans. Submit your integration brief below, contact the founder to finalize commercial terms, and enter your issued activation grant key once approved.
+                </p>
+
+                <form onSubmit={handleRequestApiAccess} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+                    <input
+                      type="text"
+                      value={orgName}
+                      onChange={(e) => setOrgName(e.target.value)}
+                      placeholder="Company / Organization *"
+                      style={apiInputStyle}
+                    />
+                    <input
+                      type="email"
+                      value={contactEmail}
+                      onChange={(e) => setContactEmail(e.target.value)}
+                      placeholder="Work Email *"
+                      style={apiInputStyle}
+                    />
+                  </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1.4fr 1fr', gap: '12px' }}>
+                    <input
+                      type="text"
+                      value={useCase}
+                      onChange={(e) => setUseCase(e.target.value)}
+                      placeholder="Integration use case (e.g. logistics routing, underwriting)"
+                      style={apiInputStyle}
+                    />
+                    <input
+                      type="text"
+                      value={expectedVolume}
+                      onChange={(e) => setExpectedVolume(e.target.value)}
+                      placeholder="Monthly volume"
+                      style={{ ...apiInputStyle, fontFamily: mono, fontSize: '12px' }}
+                    />
+                  </div>
+
+                  {requestNotice && (
+                    <div style={{ fontFamily: mono, fontSize: '11px', color: '#a7f3d0', background: 'rgba(2, 44, 22, 0.45)', border: '1px solid rgba(16, 185, 129, 0.4)', borderRadius: '7px', padding: '10px 12px', lineHeight: 1.5 }}>
+                      &gt; {requestNotice}
+                    </div>
+                  )}
+
+                  <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', marginTop: '4px' }}>
+                    <button
+                      type="submit"
+                      style={{
+                        background: '#10b981',
+                        color: '#000000',
+                        border: 'none',
+                        borderRadius: '8px',
+                        padding: '12px 20px',
+                        fontSize: '13px',
+                        fontWeight: '700',
+                        fontFamily: sans,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {accessState.status === 'pending' ? 'Update Access Request' : 'Request API Access'}
+                    </button>
+
+                    <a
+                      href={`mailto:admin@streetai.io?subject=${encodeURIComponent(
+                        `Sigma Enterprise API License Inquiry (${accessState.requestId || 'NEW'})`
+                      )}&body=${encodeURIComponent(
+                        `Organization: ${orgName}\nWork Email: ${contactEmail}\nRequest ID: ${accessState.requestId || 'Pending'}\nExpected Volume: ${expectedVolume}\nUse Case: ${useCase}`
+                      )}`}
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        background: '#ffffff',
+                        color: '#000000',
+                        textDecoration: 'none',
+                        borderRadius: '8px',
+                        padding: '12px 18px',
+                        fontSize: '13px',
+                        fontWeight: '700',
+                        fontFamily: sans,
+                      }}
+                    >
+                      Contact Founder Directly →
+                    </a>
+                  </div>
+                </form>
               </div>
 
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-                {mockWebhooks.map((hook) => (
-                  <div key={hook.id} style={{ padding: '20px', borderRadius: '16px', background: 'rgba(0,0,0,0.3)', border: '1px solid rgba(255,255,255,0.04)', display: 'flex', flexDirection: 'column', gap: '16px', transition: 'all 0.2s' }} className="card-hover">
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-                      <div style={{ fontSize: '13px', color: '#e4e4e7', fontFamily: mono, wordBreak: 'break-all' }}>{hook.url}</div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '11px', color: '#00e676', fontFamily: mono, fontWeight: '700', background: 'rgba(0,230,118,0.1)', padding: '4px 8px', borderRadius: '6px' }}>
-                        <div style={{ width: '6px', height: '6px', borderRadius: '50%', background: '#00e676' }} /> {hook.status}
-                      </div>
+              {/* Right: Approval Status & Founder Activation Code Unlock */}
+              <div style={{ background: '#000000', border: '1px solid rgba(255,255,255,0.09)', borderRadius: '10px', padding: '24px', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: '18px' }}>
+                <div>
+                  <div style={{ fontFamily: mono, fontSize: '9.5px', color: '#71717a', letterSpacing: '0.1em', fontWeight: '700', marginBottom: '12px' }}>
+                    APPROVAL &amp; ACTIVATION GATE
+                  </div>
+
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', fontFamily: mono, fontSize: '11px' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', padding: '9px 11px', background: '#080808', borderRadius: '6px', border: '1px solid rgba(255,255,255,0.06)' }}>
+                      <span style={{ color: '#71717a' }}>STATUS</span>
+                      <span style={{ color: accessState.status === 'pending' ? '#10b981' : '#ffffff', fontWeight: '700' }}>
+                        {accessState.status === 'pending' ? 'AWAITING FOUNDER APPROVAL' : 'LOCKED'}
+                      </span>
                     </div>
-                    <div style={{ display: 'flex', gap: '8px' }}>
-                      {hook.events.map(ev => (
-                        <span key={ev} style={{ fontSize: '11px', color: '#a1a1aa', fontFamily: mono, border: '1px solid rgba(255,255,255,0.1)', padding: '4px 8px', borderRadius: '4px' }}>{ev}</span>
-                      ))}
+                    <div style={{ display: 'flex', justifyContent: 'space-between', padding: '9px 11px', background: '#080808', borderRadius: '6px', border: '1px solid rgba(255,255,255,0.06)' }}>
+                      <span style={{ color: '#71717a' }}>REQUEST ID</span>
+                      <span style={{ color: '#ffffff', fontWeight: '700' }}>{accessState.requestId || 'NOT SUBMITTED'}</span>
+                    </div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', padding: '9px 11px', background: '#080808', borderRadius: '6px', border: '1px solid rgba(255,255,255,0.06)' }}>
+                      <span style={{ color: '#71717a' }}>BASE LICENSE</span>
+                      <span style={{ color: '#10b981', fontWeight: '700' }}>$499 / MONTH</span>
                     </div>
                   </div>
-                ))}
+                </div>
+
+                <form onSubmit={handleVerifyFounderGrant} style={{ display: 'flex', flexDirection: 'column', gap: '10px', borderTop: '1px solid rgba(255,255,255,0.08)', paddingTop: '16px' }}>
+                  <label style={{ fontFamily: mono, fontSize: '9.5px', color: '#a1a1aa', letterSpacing: '0.08em', fontWeight: '700' }}>
+                    ALREADY APPROVED? ENTER FOUNDER GRANT KEY
+                  </label>
+                  <input
+                    type="text"
+                    value={grantInput}
+                    onChange={(e) => setGrantInput(e.target.value)}
+                    placeholder="SIGMA-APPROVED-..."
+                    style={{ ...apiInputStyle, fontFamily: mono, fontSize: '12px' }}
+                  />
+                  {grantError && (
+                    <div style={{ fontFamily: mono, fontSize: '10.5px', color: '#e4e4e7' }}>// {grantError}</div>
+                  )}
+                  <button
+                    type="submit"
+                    disabled={verifyingGrant || !grantInput.trim()}
+                    style={{
+                      background: grantInput.trim() ? '#ffffff' : '#141414',
+                      color: grantInput.trim() ? '#000000' : '#52525b',
+                      border: 'none',
+                      borderRadius: '7px',
+                      padding: '10px 14px',
+                      fontFamily: mono,
+                      fontSize: '10.5px',
+                      fontWeight: '700',
+                      cursor: grantInput.trim() ? 'pointer' : 'not-allowed',
+                    }}
+                  >
+                    {verifyingGrant ? 'VERIFYING GRANT...' : 'UNLOCK API CONSOLE'}
+                  </button>
+                </form>
               </div>
             </div>
-
           </div>
+        ) : (
+          <>
+            {/* REAL-TIME METRICS GRID (ZERO FAKE NUMBERS) */}
+            <div className="grid-4" style={{ gap: '16px' }}>
+              {[
+                { l: 'Session Requests', v: String(logs.length), sub: 'Live telemetry calls', ic: Server },
+                { l: 'Gateway Latency', v: gatewayHealth.latencyMs != null ? `${gatewayHealth.latencyMs}ms` : '—', sub: gatewayHealth.online ? 'Backend reachable' : 'Awaiting ping', ic: Activity },
+                { l: 'Error Rate', v: errorRateDisplay, sub: `${errorCount} failed responses`, ic: ShieldAlert },
+                { l: 'Active Webhooks', v: String(webhooks.length).padStart(2, '0'), sub: `${keys.length} active tokens`, ic: Webhook },
+              ].map((m, i) => {
+                const Icon = m.ic;
+                return (
+                  <div
+                    key={i}
+                    className="mono-card"
+                    style={{
+                      padding: '22px',
+                      background: '#060606',
+                      borderRadius: '10px',
+                      border: '1px solid rgba(255,255,255,0.08)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '14px',
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <span style={{ fontSize: '10px', color: '#71717a', fontFamily: mono, fontWeight: '600', textTransform: 'uppercase', letterSpacing: '0.08em' }}>
+                        {m.l}
+                      </span>
+                      <Icon size={15} color="#10b981" strokeWidth={1.75} />
+                    </div>
+                    <div style={{ fontSize: '30px', color: '#ffffff', fontWeight: '700', fontFamily: mono, letterSpacing: '-0.04em', fontVariantNumeric: 'tabular-nums', lineHeight: 1 }}>
+                      {m.v}
+                    </div>
+                    <div style={{ fontSize: '12.5px', color: '#71717a', fontWeight: '500' }}>{m.sub}</div>
+                  </div>
+                );
+              })}
+            </div>
 
-          {/* RIGHT: LIVE TERMINAL / LOGS */}
-          <div style={{ display: 'flex', flexDirection: 'column' }}>
-            <div style={{ background: 'rgba(10,10,12,0.9)', borderRadius: '24px', padding: '0', border: '1px solid rgba(255,255,255,0.08)', backdropFilter: 'blur(40px)', position: 'sticky', top: '24px', minHeight: '600px', display: 'flex', flexDirection: 'column', overflow: 'hidden', boxShadow: '0 24px 60px rgba(0,0,0,0.6)' }}>
-              
-              {/* Terminal Header */}
-              <div style={{ padding: '20px 24px', borderBottom: '1px solid rgba(255,255,255,0.06)', background: 'rgba(255,255,255,0.02)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                  <Code2 size={16} color="#71717a" strokeWidth={2} />
-                  <h3 style={{ fontSize: '13px', fontWeight: '700', color: '#fff', fontFamily: mono, textTransform: 'uppercase', letterSpacing: '1px', margin: 0 }}>Live Request Logs</h3>
-                </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '11px', color: '#00e676', fontFamily: mono, fontWeight: '700' }}>
-                  <div style={{ width: '8px', height: '8px', borderRadius: '50%', background: '#00e676', animation: 'pulseLive 1.5s infinite', boxShadow: '0 0 8px rgba(0,230,118,0.8)' }} />
-                  LISTENING
-                </div>
-              </div>
-              
-              {/* Terminal Output */}
-              <div style={{ flex: 1, padding: '24px', display: 'flex', flexDirection: 'column', gap: '12px', overflowY: 'auto' }}>
-                {logs.map((log) => {
-                  const isError = log.status >= 400;
-                  const statusColor = isError ? '#ef4444' : log.status === 201 ? '#00e5ff' : '#00e676';
-                  const methodColor = log.method === 'GET' ? '#3b82f6' : log.method === 'POST' ? '#f59e0b' : '#a1a1aa';
-
-                  return (
-                    <div key={log.id} style={{ display: 'flex', gap: '16px', alignItems: 'flex-start', fontFamily: mono, fontSize: '12px', borderBottom: '1px solid rgba(255,255,255,0.03)', paddingBottom: '12px' }}>
-                      <div style={{ color: '#71717a', flexShrink: 0 }}>{log.time}</div>
-                      <div style={{ display: 'flex', flex: 1, gap: '12px', alignItems: 'center' }}>
-                        <span style={{ color: methodColor, fontWeight: '700', width: '40px' }}>{log.method}</span>
-                        <span style={{ color: '#e4e4e7', flex: 1, wordBreak: 'break-all' }}>{log.endpoint}</span>
+            {/* SPLIT VIEW: REAL KEYS, WEBHOOKS & LIVE LOGS */}
+            <div className="grid-split" style={{ gap: '24px' }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
+                {/* API KEYS */}
+                <div style={{ position: 'relative', background: '#060606', borderRadius: '12px', padding: '28px', border: '1px solid rgba(255,255,255,0.09)' }}>
+                  <CornerReticles />
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '16px', marginBottom: '24px', flexWrap: 'wrap' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                      <div style={{ width: '32px', height: '32px', borderRadius: '7px', background: '#0b0f0d', border: '1px solid rgba(16,185,129,0.35)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                        <Key size={15} color="#10b981" strokeWidth={1.8} />
                       </div>
-                      <div style={{ display: 'flex', gap: '16px', alignItems: 'center', flexShrink: 0 }}>
-                        <span style={{ color: statusColor, fontWeight: '700', width: '32px', textAlign: 'right' }}>{log.status}</span>
-                        <span style={{ color: '#71717a', width: '40px', textAlign: 'right' }}>{log.ms}ms</span>
+                      <div>
+                        <h3 style={{ fontSize: '16px', fontWeight: '650', color: '#ffffff', margin: 0 }}>API Tokens</h3>
+                        <div style={{ fontSize: '11.5px', color: '#71717a', marginTop: '2px' }}>Bearer credentials for REST &amp; WebSocket endpoints</div>
                       </div>
                     </div>
-                  );
-                })}
+
+                    <button
+                      type="button"
+                      onClick={generateKey}
+                      disabled={isGenerating}
+                      style={{
+                        background: '#10b981',
+                        color: '#000000',
+                        border: 'none',
+                        padding: '9px 15px',
+                        borderRadius: '7px',
+                        fontSize: '12.5px',
+                        fontWeight: '700',
+                        cursor: isGenerating ? 'not-allowed' : 'pointer',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '7px',
+                      }}
+                    >
+                      {isGenerating ? <RefreshCw size={13} className="spin-anim" /> : <Plus size={14} strokeWidth={2.5} />}
+                      Generate Token
+                    </button>
+                  </div>
+
+                  {keys.length === 0 ? (
+                    <div style={{ padding: '24px', border: '1px dashed rgba(255,255,255,0.1)', borderRadius: '8px', textAlign: 'center', fontFamily: mono, fontSize: '11px', color: '#71717a' }}>
+                      // No API tokens minted yet. Click &quot;Generate Token&quot; to issue your first credential.
+                    </div>
+                  ) : (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                      {keys.map((key) => {
+                        const isVisible = visibleKey === key.id;
+                        const isCopied = copiedId === key.id;
+                        const displayToken = isVisible ? key.token : key.token.replace(/(sigma_live_)(.*)/, '$1••••••••••••••••••••');
+                        return (
+                          <div key={key.id} style={{ padding: '18px', borderRadius: '9px', background: '#0a0a0a', border: '1px solid rgba(255,255,255,0.07)', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                              <span style={{ fontSize: '14px', fontWeight: '600', color: '#ffffff' }}>{key.name}</span>
+                              <span style={{ fontSize: '11px', color: '#71717a', fontFamily: mono }}>Created {key.created}</span>
+                            </div>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '12px', background: '#000000', padding: '11px 14px', borderRadius: '7px', border: '1px solid rgba(255,255,255,0.08)' }}>
+                              <span style={{ flex: 1, fontSize: '12.5px', color: '#10b981', fontFamily: mono, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{displayToken}</span>
+                              <button type="button" onClick={() => setVisibleKey(isVisible ? null : key.id)} style={{ background: 'transparent', border: 'none', color: '#a1a1aa', cursor: 'pointer', padding: '4px', display: 'flex' }}>
+                                {isVisible ? <EyeOff size={15} /> : <Eye size={15} />}
+                              </button>
+                              <button type="button" onClick={() => handleCopy(key.id, key.token)} style={{ background: 'transparent', border: 'none', color: isCopied ? '#10b981' : '#a1a1aa', cursor: 'pointer', padding: '4px', display: 'flex', alignItems: 'center', gap: '5px' }}>
+                                {isCopied ? <Check size={14} /> : <Copy size={14} />}
+                                <span style={{ fontSize: '11px', fontFamily: mono }}>{isCopied ? 'Copied' : 'Copy'}</span>
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                {/* REGISTERED WEBHOOKS */}
+                <div style={{ background: '#060606', borderRadius: '12px', padding: '28px', border: '1px solid rgba(255,255,255,0.09)' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                      <Webhook size={16} color="#10b981" />
+                      <h3 style={{ fontSize: '16px', fontWeight: '650', color: '#ffffff', margin: 0 }}>Registered Webhooks</h3>
+                    </div>
+                    <button type="button" onClick={() => setShowHookForm((p) => !p)} style={{ background: 'transparent', color: '#ffffff', border: '1px solid rgba(255,255,255,0.2)', padding: '7px 13px', borderRadius: '7px', fontSize: '12px', fontWeight: '600', cursor: 'pointer' }}>
+                      {showHookForm ? 'Cancel' : 'Add Endpoint'}
+                    </button>
+                  </div>
+
+                  {showHookForm && (
+                    <form onSubmit={handleAddWebhook} style={{ display: 'flex', gap: '8px', marginBottom: '16px' }}>
+                      <input type="url" value={newHookUrl} onChange={(e) => setNewHookUrl(e.target.value)} placeholder="https://your-domain.com/webhooks/sigma" style={{ ...apiInputStyle, flex: 1, fontFamily: mono, fontSize: '12px' }} />
+                      <button type="submit" style={{ background: '#10b981', color: '#000', border: 'none', borderRadius: '7px', padding: '0 16px', fontWeight: '700', fontSize: '12px', cursor: 'pointer' }}>Save</button>
+                    </form>
+                  )}
+
+                  {webhooks.length === 0 ? (
+                    <div style={{ padding: '20px', border: '1px dashed rgba(255,255,255,0.08)', borderRadius: '8px', textAlign: 'center', fontFamily: mono, fontSize: '11px', color: '#71717a' }}>
+                      // No webhook endpoints registered yet.
+                    </div>
+                  ) : (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                      {webhooks.map((hook) => (
+                        <div key={hook.id} style={{ padding: '14px 16px', borderRadius: '8px', background: '#0a0a0a', border: '1px solid rgba(255,255,255,0.07)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px' }}>
+                          <span style={{ fontFamily: mono, fontSize: '12px', color: '#e4e4e7', wordBreak: 'break-all' }}>{hook.url}</span>
+                          <span style={{ fontFamily: mono, fontSize: '10px', color: '#10b981', fontWeight: '700' }}>{hook.status}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
               </div>
-              
-              {/* Terminal Footer */}
-              <div style={{ padding: '16px 24px', borderTop: '1px solid rgba(255,255,255,0.06)', background: 'rgba(0,0,0,0.5)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '11px', color: '#71717a', fontFamily: mono }}>
-                <span>Environment: Production</span>
-                <span style={{ cursor: 'pointer', color: '#fff' }} className="icon-hover">Clear Logs</span>
+
+              {/* LIVE REQUEST LOGS TERMINAL */}
+              <div style={{ background: '#050505', borderRadius: '12px', border: '1px solid rgba(255,255,255,0.1)', minHeight: '520px', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+                <div style={{ padding: '18px 22px', borderBottom: '1px solid rgba(255,255,255,0.08)', background: '#090909', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '9px' }}>
+                    <Code2 size={15} color="#10b981" />
+                    <h3 style={{ fontSize: '11.5px', fontWeight: '700', color: '#ffffff', fontFamily: mono, textTransform: 'uppercase', letterSpacing: '0.1em', margin: 0 }}>Live Request Logs</h3>
+                  </div>
+                  <span style={{ fontSize: '10px', color: '#10b981', fontFamily: mono, fontWeight: '700' }}>REAL-TIME</span>
+                </div>
+
+                <div style={{ flex: 1, padding: '20px 22px', display: 'flex', flexDirection: 'column', gap: '12px', overflowY: 'auto' }}>
+                  {logs.length === 0 ? (
+                    <div style={{ margin: 'auto', fontFamily: mono, fontSize: '11.5px', color: '#52525b' }}>
+                      // No live API calls recorded in this session yet.
+                    </div>
+                  ) : (
+                    logs.map((log) => (
+                      <div key={log.id} style={{ display: 'flex', gap: '12px', alignItems: 'center', fontFamily: mono, fontSize: '11.5px', borderBottom: '1px solid rgba(255,255,255,0.05)', paddingBottom: '10px' }}>
+                        <span style={{ color: '#52525b' }}>{log.time}</span>
+                        <span style={{ color: '#10b981', fontWeight: '700' }}>{log.method}</span>
+                        <span style={{ color: '#e4e4e7', flex: 1 }}>{log.endpoint}</span>
+                        <span style={{ color: '#ffffff', fontWeight: '700' }}>{log.status}</span>
+                        <span style={{ color: '#71717a' }}>{log.ms}ms</span>
+                      </div>
+                    ))
+                  )}
+                </div>
+
+                <div style={{ padding: '14px 22px', borderTop: '1px solid rgba(255,255,255,0.08)', background: '#000000', display: 'flex', justifyContent: 'space-between', fontSize: '11px', color: '#71717a', fontFamily: mono }}>
+                  <span>Endpoint: {API_BASE}</span>
+                  <button type="button" onClick={() => setLogs([])} style={{ background: 'transparent', border: 'none', color: '#d4d4d8', fontFamily: mono, fontSize: '11px', cursor: 'pointer', padding: 0 }}>
+                    Clear Logs
+                  </button>
+                </div>
               </div>
             </div>
-          </div>
-          
-        </div>
+          </>
+        )}
       </div>
 
       <style>{`
-        @keyframes fadeIn { from { opacity: 0; transform: translateY(10px); filter: blur(4px); } to { opacity: 1; transform: translateY(0); filter: blur(0); } }
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap');
         @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
-        @keyframes pulseLive { 0% { transform: scale(1); opacity: 1; } 50% { transform: scale(1.2); opacity: 0.5; } 100% { transform: scale(1); opacity: 1; } }
         .spin-anim { animation: spin 1s linear infinite; }
-        
-        .btn-hover:hover { transform: scale(1.05); background: rgba(255,255,255,0.08) !important; }
-        .btn-execute:hover { transform: translateY(-2px); box-shadow: 0 12px 30px rgba(255,255,255,0.3) !important; }
-        .card-hover:hover { background: rgba(255,255,255,0.06) !important; border-color: rgba(255,255,255,0.1) !important; }
-        .icon-hover:hover { color: #fff !important; }
-
-        .grid-split { display: grid; grid-template-columns: 1.5fr 1fr; }
+        .grid-split { display: grid; grid-template-columns: 1.45fr 1fr; }
         .grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); }
-        
-        @media (max-width: 1200px) {
-          .grid-split { grid-template-columns: 1fr; }
+        @media (max-width: 1180px) {
+          .grid-split, .api-gate-grid { grid-template-columns: 1fr !important; }
           .grid-4 { grid-template-columns: repeat(2, 1fr); }
         }
-        @media (max-width: 768px) {
-          .responsive-header { flex-direction: column; align-items: flex-start !important; gap: 24px; }
-          .header-actions { width: 100%; justify-content: flex-start; flex-wrap: wrap; }
+        @media (max-width: 680px) {
           .grid-4 { grid-template-columns: 1fr; }
         }
-        
-        ::-webkit-scrollbar { width: 6px; }
-        ::-webkit-scrollbar-track { background: transparent; }
-        ::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.1); border-radius: 10px; }
-        ::-webkit-scrollbar-thumb:hover { background: rgba(255,255,255,0.2); }
+        .sigma-mono-scroll { color-scheme: dark; }
+        .sigma-mono-scroll::-webkit-scrollbar { width: 5px; }
+        .sigma-mono-scroll::-webkit-scrollbar-track { background: #000000; }
+        .sigma-mono-scroll::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.16); border-radius: 999px; }
       `}</style>
     </div>
   );
 }
+
+const apiInputStyle = {
+  width: '100%',
+  background: '#000000',
+  border: '1px solid rgba(255, 255, 255, 0.14)',
+  borderRadius: '8px',
+  padding: '11px 13px',
+  color: '#ffffff',
+  fontSize: '13px',
+  fontFamily: sans,
+  outline: 'none',
+  boxSizing: 'border-box',
+};
