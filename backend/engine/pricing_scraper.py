@@ -61,6 +61,59 @@ _LOCAL_DOLLAR_MARKERS: Dict[str, Tuple[str, ...]] = {
     "UYU": ("uyu", "$u", ".com.uy", ".uy/"),
 }
 
+_NATIVE_PRICE_WORD: Dict[str, str] = {
+    "ja": "価格",
+    "ko": "가격",
+    "zh": "价格",
+    "tr": "fiyat",
+    "es": "precio",
+    "fr": "prix",
+    "de": "preis",
+    "pt": "preço",
+    "it": "prezzo",
+    "da": "pris",
+    "sv": "pris",
+    "no": "pris",
+    "ar": "سعر",
+    "id": "harga",
+    "vi": "giá",
+    "th": "ราคา",
+}
+
+_GUARANTEED_CURRENCY_SYMBOLS: Dict[str, List[str]] = {
+    "JPY": ["¥", "￥", "円"],
+    "CNY": ["¥", "￥", "元"],
+    "KRW": ["₩", "원"],
+    "NGN": ["₦"],
+    "EUR": ["€"],
+    "GBP": ["£"],
+    "TRY": ["₺", "TL"],
+    "INR": ["₹", "Rs"],
+    "THB": ["฿"],
+    "VND": ["₫"],
+    "BRL": ["R$"],
+    "DKK": ["kr"],
+    "SEK": ["kr"],
+    "NOK": ["kr"],
+}
+
+_CJK_RE = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]{2,}")
+
+
+def _build_product_match_tokens(clean_en: str, clean_native: str) -> Set[str]:
+    """Builds resilient match tokens for both space-delimited Latin text and unspaced CJK phrases."""
+    tokens: Set[str] = {w.lower() for w in (clean_en.split() + clean_native.split()) if len(w) >= 3}
+    for run in _CJK_RE.findall(clean_native or ""):
+        tokens.add(run)
+        if len(run) >= 3:
+            # Capture core noun stems (e.g. クレープ from 原宿クレープ, マスク from シートマスク)
+            tokens.add(run[-2:])
+            tokens.add(run[-3:])
+            tokens.add(run[:2])
+            if len(run) >= 4:
+                tokens.add(run[-4:])
+    return tokens
+
 
 class AbsolutePhysicalPricingEngine:
     """
@@ -328,6 +381,10 @@ class AbsolutePhysicalPricingEngine:
 
         tokens: Set[str] = {curr}
         short_symbols: List[str] = []
+        for g_sym in _GUARANTEED_CURRENCY_SYMBOLS.get(curr, []):
+            tokens.add(g_sym)
+            if g_sym not in short_symbols:
+                short_symbols.append(g_sym)
 
         async with httpx.AsyncClient(timeout=4.5, follow_redirects=True) as client:
             try:
@@ -432,17 +489,33 @@ class AbsolutePhysicalPricingEngine:
         self, text: str, currency_tokens: List[str], fx_rate_per_usd: float
     ) -> List[float]:
         extracted: List[float] = []
-        escaped_tokens = [re.escape(t) for t in currency_tokens if t]
-        if not escaped_tokens or not text:
+        if not currency_tokens or not text:
             return extracted
-        curr_group = "(?:" + "|".join(escaped_tokens) + ")"
+
         num_pat = r"\d[\d.,]*\d|\d+"
-        pattern = rf"(?:^|[\s(/>:;\"']){curr_group}\s*({num_pat})\b|\b({num_pat})\s*{curr_group}(?:[\s.,;)<\"']|$)"
-        for m_tuple in re.findall(pattern, text, flags=re.IGNORECASE):
-            raw = m_tuple[0] or m_tuple[1]
-            parsed_val = self._parse_localized_number(raw, fx_rate_per_usd)
-            if parsed_val is not None:
-                extracted.append(parsed_val)
+        sym_tokens = [re.escape(t) for t in currency_tokens if t and not t.isascii()]
+        ascii_tokens = [re.escape(t) for t in currency_tokens if t and t.isascii()]
+
+        # 1. Non-ASCII currency symbols (¥, 円, ₩, 원, ₦, €, £, ₺, ₹, ฿, ₫) — no ASCII space boundary required
+        if sym_tokens:
+            sym_group = "(?:" + "|".join(sym_tokens) + ")"
+            sym_pattern = rf"{sym_group}\s*({num_pat})|({num_pat})\s*{sym_group}"
+            for m_tuple in re.findall(sym_pattern, text, flags=re.IGNORECASE):
+                raw = m_tuple[0] or m_tuple[1]
+                parsed_val = self._parse_localized_number(raw, fx_rate_per_usd)
+                if parsed_val is not None:
+                    extracted.append(parsed_val)
+
+        # 2. ASCII currency codes/symbols (USD, JPY, NGN, kr, $, R$) — strict boundaries
+        if ascii_tokens:
+            asc_group = "(?:" + "|".join(ascii_tokens) + ")"
+            asc_pattern = rf"(?:^|[\s(/>:;\"']){asc_group}\s*({num_pat})\b|\b({num_pat})\s*{asc_group}(?:[\s.,;)<\"']|$)"
+            for m_tuple in re.findall(asc_pattern, text, flags=re.IGNORECASE):
+                raw = m_tuple[0] or m_tuple[1]
+                parsed_val = self._parse_localized_number(raw, fx_rate_per_usd)
+                if parsed_val is not None:
+                    extracted.append(parsed_val)
+
         return extracted
 
     def _extract_prices_priceghost_4layer(
@@ -614,7 +687,7 @@ class AbsolutePhysicalPricingEngine:
 
         samples: List[Dict[str, Any]] = []
         if candidate_urls:
-            tasks = [client.get(u, timeout=4.5) for u in candidate_urls[:4]]
+            tasks = [client.get(u, timeout=3.5) for u in candidate_urls[:4]]
             responses = await asyncio.gather(*tasks, return_exceptions=True)
             for p_res in responses:
                 if (
@@ -726,9 +799,14 @@ class AbsolutePhysicalPricingEngine:
             else self._simplify_product_query(search_item_native or search_item)
         )
         item_low = f"{clean_en} {clean_native}".lower()
-        product_tokens = {w.lower() for w in (clean_en.split() + clean_native.split()) if len(w) >= 3}
+        product_tokens = _build_product_match_tokens(clean_en, clean_native)
+        native_price_word = _NATIVE_PRICE_WORD.get(commercial_lang, "price")
+        native_sym = (_GUARANTEED_CURRENCY_SYMBOLS.get(curr.upper(), [short_sym])[-1]) if commercial_lang in ("ja", "ko", "zh") else short_sym
 
-        q_ddg_native = f"{clean_native} price {city_part} {short_sym}".strip()
+        if commercial_lang in ("ja", "ko", "zh"):
+            q_ddg_native = f"{clean_native} {native_price_word} {native_sym}".strip()
+        else:
+            q_ddg_native = f"{clean_native} {native_price_word} {city_part} {native_sym}".strip()
         q_ddg_en = f"buy {clean_en} price {city_part} {curr}".strip()
 
         ask_samples: List[Dict[str, Any]] = []
@@ -736,7 +814,7 @@ class AbsolutePhysicalPricingEngine:
         exchange_tick: Optional[Dict[str, Any]] = None
 
         async with httpx.AsyncClient(
-            timeout=5.5,
+            timeout=3.5,
             follow_redirects=True,
             headers=self.browser_headers,
             cookies=GOOGLE_CONSENT_COOKIES,
@@ -843,6 +921,7 @@ class AbsolutePhysicalPricingEngine:
         country_code: str = "US",
         fx_rate_per_usd: float = 1.0,
         empirical_scope: Optional[Dict[str, Any]] = None,
+        _allow_ecosystem_fallback: bool = True,
     ) -> Dict[str, Any]:
         curr = currency.upper().strip()
         (short_sym, currency_tokens), ppp_ratio = await asyncio.gather(
@@ -968,21 +1047,37 @@ class AbsolutePhysicalPricingEngine:
             bulk_sec["is_empirically_verified"] = False
             bulk_sec["verified_nodes"] = 0
 
-        # STRICT REAL-LIFE MATH LOCK:
-        # Compute order-book harmonic clearing ticket strictly from LIVE empirically scraped sectors.
+        # WEIGHTED GEOMETRIC CLEARING LOCK (immune to both cheap-item harmonic collapse & low-coverage skew):
         live_priced_sectors = [
             s for s in priced_sectors
             if s.get("is_empirically_verified") and float(s.get("median_clearing_price_local") or 0.0) > 0
         ]
+        total_portfolio_w = sum(max(0.01, float(s.get("weight") or 0.0)) for s in priced_sectors) or 1.0
+        live_weight_share = sum(max(0.01, float(s.get("weight") or 0.0)) for s in live_priced_sectors) / total_portfolio_w
 
-        if live_priced_sectors:
-            live_w_sum = sum(float(s["weight"]) for s in live_priced_sectors)
-            live_h_denom = sum(float(s["weight"]) / float(s["median_clearing_price_local"]) for s in live_priced_sectors)
-            composite_clearing_price = round(live_w_sum / live_h_denom, 2) if live_h_denom > 0 else 0.0
+        if live_priced_sectors and live_weight_share >= 0.50:
+            # >=50% of corridor transaction mix is empirically live: pure live weighted geometric mean
+            w_sum = sum(float(s["weight"]) for s in live_priced_sectors)
+            log_sum = sum(float(s["weight"]) * math.log(float(s["median_clearing_price_local"])) for s in live_priced_sectors)
+            composite_clearing_price = round(math.exp(log_sum / max(1e-6, w_sum)), 2)
             is_price_empirically_verified = True
+            clearing_method = "LIVE_ONLY_GEOMETRIC_MEAN"
+        elif live_priced_sectors:
+            # Partial live coverage (<50% weight): keep live sectors exact and preserve full-portfolio
+            # anchored sectors so one cheap sector never hijacks 100% of the corridor average.
+            blend_sectors = [
+                s for s in priced_sectors
+                if float(s.get("median_clearing_price_local") or 0.0) > 0
+            ]
+            w_sum = sum(float(s["weight"]) for s in blend_sectors)
+            log_sum = sum(float(s["weight"]) * math.log(float(s["median_clearing_price_local"])) for s in blend_sectors)
+            composite_clearing_price = round(math.exp(log_sum / max(1e-6, w_sum)), 2) if w_sum > 0 else 0.0
+            is_price_empirically_verified = True
+            clearing_method = "LIVE_BLENDED_PORTFOLIO_GEOMEAN"
         else:
             composite_clearing_price = 0.0
             is_price_empirically_verified = False
+            clearing_method = "UNVERIFIED_ZERO"
 
         live_coverage_pct = round((len(live_priced_sectors) / max(1, len(portfolio))) * 100.0, 1)
 
@@ -991,10 +1086,35 @@ class AbsolutePhysicalPricingEngine:
             f"({'LIVE ' + str(s['verified_nodes']) + ' pts' if s['is_empirically_verified'] else 'UNVERIFIED_EXCLUDED 0 pts'})"
             for s in priced_sectors
         )
+        
+        if not is_price_empirically_verified and scope_mode == "SPECIFIC_COMMODITY" and _allow_ecosystem_fallback:
+            logger.info(
+                f"🔄 Specific commodity '{commodity}' returned 0 verified listings; falling back to LOCATION_ECOSYSTEM."
+            )
+            from engine.spatial_product_resolver import SpatialProductResolver
+            eco_sku_data = await SpatialProductResolver().resolve_market_ground_truth(
+                lat=lat,
+                lon=lon,
+                requested_commodity="general_merchandise",
+                local_currency=curr,
+                fx_rate_per_usd=fx_rate_per_usd,
+                target_name=loc_label.split(",")[0].strip(),
+            )
+            return await self.get_absolute_street_price(
+                lat=lat,
+                lon=lon,
+                commodity="general_merchandise",
+                currency=curr,
+                resolved_sku_data=eco_sku_data,
+                country_code=country_code,
+                fx_rate_per_usd=fx_rate_per_usd,
+                empirical_scope=empirical_scope,
+                _allow_ecosystem_fallback=False,
+            )
 
         logger.info(
             f"💵 Physical Price Matrix Locked ({scope_mode} | Live PPP={ppp_ratio} | Live Coverage={live_coverage_pct}% | Verified={is_price_empirically_verified}): "
-            f"{curr} {composite_clearing_price:,.2f} live-only harmonic clearing ticket "
+            f"{curr} {composite_clearing_price:,.2f} {clearing_method} "
             f"({total_verified_points} verified listings, {total_receipt_samples} OpenPrices receipts | Sectors: [{sectors_log}])"
         )
 

@@ -1,16 +1,11 @@
 import React, { useState, useEffect } from 'react';
+import BrandMark from './BrandMark';
 
 const sans = "'Inter', 'SF Pro Display', -apple-system, BlinkMacSystemFont, sans-serif";
 const mono = "'JetBrains Mono', 'Geist Mono', ui-monospace, SFMono-Regular, monospace";
 
 /* --- Architectural Brand & Field Icons --- */
-const SigmaMark = ({ size = 16 }) => (
-  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
-    <path d="M4 5H20L12.5 12L20 19H4" stroke="#ffffff" strokeWidth="2.2" strokeLinecap="square" strokeLinejoin="miter" />
-    <rect x="3" y="4" width="2" height="2" fill="#10b981" />
-    <rect x="19" y="18" width="2" height="2" fill="#10b981" />
-  </svg>
-);
+const SigmaMark = ({ size = 16 }) => <BrandMark size={size} />;
 
 const IconWorkspace = ({ size = 15 }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="square">
@@ -99,6 +94,7 @@ export default function AuthPage({ initialMode = 'login', onNavigate, onAuthenti
 
   return (
     <div
+      className="auth-page-root"
       style={{
         background: isModal ? 'rgba(0, 0, 0, 0.78)' : '#000000',
         backdropFilter: isModal ? 'blur(12px)' : 'none',
@@ -154,7 +150,7 @@ export default function AuthPage({ initialMode = 'login', onNavigate, onAuthenti
         >
           <SigmaMark size={13} />
         </div>
-        <span style={{ fontSize: '15px', fontWeight: '700', letterSpacing: '-0.03em' }}>Sigma</span>
+        <span style={{ fontSize: '15px', fontWeight: '700', letterSpacing: '-0.03em' }}>1ntegr</span>
         <span
           style={{
             fontFamily: mono,
@@ -174,6 +170,7 @@ export default function AuthPage({ initialMode = 'login', onNavigate, onAuthenti
 
       {/* Modernist Architectural Auth Card */}
       <div
+        className="auth-card-shell"
         style={{
           position: 'relative',
           zIndex: 1,
@@ -332,7 +329,7 @@ export default function AuthPage({ initialMode = 'login', onNavigate, onAuthenti
           </div>
 
           <button type="submit" className="auth-btn-primary" style={{ marginTop: '10px' }}>
-            {isLogin ? 'Enter Sigma Platform' : 'Create Account'}
+            {isLogin ? 'Enter 1ntegr Platform' : 'Create Account'}
             <IconArrowRight size={15} />
           </button>
         </form>
@@ -474,6 +471,26 @@ export default function AuthPage({ initialMode = 'login', onNavigate, onAuthenti
         .auth-btn-primary:hover {
           background: #e4e4e7;
           transform: translateY(-1px);
+        }
+
+        @media (max-width: 768px) {
+          .auth-page-root {
+            min-height: 100dvh !important;
+            padding: 72px 16px 24px 16px !important;
+            align-items: flex-start !important;
+            overflow-y: auto !important;
+          }
+          .auth-brand-btn {
+            top: 14px !important;
+            left: 16px !important;
+          }
+          .auth-card-shell {
+            padding: 24px 18px !important;
+            margin: auto 0 !important;
+          }
+          .auth-input {
+            font-size: 16px !important;
+          }
         }
       `}</style>
     </div>

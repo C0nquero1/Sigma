@@ -183,11 +183,12 @@ class LivePhysicalConversionEngine:
         snapshot: Dict[str, Any],
         venue_hint: Optional[str] = None,
         city_hint: Optional[str] = None,
+        skip_browser_fallback: bool = False,
     ) -> Tuple[Optional[float], Optional[float], str]:
         loc_meta = snapshot.get("location_meta", {})
         city_label = _clean_city_label(city_hint or loc_meta.get("city") or loc_meta.get("country") or "")
         anchor_name = self._select_market_anchor_name(venues, snapshot, venue_hint=venue_hint)
-        
+
         dwell_ck = f"dwell_emp_v1:{round(lat, 3)}:{round(lon, 3)}:{anchor_name.lower()[:40]}"
         cached_dwell = llm_router.get_cached(dwell_ck)
         if isinstance(cached_dwell, dict) and (cached_dwell.get("obs_gmaps") or cached_dwell.get("obs_web")):
@@ -240,12 +241,18 @@ class LivePhysicalConversionEngine:
                 ddgs_txt = " ".join(f"{r.get('title', '')} {r.get('body', '')}" for r in ddgs_rows)
                 web_dwells.extend(_parse_duration_to_minutes(ddgs_txt))
 
-        if not gmaps_dwells:
-            pw_data = await live_occupancy_browser.fetch_live_place_telemetry(
-                lat, lon, anchor_name, city_label, local_hour=12
-            )
-            if pw_data.get("observed_dwell_minutes"):
-                gmaps_dwells.append(float(pw_data["observed_dwell_minutes"]))
+        if not gmaps_dwells and not skip_browser_fallback:
+            try:
+                pw_data = await asyncio.wait_for(
+                    live_occupancy_browser.fetch_live_place_telemetry(
+                        lat, lon, anchor_name, city_label, local_hour=12
+                    ),
+                    timeout=10.0,
+                )
+                if pw_data.get("observed_dwell_minutes"):
+                    gmaps_dwells.append(float(pw_data["observed_dwell_minutes"]))
+            except asyncio.TimeoutError:
+                pass
 
         obs_gmaps = round(sorted(gmaps_dwells)[len(gmaps_dwells) // 2], 1) if gmaps_dwells else None
         obs_web = round(sorted(web_dwells)[len(web_dwells) // 2], 1) if web_dwells else None
@@ -296,7 +303,11 @@ class LivePhysicalConversionEngine:
             }
             high_qos_bssids: Set[str] = set()
             all_recent_coords: List[Tuple[str, float, float]] = []
-            async with httpx.AsyncClient(timeout=4.5, headers=headers) as client:
+            async with httpx.AsyncClient(
+                transport=httpx.AsyncHTTPTransport(local_address="0.0.0.0"),
+                timeout=httpx.Timeout(3.0, connect=2.0),
+                headers=headers,
+            ) as client:
                 try:
                     params = {
                         "latrange1": lat - delta,
@@ -370,6 +381,8 @@ class LivePhysicalConversionEngine:
         discovered_networks: List[str],
         venue_hint: Optional[str] = None,
         city_hint: Optional[str] = None,
+        observed_dwell_minutes: Optional[float] = None,
+        skip_browser_fallback: bool = False,
     ) -> Dict[str, Any]:
         (venues, snapshot), edge_data = await asyncio.gather(
             self._discover_real_venues(lat, lon),
@@ -377,12 +390,24 @@ class LivePhysicalConversionEngine:
         )
         venue_count = max(len(venues), int(snapshot.get("verified_merchants_total", 0) or 0))
 
-        (obs_gmaps_dwell, obs_web_dwell, anchor_used), pay_nodes = await asyncio.gather(
-            self._extract_google_and_web_dwell_minutes(
-                lat, lon, venues, snapshot, venue_hint=venue_hint, city_hint=city_hint
-            ),
-            self._intercept_observed_payment_terminals(lat, lon, snapshot),
-        )
+        if observed_dwell_minutes is not None and float(observed_dwell_minutes) > 0:
+            obs_gmaps_dwell = round(float(observed_dwell_minutes), 1)
+            obs_web_dwell = None
+            anchor_used = self._select_market_anchor_name(venues, snapshot, venue_hint=venue_hint)
+            pay_nodes = await self._intercept_observed_payment_terminals(lat, lon, snapshot)
+        else:
+            (obs_gmaps_dwell, obs_web_dwell, anchor_used), pay_nodes = await asyncio.gather(
+                self._extract_google_and_web_dwell_minutes(
+                    lat,
+                    lon,
+                    venues,
+                    snapshot,
+                    venue_hint=venue_hint,
+                    city_hint=city_hint,
+                    skip_browser_fallback=skip_browser_fallback,
+                ),
+                self._intercept_observed_payment_terminals(lat, lon, snapshot),
+            )
 
         if edge_data["edge_vision_dwell_minutes"] is not None:
             dwell_time_min = edge_data["edge_vision_dwell_minutes"]

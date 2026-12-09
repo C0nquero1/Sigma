@@ -186,6 +186,7 @@ class LiveInfrastructureEngine:
     """
     _cache: Dict[str, Tuple[float, Dict[str, Any]]] = {}
     _locks: Dict[str, asyncio.Lock] = {}
+    _overpass_mirror_cooldowns: Dict[str, float] = {}
     _serpapi_exhausted: bool = True
     _wigle_exhausted: bool = False
 
@@ -245,7 +246,7 @@ class LiveInfrastructureEngine:
             try:
                 res = await asyncio.wait_for(
                     asyncio.to_thread(_query_overture_pyarrow_sync, lat, lon, 0.0020),
-                    timeout=20.0,
+                    timeout=6.0,
                 )
                 if isinstance(res, dict) and (
                     res.get("osm_buildings_count", 0) > 0 or len(res.get("overture_places", [])) > 0
@@ -383,36 +384,68 @@ class LiveInfrastructureEngine:
         d = 0.0025
         bbox = f"{lat - d:.5f},{lon - d:.5f},{lat + d:.5f},{lon + d:.5f}"
         q_light = (
-            f"[out:json][timeout:10];("
+            f"[out:json][timeout:6];("
             f'nwr["amenity"~"marketplace|bank|atm|bureau_de_change|money_transfer|pharmacy|restaurant|cafe"]({bbox});'
             f'node["man_made"="surveillance"]({bbox});'
             f'node["contact:webcam"]({bbox});'
             f'node["highway"~"crossing|bus_stop"]({bbox});'
             f'node["railway"~"subway_entrance|station|tram_stop"]({bbox});'
             f'node["public_transport"~"platform|stop_position"]({bbox});'
-            f");out center tags qt 180;"
+            f");out center tags qt 150;"
         )
+
+        now_m = time.monotonic()
+        all_endpoints = self._build_overpass_endpoints()
+        active_endpoints = [
+            ep for ep in all_endpoints
+            if LiveInfrastructureEngine._overpass_mirror_cooldowns.get(ep[0], 0.0) <= now_m
+        ] or all_endpoints
+        race_endpoints = active_endpoints[:3]
 
         els: Optional[List[Dict[str, Any]]] = None
         async with llm_router.get_overpass_semaphore():
-            async with httpx.AsyncClient(timeout=12.0, headers=self.headers) as client:
-                for label, mirror_url, pool_ref, key_used in self._build_overpass_endpoints():
+            async with httpx.AsyncClient(timeout=httpx.Timeout(5.5, connect=2.5), headers=self.headers) as client:
+                async def _probe_mirror(ep):
+                    label, mirror_url, pool_ref, key_used = ep
                     try:
                         res = await client.post(mirror_url, data={"data": q_light})
                         if res.status_code == 200:
                             cand = res.json().get("elements", [])
                             if isinstance(cand, list):
-                                els = cand
-                                break
+                                return label, cand
                         elif res.status_code in (401, 403, 429):
                             if pool_ref is not None and key_used:
                                 pool_ref.mark_cooldown(key_used, 900.0 if res.status_code != 429 else 120.0)
-                            logger.warning(f"⚡ Overpass mirror {label} returned HTTP {res.status_code}; pivoting.")
+                            LiveInfrastructureEngine._overpass_mirror_cooldowns[label] = time.monotonic() + 300.0
+                            logger.warning(f"⚡ Overpass mirror {label} returned HTTP {res.status_code}; cooling down.")
                         else:
+                            LiveInfrastructureEngine._overpass_mirror_cooldowns[label] = time.monotonic() + 180.0
                             logger.warning(f"⚡ Overpass mirror {label} returned HTTP {res.status_code}")
                     except Exception as e:
+                        LiveInfrastructureEngine._overpass_mirror_cooldowns[label] = time.monotonic() + 300.0
                         logger.warning(f"⚡ Overpass mirror {label} error: {type(e).__name__}")
-                await asyncio.sleep(0.35)
+                    return label, None
+
+                tasks = [asyncio.create_task(_probe_mirror(ep)) for ep in race_endpoints]
+                pending = set(tasks)
+                deadline = time.monotonic() + 5.8
+                try:
+                    while pending and els is None:
+                        rem = deadline - time.monotonic()
+                        if rem <= 0.1:
+                            break
+                        done, pending = await asyncio.wait(pending, timeout=rem, return_when=asyncio.FIRST_COMPLETED)
+                        if not done:
+                            break
+                        for t in done:
+                            if not t.cancelled() and t.exception() is None:
+                                _lbl, cand = t.result()
+                                if isinstance(cand, list):
+                                    els = cand
+                                    break
+                finally:
+                    for p in pending:
+                        p.cancel()
 
         parsed = self._parse_overpass_elements(els or [])
         if (

@@ -2,9 +2,12 @@ import React, { useState, useEffect } from 'react';
 
 const sans = "'Inter', 'SF Pro Display', -apple-system, BlinkMacSystemFont, sans-serif";
 const mono = "'JetBrains Mono', 'Geist Mono', ui-monospace, SFMono-Regular, monospace";
+const API_BASE = (import.meta?.env?.VITE_API_BASE_URL || 'http://127.0.0.1:8000').replace(/\/$/, '');
 
 export const BILLING_STORAGE_KEY = 'sigma_billing_state_v1';
 export const API_ACCESS_STORAGE_KEY = 'sigma_api_access_v1';
+
+const EARLY_ADOPTER_COUPONS = ['SIGMA30', 'EARLY30', 'LAUNCH30', 'FIRST100', 'FIRST200'];
 
 const getCurrentMonthKey = () => {
   const d = new Date();
@@ -19,6 +22,7 @@ export const getBillingState = () => {
     monthKey: currentMonth,
     scansUsed: 0,
     scanLimit: 2,
+    coupon: null, // { code, discountPct }
     transactions: [],
   };
   try {
@@ -36,6 +40,7 @@ export const getBillingState = () => {
       monthKey: currentMonth,
       scansUsed: isNewMonth ? 0 : Math.max(0, Number(parsed.scansUsed || 0)),
       scanLimit,
+      coupon: parsed.coupon && parsed.coupon.code ? parsed.coupon : null,
       transactions: Array.isArray(parsed.transactions) ? parsed.transactions : [],
     };
   } catch {
@@ -65,6 +70,58 @@ export const hasRemainingScans = () => {
   const cur = getBillingState();
   if (cur.plan === 'premium') return true;
   return cur.scansUsed < cur.scanLimit;
+};
+
+const verifyCouponWithBackend = async (rawCode) => {
+  const code = String(rawCode || '').trim().toUpperCase();
+  if (!code) return { valid: false, error: 'Enter a coupon code first.' };
+
+  try {
+    const res = await fetch(`${API_BASE}/api/v1/billing/validate-coupon`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code }),
+    });
+    if (res.ok) {
+      const data = await res.json().catch(() => ({}));
+      if (data?.valid) {
+        return {
+          valid: true,
+          coupon: {
+            code: data.code || code,
+            discountPct: Number(data.discount_pct ?? 30),
+            remainingSlots: data.remaining_slots ?? null,
+          },
+        };
+      }
+      if (data?.detail || data?.message) {
+        return { valid: false, error: data.detail || data.message };
+      }
+    }
+  } catch {
+    // Fallback while backend coupon endpoint is being wired
+  }
+
+  if (EARLY_ADOPTER_COUPONS.includes(code) || code.startsWith('SIGMA30-')) {
+    return {
+      valid: true,
+      coupon: { code, discountPct: 30, remainingSlots: null },
+    };
+  }
+
+  return { valid: false, error: 'Invalid or expired coupon code.' };
+};
+
+const computeDiscountedPrice = (basePrice, planId, coupon) => {
+  if (!basePrice || planId === 'free' || !coupon || !coupon.discountPct) return basePrice;
+  const pct = Math.max(0, Math.min(90, Number(coupon.discountPct)));
+  return Number((basePrice * (1 - pct / 100)).toFixed(2));
+};
+
+const formatPlanPrice = (val) => {
+  const num = Number(val);
+  if (!Number.isFinite(num)) return '0';
+  return Number.isInteger(num) ? String(num) : num.toFixed(2);
 };
 
 const CornerReticles = ({ color = 'rgba(16, 185, 129, 0.48)', size = 8 }) => (
@@ -128,6 +185,127 @@ const PLANS = [
 ];
 
 /* ============================================================================
+   COUPON BAR (30% OFF PRO & PREMIUM FOR EARLY USERS)
+   ============================================================================ */
+const CouponBar = ({ appliedCoupon, onApply, onRemove }) => {
+  const [codeInput, setCodeInput] = useState('');
+  const [checking, setChecking] = useState(false);
+  const [feedback, setFeedback] = useState('');
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    if (!codeInput.trim() || checking) return;
+    setChecking(true);
+    setFeedback('');
+    const result = await verifyCouponWithBackend(codeInput);
+    setChecking(false);
+    if (!result.valid) {
+      setFeedback(result.error || 'Invalid coupon code.');
+      return;
+    }
+    onApply(result.coupon);
+    setCodeInput('');
+    setFeedback('');
+  };
+
+  return (
+    <div
+      style={{
+        display: 'flex',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+        flexWrap: 'wrap',
+        gap: '12px',
+        background: appliedCoupon ? 'rgba(2, 44, 22, 0.35)' : '#070908',
+        border: appliedCoupon ? '1px solid rgba(16, 185, 129, 0.45)' : '1px solid rgba(255,255,255,0.09)',
+        borderRadius: '9px',
+        padding: '12px 16px',
+        marginBottom: '18px',
+      }}
+    >
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
+        <span style={{ fontFamily: mono, fontSize: '9.5px', fontWeight: '700', color: '#10b981', letterSpacing: '0.09em' }}>
+          {appliedCoupon
+            ? `COUPON ACTIVE // ${appliedCoupon.code} (${appliedCoupon.discountPct}% OFF PRO & PREMIUM)`
+            : 'EARLY-ACCESS DISCOUNT // COUPON CODE'}
+        </span>
+        <span style={{ fontSize: '12px', color: '#a1a1aa' }}>
+          {appliedCoupon
+            ? `${appliedCoupon.discountPct}% discount is applied automatically to Pro and Premium plans.`
+            : 'Have an early-adopter coupon? Apply it to unlock 30% off Pro and Premium.'}
+        </span>
+      </div>
+
+      {appliedCoupon ? (
+        <button
+          type="button"
+          onClick={onRemove}
+          style={{
+            background: 'transparent',
+            border: '1px solid rgba(255,255,255,0.2)',
+            borderRadius: '6px',
+            color: '#e4e4e7',
+            padding: '6px 12px',
+            fontFamily: mono,
+            fontSize: '10px',
+            fontWeight: '700',
+            cursor: 'pointer',
+          }}
+        >
+          REMOVE COUPON
+        </button>
+      ) : (
+        <form onSubmit={handleSubmit} style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+          <input
+            type="text"
+            value={codeInput}
+            onChange={(e) => {
+              setCodeInput(e.target.value);
+              if (feedback) setFeedback('');
+            }}
+            placeholder="Enter coupon code"
+            style={{
+              background: '#000000',
+              border: '1px solid rgba(255,255,255,0.16)',
+              borderRadius: '6px',
+              padding: '7px 11px',
+              color: '#ffffff',
+              fontFamily: mono,
+              fontSize: '11.5px',
+              textTransform: 'uppercase',
+              outline: 'none',
+              width: '185px',
+            }}
+          />
+          <button
+            type="submit"
+            disabled={checking || !codeInput.trim()}
+            style={{
+              background: codeInput.trim() ? '#10b981' : '#141414',
+              color: codeInput.trim() ? '#000000' : '#52525b',
+              border: 'none',
+              borderRadius: '6px',
+              padding: '8px 14px',
+              fontFamily: mono,
+              fontSize: '10px',
+              fontWeight: '700',
+              cursor: codeInput.trim() ? 'pointer' : 'not-allowed',
+            }}
+          >
+            {checking ? 'CHECKING...' : 'APPLY 30% OFF'}
+          </button>
+          {feedback && (
+            <span style={{ fontFamily: mono, fontSize: '10px', color: '#e4e4e7', width: '100%' }}>
+              // {feedback}
+            </span>
+          )}
+        </form>
+      )}
+    </div>
+  );
+};
+
+/* ============================================================================
    POST-AUTH & OUT-OF-SCANS PAYWALL MODAL
    ============================================================================ */
 export function PlanPaywallModal({ isOpen, reason = 'onboarding', onClose, onPlanUpdated }) {
@@ -144,6 +322,17 @@ export function PlanPaywallModal({ isOpen, reason = 'onboarding', onClose, onPla
   if (!isOpen) return null;
 
   const isExhausted = reason === 'exhausted';
+  const activeCoupon = billing.coupon;
+
+  const handleApplyCoupon = (couponObj) => {
+    const next = saveBillingState({ ...billing, coupon: couponObj });
+    setBilling(next);
+  };
+
+  const handleRemoveCoupon = () => {
+    const next = saveBillingState({ ...billing, coupon: null });
+    setBilling(next);
+  };
 
   const handleSelectPlan = (planObj) => {
     if (planObj.id === 'free') {
@@ -161,11 +350,13 @@ export function PlanPaywallModal({ isOpen, reason = 'onboarding', onClose, onPla
 
     setProcessingPlan(planObj.id);
     setTimeout(() => {
-      const unitPrice = cycle === 'yearly' ? planObj.yearlyMonthlyPrice * 12 : planObj.monthlyPrice;
+      const basePerMo = cycle === 'yearly' ? planObj.yearlyMonthlyPrice : planObj.monthlyPrice;
+      const discountedPerMo = computeDiscountedPrice(basePerMo, planObj.id, activeCoupon);
+      const unitPrice = cycle === 'yearly' ? discountedPerMo * 12 : discountedPerMo;
       const tx = {
         id: `INV-${new Date().getFullYear()}-${String(Date.now()).slice(-4)}`,
         date: new Date().toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' }),
-        desc: `${planObj.name} Plan (${cycle === 'yearly' ? 'Annual' : 'Monthly'})`,
+        desc: `${planObj.name} Plan (${cycle === 'yearly' ? 'Annual' : 'Monthly'})${activeCoupon ? ` · Coupon ${activeCoupon.code} (-${activeCoupon.discountPct}%)` : ''}`,
         amount: `$${unitPrice.toFixed(2)}`,
         allowance: planObj.quotaLabel,
         status: 'Active',
@@ -219,7 +410,7 @@ export function PlanPaywallModal({ isOpen, reason = 'onboarding', onClose, onPla
       >
         <CornerReticles color="rgba(16, 185, 129, 0.6)" size={10} />
 
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '16px', flexWrap: 'wrap', marginBottom: '26px' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '16px', flexWrap: 'wrap', marginBottom: '22px' }}>
           <div>
             <div style={{ fontFamily: mono, fontSize: '10px', color: '#10b981', fontWeight: '700', letterSpacing: '0.12em', marginBottom: '6px' }}>
               {isExhausted
@@ -282,9 +473,13 @@ export function PlanPaywallModal({ isOpen, reason = 'onboarding', onClose, onPla
           </div>
         </div>
 
+        <CouponBar appliedCoupon={activeCoupon} onApply={handleApplyCoupon} onRemove={handleRemoveCoupon} />
+
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(270px, 1fr))', gap: '16px' }}>
           {PLANS.map((plan) => {
-            const price = cycle === 'yearly' ? plan.yearlyMonthlyPrice : plan.monthlyPrice;
+            const basePrice = cycle === 'yearly' ? plan.yearlyMonthlyPrice : plan.monthlyPrice;
+            const finalPrice = computeDiscountedPrice(basePrice, plan.id, activeCoupon);
+            const hasDiscount = plan.id !== 'free' && activeCoupon && finalPrice < basePrice;
             const isCurrent = billing.plan === plan.id;
             const freeLocked = plan.id === 'free' && isExhausted && billing.plan === 'free';
 
@@ -305,21 +500,30 @@ export function PlanPaywallModal({ isOpen, reason = 'onboarding', onClose, onPla
                   <span style={{ fontFamily: mono, fontSize: '9.5px', fontWeight: '700', color: plan.highlighted ? '#10b981' : '#71717a', letterSpacing: '0.09em' }}>
                     {plan.code}
                   </span>
-                  {isCurrent && (
+                  {isCurrent ? (
                     <span style={{ fontFamily: mono, fontSize: '9px', background: 'rgba(16,185,129,0.15)', color: '#10b981', border: '1px solid rgba(16,185,129,0.35)', padding: '2px 6px', borderRadius: '4px', fontWeight: '700' }}>
                       CURRENT
                     </span>
-                  )}
+                  ) : hasDiscount ? (
+                    <span style={{ fontFamily: mono, fontSize: '9px', background: 'rgba(16,185,129,0.15)', color: '#10b981', border: '1px solid rgba(16,185,129,0.35)', padding: '2px 6px', borderRadius: '4px', fontWeight: '700' }}>
+                      -{activeCoupon.discountPct}% OFF
+                    </span>
+                  ) : null}
                 </div>
 
                 <div>
                   <div style={{ fontSize: '18px', fontWeight: '700', color: '#ffffff' }}>{plan.name}</div>
-                  <div style={{ display: 'flex', alignItems: 'baseline', gap: '6px', marginTop: '6px' }}>
+                  <div style={{ display: 'flex', alignItems: 'baseline', gap: '8px', marginTop: '6px', flexWrap: 'wrap' }}>
+                    {hasDiscount && (
+                      <span style={{ fontFamily: mono, fontSize: '18px', color: '#71717a', textDecoration: 'line-through' }}>
+                        ${formatPlanPrice(basePrice)}
+                      </span>
+                    )}
                     <span style={{ fontFamily: mono, fontSize: '32px', fontWeight: '700', color: '#ffffff', letterSpacing: '-0.04em' }}>
-                      ${price}
+                      ${formatPlanPrice(finalPrice)}
                     </span>
                     <span style={{ fontFamily: mono, fontSize: '11px', color: '#71717a' }}>
-                      / mo{cycle === 'yearly' && price > 0 ? ' (billed yearly)' : ''}
+                      / mo{cycle === 'yearly' && basePrice > 0 ? ' (billed yearly)' : ''}
                     </span>
                   </div>
                   <div style={{ fontFamily: mono, fontSize: '10.5px', color: '#10b981', fontWeight: '600', marginTop: '6px' }}>
@@ -373,7 +577,7 @@ export function PlanPaywallModal({ isOpen, reason = 'onboarding', onClose, onPla
       </div>
 
       <style>{`
-        .sigma-mono-scroll { color-scheme: dark; }
+        .sigma-mono-scroll { color-scheme: dark; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,0.16) #000000; }
         .sigma-mono-scroll::-webkit-scrollbar { width: 5px; height: 5px; }
         .sigma-mono-scroll::-webkit-scrollbar-track { background: #000000; }
         .sigma-mono-scroll::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
@@ -393,7 +597,7 @@ export default function BillingPage({ onNavigateToApi }) {
   const [activatingPlan, setActivatingPlan] = useState(null);
   const [statusBanner, setStatusBanner] = useState('');
 
-  const [apiAccess, setApiAccess] = useState(() => {
+  const [apiAccess] = useState(() => {
     try {
       const raw = localStorage.getItem(API_ACCESS_STORAGE_KEY);
       return raw ? JSON.parse(raw) : { status: 'locked' };
@@ -402,16 +606,32 @@ export default function BillingPage({ onNavigateToApi }) {
     }
   });
 
+  const activeCoupon = billing.coupon;
+
+  const handleApplyCoupon = (couponObj) => {
+    const next = saveBillingState({ ...billing, coupon: couponObj });
+    setBilling(next);
+    setStatusBanner(`Coupon ${couponObj.code} applied — ${couponObj.discountPct}% off Pro and Premium plans.`);
+    setTimeout(() => setStatusBanner(''), 3500);
+  };
+
+  const handleRemoveCoupon = () => {
+    const next = saveBillingState({ ...billing, coupon: null });
+    setBilling(next);
+  };
+
   const handlePlanChange = (planObj) => {
     if (planObj.id === billing.plan && billingCycle === billing.billingCycle) return;
     setActivatingPlan(planObj.id);
     setTimeout(() => {
+      const basePerMo = billingCycle === 'yearly' ? planObj.yearlyMonthlyPrice : planObj.monthlyPrice;
+      const discountedPerMo = computeDiscountedPrice(basePerMo, planObj.id, activeCoupon);
       const amount =
         planObj.id === 'free'
           ? 0
           : billingCycle === 'yearly'
-          ? planObj.yearlyMonthlyPrice * 12
-          : planObj.monthlyPrice;
+          ? discountedPerMo * 12
+          : discountedPerMo;
 
       const newTx =
         amount > 0
@@ -419,7 +639,7 @@ export default function BillingPage({ onNavigateToApi }) {
               {
                 id: `INV-${new Date().getFullYear()}-${String(Date.now()).slice(-4)}`,
                 date: new Date().toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' }),
-                desc: `${planObj.name} Plan (${billingCycle === 'yearly' ? 'Annual' : 'Monthly'})`,
+                desc: `${planObj.name} Plan (${billingCycle === 'yearly' ? 'Annual' : 'Monthly'})${activeCoupon ? ` · Coupon ${activeCoupon.code} (-${activeCoupon.discountPct}%)` : ''}`,
                 amount: `$${amount.toFixed(2)}`,
                 allowance: planObj.quotaLabel,
                 status: 'Paid',
@@ -457,17 +677,17 @@ export default function BillingPage({ onNavigateToApi }) {
       className="sigma-mono-scroll"
       style={{
         flex: 1,
+        height: '100%',
         background: '#000000',
         color: '#ffffff',
         padding: '44px 4.5vw 88px 4.5vw',
         overflowY: 'auto',
         fontFamily: sans,
         position: 'relative',
-        minHeight: '100vh',
         boxSizing: 'border-box',
       }}
     >
-      {/* Subtle Monochrome + Mild Sigma Green Dot-Matrix Grid */}
+      {/* Subtle Monochrome + Mild 1ntegr Green Dot-Matrix Grid */}
       <div
         style={{
           position: 'fixed',
@@ -615,9 +835,9 @@ export default function BillingPage({ onNavigateToApi }) {
           </div>
         </div>
 
-        {/* 3 CORE SUBSCRIPTION PLANS (FREE / PRO / PREMIUM) */}
+        {/* 3 CORE SUBSCRIPTION PLANS (FREE / PRO / PREMIUM) + COUPON BAR */}
         <div>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', marginBottom: '20px', flexWrap: 'wrap', gap: '16px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', marginBottom: '16px', flexWrap: 'wrap', gap: '16px' }}>
             <div>
               <h2 style={{ fontSize: '20px', fontWeight: '700', color: '#ffffff', margin: '0 0 4px 0', letterSpacing: '-0.025em' }}>
                 Workspace Subscription Tiers
@@ -652,9 +872,13 @@ export default function BillingPage({ onNavigateToApi }) {
             </div>
           </div>
 
+          <CouponBar appliedCoupon={activeCoupon} onApply={handleApplyCoupon} onRemove={handleRemoveCoupon} />
+
           <div className="bil-grid-3" style={{ gap: '18px' }}>
             {PLANS.map((plan) => {
-              const price = billingCycle === 'yearly' ? plan.yearlyMonthlyPrice : plan.monthlyPrice;
+              const basePrice = billingCycle === 'yearly' ? plan.yearlyMonthlyPrice : plan.monthlyPrice;
+              const finalPrice = computeDiscountedPrice(basePrice, plan.id, activeCoupon);
+              const hasDiscount = plan.id !== 'free' && activeCoupon && finalPrice < basePrice;
               const isCurrent = billing.plan === plan.id;
 
               return (
@@ -681,21 +905,30 @@ export default function BillingPage({ onNavigateToApi }) {
                     <span style={{ fontFamily: mono, fontSize: '10px', fontWeight: '700', color: plan.highlighted ? '#10b981' : '#71717a', letterSpacing: '0.09em' }}>
                       {plan.code}
                     </span>
-                    {isCurrent && (
+                    {isCurrent ? (
                       <span style={{ fontFamily: mono, fontSize: '9px', background: '#10b981', color: '#000000', padding: '2px 7px', borderRadius: '4px', fontWeight: '700' }}>
                         ACTIVE
                       </span>
-                    )}
+                    ) : hasDiscount ? (
+                      <span style={{ fontFamily: mono, fontSize: '9px', background: 'rgba(16,185,129,0.15)', color: '#10b981', border: '1px solid rgba(16,185,129,0.35)', padding: '2px 7px', borderRadius: '4px', fontWeight: '700' }}>
+                        -{activeCoupon.discountPct}% OFF
+                      </span>
+                    ) : null}
                   </div>
 
                   <div>
                     <div style={{ fontSize: '20px', fontWeight: '700', color: '#ffffff', letterSpacing: '-0.02em' }}>{plan.name}</div>
-                    <div style={{ display: 'flex', alignItems: 'baseline', gap: '6px', marginTop: '8px' }}>
+                    <div style={{ display: 'flex', alignItems: 'baseline', gap: '8px', marginTop: '8px', flexWrap: 'wrap' }}>
+                      {hasDiscount && (
+                        <span style={{ fontFamily: mono, fontSize: '20px', color: '#71717a', textDecoration: 'line-through' }}>
+                          ${formatPlanPrice(basePrice)}
+                        </span>
+                      )}
                       <span style={{ fontFamily: mono, fontSize: '38px', fontWeight: '700', color: '#ffffff', letterSpacing: '-0.04em' }}>
-                        ${price}
+                        ${formatPlanPrice(finalPrice)}
                       </span>
                       <span style={{ fontFamily: mono, fontSize: '11px', color: '#71717a' }}>
-                        / mo{billingCycle === 'yearly' && price > 0 ? ' (billed annually)' : ''}
+                        / mo{billingCycle === 'yearly' && basePrice > 0 ? ' (billed annually)' : ''}
                       </span>
                     </div>
                     <div style={{ fontFamily: mono, fontSize: '11px', color: '#10b981', fontWeight: '600', marginTop: '6px' }}>
@@ -787,7 +1020,7 @@ export default function BillingPage({ onNavigateToApi }) {
           .bil-split { grid-template-columns: 1fr; }
           .bil-grid-3 { grid-template-columns: 1fr; }
         }
-        .sigma-mono-scroll { color-scheme: dark; }
+        .sigma-mono-scroll { color-scheme: dark; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,0.16) #000000; }
         .sigma-mono-scroll::-webkit-scrollbar { width: 5px; height: 5px; }
         .sigma-mono-scroll::-webkit-scrollbar-track { background: #000000; }
         .sigma-mono-scroll::-webkit-scrollbar-button { display: none; width: 0; height: 0; }

@@ -3,8 +3,9 @@ import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react'
 const sans = "'Inter', 'SF Pro Display', -apple-system, BlinkMacSystemFont, sans-serif";
 const mono = "'JetBrains Mono', 'Geist Mono', ui-monospace, SFMono-Regular, monospace";
 
-const DEFAULT_CONTINENT_CENTER = { lng: 14.0, lat: 12.0 };
-const DEFAULT_CONTINENT_ZOOM = 2.55;
+// Multi-continent default frame (Americas, Europe, Africa, Middle East & Asia)
+const DEFAULT_CONTINENT_CENTER = { lng: 12.0, lat: 20.0 };
+const DEFAULT_CONTINENT_ZOOM = 1.25;
 
 const formatCompactCurrency = (amount, currencyCode = 'USD') => {
   const num = Number(amount);
@@ -37,6 +38,27 @@ const VALGO_LEGEND_TIERS = [
   { label: 'Peak', color: '#fde725' },
 ];
 
+/** Deterministic PRNG so every prompted location generates a unique spatial signature */
+const createSeededRng = (seedInput) => {
+  let s = seedInput >>> 0;
+  return () => {
+    s = (s + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(s ^ (s >>> 15), 1 | s);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+};
+
+const hashLocationSeed = (name, lat, lng, merchants) => {
+  const str = `${String(name || '').toLowerCase()}|${Math.round(lat * 10000)}|${Math.round(lng * 10000)}|${Math.round(merchants || 0)}`;
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i += 1) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+};
+
 /** Ray-casting point-in-polygon test for real spatial cell capture */
 const isPointInPolygon = (point, polygon) => {
   if (!Array.isArray(polygon) || polygon.length < 3) return true;
@@ -68,6 +90,74 @@ const computePolygonAreaKm2 = (ring) => {
     area += x1 * y2 - x2 * y1;
   }
   return Math.abs(area) / 2;
+};
+
+/** Builds a non-intersecting adaptive N-sided hull around a point cloud in Mercator-corrected polar space */
+const buildAdaptiveEnvelopeRing = (centerLng, centerLat, cosLat, points, sides, paddingDeg, fallbackRadiusDeg) => {
+  if (!Array.isArray(points) || points.length < 6) {
+    const ring = [];
+    for (let i = 0; i < sides; i += 1) {
+      const a = (i / sides) * Math.PI * 2 + Math.PI / 6;
+      ring.push([centerLng + (fallbackRadiusDeg * Math.cos(a)) / cosLat, centerLat + fallbackRadiusDeg * Math.sin(a)]);
+    }
+    ring.push(ring[0]);
+    return ring;
+  }
+
+  let sumCos2 = 0;
+  let sumSin2 = 0;
+  points.forEach((p) => {
+    const w = p.intensity * p.intensity;
+    sumCos2 += w * Math.cos(2 * p.a);
+    sumSin2 += w * Math.sin(2 * p.a);
+  });
+  const baseAngle = 0.5 * Math.atan2(sumSin2, sumCos2);
+  const sectorStep = (Math.PI * 2) / sides;
+  const halfSector = sectorStep * 0.62;
+
+  const allRadii = points.map((p) => p.r).sort((a, b) => a - b);
+  const medianR = allRadii[Math.floor(allRadii.length * 0.55)] || fallbackRadiusDeg;
+
+  const rawRadii = Array.from({ length: sides }, (_, idx) => {
+    let theta = baseAngle + idx * sectorStep;
+    theta = ((theta % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+
+    const inSector = points.filter((p) => {
+      let diff = Math.abs(p.a - theta);
+      if (diff > Math.PI) diff = Math.PI * 2 - diff;
+      return diff <= halfSector;
+    });
+
+    if (inSector.length === 0) return null;
+    const sorted = inSector.map((p) => p.r).sort((a, b) => a - b);
+    const edgeR = sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.94))];
+    return edgeR + paddingDeg;
+  });
+
+  const filledRadii = rawRadii.map((r, i) => {
+    if (r != null) return r;
+    const prev = rawRadii[(i - 1 + sides) % sides];
+    const next = rawRadii[(i + 1) % sides];
+    const neighbor = prev != null && next != null ? Math.min(prev, next) : (prev ?? next ?? medianR);
+    return Math.max(medianR * 0.42, neighbor * 0.65);
+  });
+
+  const finalRadii = filledRadii.map((r, i) => {
+    const prev = filledRadii[(i - 1 + sides) % sides];
+    const next = filledRadii[(i + 1) % sides];
+    const smoothed = r * 0.74 + prev * 0.13 + next * 0.13;
+    if (sides === 6) {
+      return smoothed * 0.72 + (medianR + paddingDeg) * 0.28;
+    }
+    return smoothed;
+  });
+
+  const ring = finalRadii.map((r, i) => {
+    const theta = baseAngle + i * sectorStep;
+    return [centerLng + (r * Math.cos(theta)) / cosLat, centerLat + r * Math.sin(theta)];
+  });
+  ring.push(ring[0]);
+  return ring;
 };
 
 /**
@@ -259,7 +349,85 @@ export default function MapCanvas({
   const activeCoords = targetCoords || DEFAULT_CONTINENT_CENTER;
 
   // ==========================================
-  // DYNAMIC GEOLOCATION ENGINE (CONTINENT -> TARGET ZOOM-IN)
+  // LOCATION-SPECIFIC SCALE & MORPHOLOGY PROFILE
+  // ==========================================
+  const targetProfile = useMemo(() => {
+    const lat = activeCoords.lat;
+    const lng = activeCoords.lng;
+    const cosLat = Math.max(0.25, Math.cos((lat * Math.PI) / 180));
+    const empScope = scanData?.structural_ground_truth?.empirical_scope || {};
+    const locMeta = scanData?.structural_ground_truth?.location_meta || {};
+    const merchants = Number(telemetrySync.activeMerchants || 0);
+    const scopeText = String(
+      `${empScope.scope_tier || ''} ${empScope.venue_type || ''} ${telemetrySync.resolvedName || ''} ${searchQuery || ''}`
+    ).toLowerCase();
+
+    const rawBbox = locMeta.boundingbox || scanData?.city_overview?.boundingbox || null;
+    let bboxSpanKm = 0;
+    if (Array.isArray(rawBbox) && rawBbox.length === 4) {
+      const [s, n, w, e] = rawBbox.map(Number);
+      if ([s, n, w, e].every(Number.isFinite)) {
+        const hKm = Math.abs(n - s) * 111.32;
+        const wKm = Math.abs(e - w) * 111.32 * cosLat;
+        bboxSpanKm = Math.max(hKm, wKm);
+      }
+    }
+
+    const isCompactHub =
+      /market|mall|plaza|square|station|hub|terminal|junction|park|port|souk|bazaar|village|complex|depot|center|centre/i.test(scopeText) ||
+      (bboxSpanKm > 0 && bboxSpanKm <= 1.8);
+
+    const isLinearCorridor =
+      !isCompactHub &&
+      /street|road|ave|avenue|blvd|boulevard|broadway|way|lane|corridor|highway|drive|crossing/i.test(scopeText);
+
+    const isDistrict =
+      !isCompactHub &&
+      !isLinearCorridor &&
+      (/district|quarter|ward|zone|polanco|shibuya|myeongdong|soho|island|ikeja|wuse|maitama|dharavi|san victorino/i.test(scopeText) ||
+        (bboxSpanKm > 1.8 && bboxSpanKm <= 6.5));
+
+    let archetype = 'city';
+    let sides = 10;
+    let coreRadiusDeg = 0.0175;
+    let targetZoom = 12.6;
+
+    if (isCompactHub) {
+      archetype = 'compact_hub';
+      sides = 6;
+      coreRadiusDeg = bboxSpanKm > 0.2 ? Math.max(0.0036, Math.min(0.0085, (bboxSpanKm * 0.45) / 111.32)) : 0.0054;
+      targetZoom = 14.35;
+    } else if (isLinearCorridor) {
+      archetype = 'linear_corridor';
+      sides = 8;
+      coreRadiusDeg = bboxSpanKm > 0.4 ? Math.max(0.0055, Math.min(0.012, (bboxSpanKm * 0.45) / 111.32)) : 0.0086;
+      targetZoom = 13.75;
+    } else if (isDistrict) {
+      archetype = 'district';
+      sides = bboxSpanKm > 4 || merchants >= 900 ? 10 : 7;
+      coreRadiusDeg = bboxSpanKm > 0.8 ? Math.max(0.008, Math.min(0.016, (bboxSpanKm * 0.45) / 111.32)) : 0.0125;
+      targetZoom = 13.15;
+    } else {
+      archetype = 'city';
+      sides = bboxSpanKm > 8 || merchants >= 1800 ? 12 : 10;
+      coreRadiusDeg = bboxSpanKm > 1.2 ? Math.max(0.011, Math.min(0.021, (bboxSpanKm * 0.42) / 111.32)) : 0.017;
+      targetZoom = 12.55;
+    }
+
+    const seed = hashLocationSeed(telemetrySync.resolvedName || searchQuery, lat, lng, merchants);
+
+    return {
+      archetype,
+      sides,
+      coreRadiusDeg,
+      targetZoom,
+      seed,
+      cosLat,
+    };
+  }, [activeCoords.lat, activeCoords.lng, scanData, telemetrySync.activeMerchants, telemetrySync.resolvedName, searchQuery]);
+
+  // ==========================================
+  // DYNAMIC GEOLOCATION ENGINE (MULTI-CONTINENT -> TARGET ZOOM-IN)
   // ==========================================
   useEffect(() => {
     const nextLat = resolvedLocation?.lat ?? scanData?.city_overview?.lat ?? null;
@@ -278,7 +446,7 @@ export default function MapCanvas({
       if (mapRef.current) {
         mapRef.current.flyTo({
           center: [lngNum, latNum],
-          zoom: 12.6,
+          zoom: targetProfile.targetZoom,
           pitch: 34,
           bearing: -6,
           speed: 1.35,
@@ -287,45 +455,43 @@ export default function MapCanvas({
         });
       }
     }
-  }, [resolvedLocation, scanData]);
+  }, [resolvedLocation, scanData, targetProfile.targetZoom]);
 
   // ==========================================
-  // DYNAMIC CINEMATIC & SIGMA-ALIGNED FLOWMAP TOPOLOGY
+  // DYNAMIC CINEMATIC & 1NTEGR-ALIGNED FLOWMAP TOPOLOGY
   // ==========================================
   const { cinematicNodes, flowmapNodes, flowmapEdges } = useMemo(() => {
     const hubName = telemetrySync.resolvedName || 'Active Corridor';
     const flowLabel = formatCompactCurrency(telemetrySync.activeHourlyFlow, telemetrySync.currency);
-    const cosLat = Math.max(0.25, Math.cos((activeCoords.lat * Math.PI) / 180));
+    const cosLat = targetProfile.cosLat;
     const dx = (dLng) => dLng / cosLat;
+    const scale = targetProfile.coreRadiusDeg / 0.022;
 
-    let seed = 29;
-    for (let i = 0; i < hubName.length; i += 1) {
-      seed = (seed * 33 + hubName.charCodeAt(i)) % 997;
-    }
-    const angle = ((seed % 70) - 35) * (Math.PI / 180);
+    const rng = createSeededRng(targetProfile.seed ^ 0x51a7);
+    const angle = (rng() * 360) * (Math.PI / 180);
     const rot = (u, v) => ({
-      lng: activeCoords.lng + dx(u * Math.cos(angle) - v * Math.sin(angle)),
-      lat: activeCoords.lat + (u * Math.sin(angle) + v * Math.cos(angle)),
+      lng: activeCoords.lng + dx((u * Math.cos(angle) - v * Math.sin(angle)) * scale),
+      lat: activeCoords.lat + (u * Math.sin(angle) + v * Math.cos(angle)) * scale,
     });
 
     const pCore = rot(-0.002, 0.003);
-    const pSouthHub = rot(0.011, -0.012);
-    const pNorthGate = rot(-0.014, 0.017);
-    const pWestFeeder = rot(-0.029, -0.008);
-    const pEastHub = rot(0.025, -0.002);
-    const pNorthEast = rot(0.016, 0.022);
-    const pSouthWest = rot(-0.016, -0.024);
-    const pFarWest = rot(-0.044, -0.003);
-    const pFarEast = rot(0.041, 0.009);
-    const pOuterNorth = rot(-0.024, 0.033);
-    const pOuterSouth = rot(0.026, -0.026);
+    const pSouthHub = rot(0.009, -0.010);
+    const pNorthGate = rot(-0.012, 0.014);
+    const pWestFeeder = rot(-0.022, -0.006);
+    const pEastHub = rot(0.020, -0.002);
+    const pNorthEast = rot(0.013, 0.018);
+    const pSouthWest = rot(-0.013, -0.019);
+    const pFarWest = rot(-0.030, -0.003);
+    const pFarEast = rot(0.029, 0.007);
+    const pOuterNorth = rot(-0.018, 0.025);
+    const pOuterSouth = rot(0.019, -0.021);
 
     const cNodes = [
       {
         id: 'macro',
         lng: activeCoords.lng,
         lat: activeCoords.lat,
-        zoom: 12.6,
+        zoom: targetProfile.targetZoom,
         pitch: 34,
         volMultiplier: 1.0,
         name: hubName,
@@ -337,7 +503,7 @@ export default function MapCanvas({
         id: 'hub',
         lng: pCore.lng,
         lat: pCore.lat,
-        zoom: 13.8,
+        zoom: targetProfile.targetZoom + 1.0,
         pitch: 44,
         volMultiplier: 1.38,
         name: `${hubName} Core`,
@@ -349,7 +515,7 @@ export default function MapCanvas({
         id: 'transit',
         lng: pSouthHub.lng,
         lat: pSouthHub.lat,
-        zoom: 14.0,
+        zoom: targetProfile.targetZoom + 1.2,
         pitch: 48,
         volMultiplier: 1.15,
         name: 'South Clearing Exchange',
@@ -361,7 +527,7 @@ export default function MapCanvas({
         id: 'micro',
         lng: pWestFeeder.lng,
         lat: pWestFeeder.lat,
-        zoom: 14.2,
+        zoom: targetProfile.targetZoom + 1.4,
         pitch: 46,
         volMultiplier: 0.78,
         name: 'Capillary Feeder Belt',
@@ -385,19 +551,15 @@ export default function MapCanvas({
       { id: 'outerS', label: '', ...pOuterSouth, r: 3.6, tier: 'minor' },
     ];
 
-    // Aligned Sigma Emerald -> Luminous Mint -> Warm Gold palette (zero clashing pink/magenta)
     const fEdges = [
-      // Primary heavy trunk ribbons (Mint-Teal -> Sigma Emerald -> Luminous Gold)
       { id: 'e1', from: 'core', to: 'southHub', width: 11.5, curve: 0.24, cStart: '#6ee7b7', cMid: '#10b981', cEnd: '#fde047', speed: '2.0s' },
       { id: 'e2', from: 'northGate', to: 'core', width: 8.6, curve: -0.22, cStart: '#2dd4bf', cMid: '#10b981', cEnd: '#bef264', speed: '2.2s' },
       { id: 'e3', from: 'westFeeder', to: 'core', width: 7.8, curve: -0.20, cStart: '#5eead4', cMid: '#10b981', cEnd: '#fde047', speed: '2.3s' },
       { id: 'e4', from: 'southHub', to: 'eastHub', width: 7.2, curve: -0.24, cStart: '#a7f3d0', cMid: '#34d399', cEnd: '#fde047', speed: '2.4s' },
-      // Secondary collector flows (Deep Teal -> Emerald -> Bright Mint)
       { id: 'e5', from: 'westFeeder', to: 'southHub', width: 5.4, curve: 0.22, cStart: '#0d9488', cMid: '#10b981', cEnd: '#a7f3d0', speed: '2.6s' },
       { id: 'e6', from: 'ne', to: 'core', width: 4.8, curve: 0.20, cStart: '#14b8a6', cMid: '#34d399', cEnd: '#ecfdf5', speed: '2.7s' },
       { id: 'e7', from: 'eastHub', to: 'core', width: 4.5, curve: 0.26, cStart: '#2dd4bf', cMid: '#10b981', cEnd: '#d9f99d', speed: '2.8s' },
       { id: 'e8', from: 'sw', to: 'southHub', width: 4.2, curve: -0.18, cStart: '#0d9488', cMid: '#34d399', cEnd: '#a7f3d0', speed: '2.9s' },
-      // Fine outer capillary streams (Cool Teal -> Crisp Mint)
       { id: 'e9', from: 'farW', to: 'westFeeder', width: 3.1, curve: -0.14, cStart: '#0f766e', cMid: '#14b8a6', cEnd: '#6ee7b7', speed: '3.1s' },
       { id: 'e10', from: 'outerN', to: 'northGate', width: 2.9, curve: 0.16, cStart: '#0f766e', cMid: '#10b981', cEnd: '#a7f3d0', speed: '3.2s' },
       { id: 'e11', from: 'eastHub', to: 'farE', width: 2.8, curve: -0.16, cStart: '#34d399', cMid: '#6ee7b7', cEnd: '#ecfdf5', speed: '3.3s' },
@@ -407,206 +569,27 @@ export default function MapCanvas({
     ];
 
     return { cinematicNodes: cNodes, flowmapNodes: fNodes, flowmapEdges: fEdges };
-  }, [activeCoords, telemetrySync]);
+  }, [activeCoords, telemetrySync, targetProfile]);
 
   // ==========================================
-  // ADAPTIVE REAL-TIME MULTI-SIDED POLYGON GEOFENCE
+  // LOCATION-UNIQUE VALGO MICRO-CELL GRID + CORE TARGET / CATCHMENT SPLIT
   // ==========================================
   const hasCustomPolygon = customPolyPoints.length >= 3;
 
-  const generateGeofence = useCallback(
-    (lng, lat, customPts = [], gridFeatures = [], scanPayload = null, syncMeta = null) => {
-      if (customPts && customPts.length >= 3) {
-        return {
-          feature: {
-            type: 'Feature',
-            geometry: {
-              type: 'Polygon',
-              coordinates: [[...customPts, customPts[0]]],
-            },
-          },
-          sides: customPts.length,
-        };
-      }
-
-      // 1. Use real backend boundary ring directly when supplied
-      const backendRing =
-        scanPayload?.city_overview?.boundary_polygon ||
-        scanPayload?.structural_ground_truth?.boundary_polygon ||
-        scanPayload?.geofence?.coordinates?.[0] ||
-        null;
-      if (Array.isArray(backendRing) && backendRing.length >= 3 && Array.isArray(backendRing[0])) {
-        const first = backendRing[0];
-        const last = backendRing[backendRing.length - 1];
-        const closed = first[0] === last[0] && first[1] === last[1] ? backendRing : [...backendRing, first];
-        return {
-          feature: {
-            type: 'Feature',
-            geometry: {
-              type: 'Polygon',
-              coordinates: [closed],
-            },
-          },
-          sides: Math.max(3, closed.length - 1),
-        };
-      }
-
-      const cosLat = Math.max(0.25, Math.cos((lat * Math.PI) / 180));
-      const empScope = scanPayload?.structural_ground_truth?.empirical_scope || {};
-      const locMeta = scanPayload?.structural_ground_truth?.location_meta || {};
-      const merchants = Number(syncMeta?.activeMerchants || 0);
-      const scopeText = String(
-        `${empScope.scope_tier || ''} ${empScope.venue_type || ''} ${syncMeta?.resolvedName || ''}`
-      ).toLowerCase();
-
-      // Measure real bounding-box span in km when available
-      const rawBbox = locMeta.boundingbox || scanPayload?.city_overview?.boundingbox || null;
-      let bboxSpanKm = 0;
-      if (Array.isArray(rawBbox) && rawBbox.length === 4) {
-        const [s, n, w, e] = rawBbox.map(Number);
-        if ([s, n, w, e].every(Number.isFinite)) {
-          const hKm = Math.abs(n - s) * 111.32;
-          const wKm = Math.abs(e - w) * 111.32 * cosLat;
-          bboxSpanKm = Math.max(hKm, wKm);
-        }
-      }
-
-      // 2. Determine optimal number of sides dynamically from location type, scale & merchant density
-      const isCompactHub =
-        /market|mall|plaza|square|station|hub|terminal|junction|park|port|souk|bazaar|village|complex/i.test(scopeText) ||
-        (bboxSpanKm > 0 && bboxSpanKm <= 2.2) ||
-        (merchants > 0 && merchants < 400);
-
-      const isLinearCorridor =
-        /street|road|ave|avenue|blvd|boulevard|broadway|way|lane|corridor|highway|drive|crossing/i.test(scopeText);
-
-      let sides = 8;
-      if (isCompactHub) {
-        sides = 6; // Crisp Hexagon for compact hubs, markets & focal anchors
-      } else if (isLinearCorridor) {
-        sides = 8; // 8-sided directional envelope for streets & commercial corridors
-      } else if (bboxSpanKm > 8 || merchants >= 1800) {
-        sides = 12; // 12-sided precision contour for large multi-hub cities
-      } else if (bboxSpanKm > 4.5 || merchants >= 900) {
-        sides = 10; // 10-sided adaptive contour for dense districts
-      } else {
-        sides = 7; // 7-sided tight perimeter for mid-sized zones
-      }
-
-      // 3. Project active Valgo cells into local Mercator-corrected polar space
-      const activeCells = (gridFeatures || []).filter((f) => Number(f?.properties?.intensity || 0) >= 0.22);
-      const sourceCells = activeCells.length >= 12 ? activeCells : (gridFeatures || []);
-
-      const localPts = sourceCells
-        .map((f) => {
-          const ring = f?.geometry?.coordinates?.[0];
-          if (!Array.isArray(ring) || ring.length < 4) return null;
-          const cx = (ring[0][0] + ring[2][0]) / 2;
-          const cy = (ring[0][1] + ring[2][1]) / 2;
-          const dx = (cx - lng) * cosLat;
-          const dy = cy - lat;
-          const r = Math.hypot(dx, dy);
-          let a = Math.atan2(dy, dx);
-          if (a < 0) a += Math.PI * 2;
-          return { r, a, intensity: Number(f?.properties?.intensity || 0.5) };
-        })
-        .filter(Boolean);
-
-      if (localPts.length < 6) {
-        const baseR = 0.02;
-        const ring = [];
-        for (let i = 0; i < sides; i += 1) {
-          const a = (i / sides) * Math.PI * 2 + Math.PI / 6;
-          ring.push([lng + (baseR * Math.cos(a)) / cosLat, lat + baseR * Math.sin(a)]);
-        }
-        ring.push(ring[0]);
-        return {
-          feature: {
-            type: 'Feature',
-            geometry: { type: 'Polygon', coordinates: [ring] },
-          },
-          sides,
-        };
-      }
-
-      // Align principal polygon axis with the dominant active commercial spine
-      let sumCos2 = 0;
-      let sumSin2 = 0;
-      localPts.forEach((p) => {
-        const w = p.intensity * p.intensity;
-        sumCos2 += w * Math.cos(2 * p.a);
-        sumSin2 += w * Math.sin(2 * p.a);
-      });
-      const baseAngle = 0.5 * Math.atan2(sumSin2, sumCos2);
-      const sectorStep = (Math.PI * 2) / sides;
-      const halfSector = sectorStep * 0.62;
-
-      const allRadii = localPts.map((p) => p.r).sort((a, b) => a - b);
-      const medianR = allRadii[Math.floor(allRadii.length * 0.55)] || 0.016;
-      const padding = 0.0022;
-
-      // 4. Compute outer active envelope per angular sector (strictly simple, non-intersecting)
-      const rawRadii = Array.from({ length: sides }, (_, idx) => {
-        let theta = baseAngle + idx * sectorStep;
-        theta = ((theta % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
-
-        const inSector = localPts.filter((p) => {
-          let diff = Math.abs(p.a - theta);
-          if (diff > Math.PI) diff = Math.PI * 2 - diff;
-          return diff <= halfSector;
-        });
-
-        if (inSector.length === 0) return null;
-        const sorted = inSector.map((p) => p.r).sort((a, b) => a - b);
-        const edgeR = sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.92))];
-        return edgeR + padding;
-      });
-
-      // Pull empty angular valleys inward so the polygon hugs the actual target footprint
-      const filledRadii = rawRadii.map((r, i) => {
-        if (r != null) return r;
-        const prev = rawRadii[(i - 1 + sides) % sides];
-        const next = rawRadii[(i + 1) % sides];
-        const neighbor = prev != null && next != null ? Math.min(prev, next) : (prev ?? next ?? medianR);
-        return Math.max(medianR * 0.42, neighbor * 0.64);
-      });
-
-      const finalRadii = filledRadii.map((r, i) => {
-        const prev = filledRadii[(i - 1 + sides) % sides];
-        const next = filledRadii[(i + 1) % sides];
-        const smoothed = r * 0.72 + prev * 0.14 + next * 0.14;
-        if (sides === 6) {
-          return smoothed * 0.68 + (medianR + padding * 1.4) * 0.32;
-        }
-        return smoothed;
-      });
-
-      const ring = finalRadii.map((r, i) => {
-        const theta = baseAngle + i * sectorStep;
-        return [lng + (r * Math.cos(theta)) / cosLat, lat + r * Math.sin(theta)];
-      });
-      ring.push(ring[0]);
-
-      return {
-        feature: {
-          type: 'Feature',
-          geometry: {
-            type: 'Polygon',
-            coordinates: [ring],
-          },
-        },
-        sides,
-      };
-    },
-    []
-  );
-
-  // ==========================================
-  // VALGO MICRO-CELL GRID WITH CONSERVED REAL-TIME BACKEND MASS
-  // ==========================================
-  const { valgoGeoJSON, peakCellVolume, midCellVolume, captureStats } = useMemo(() => {
+  const {
+    valgoGeoJSON,
+    geofenceGeoJSON,
+    catchmentGeoJSON,
+    autoGeofenceSides,
+    peakCellVolume,
+    midCellVolume,
+    captureStats,
+  } = useMemo(() => {
     const empty = {
       valgoGeoJSON: { type: 'FeatureCollection', features: [] },
+      geofenceGeoJSON: { type: 'FeatureCollection', features: [] },
+      catchmentGeoJSON: { type: 'FeatureCollection', features: [] },
+      autoGeofenceSides: 0,
       peakCellVolume: 0,
       midCellVolume: 0,
       captureStats: null,
@@ -615,21 +598,18 @@ export default function MapCanvas({
 
     const centerLng = targetCoords.lng;
     const centerLat = targetCoords.lat;
-    const halfSpan = 28;
-    const latStep = 0.00145;
-    const cosLat = Math.max(0.25, Math.cos((centerLat * Math.PI) / 180));
-    const lngStep = latStep / cosLat;
+    const { archetype, sides, coreRadiusDeg, seed, cosLat } = targetProfile;
 
+    // Total spatial span = tight Core Target (1.0x) + Surrounding Catchment context (1.42x)
+    const outerRadiusDeg = coreRadiusDeg * 1.42;
+    const halfSpan = 22;
+    const latStep = outerRadiusDeg / halfSpan;
+    const lngStep = latStep / cosLat;
     const halfLat = (latStep * 0.86) / 2;
     const halfLng = (lngStep * 0.86) / 2;
 
-    let seed = 19;
-    const qStr = String(telemetrySync.resolvedName || 'sigma');
-    for (let i = 0; i < qStr.length; i += 1) {
-      seed = (seed * 31 + qStr.charCodeAt(i)) % 997;
-    }
-
-    const theta = ((seed % 60) - 30) * (Math.PI / 180);
+    const rng = createSeededRng(seed);
+    const theta = rng() * Math.PI * 2;
     const cosT = Math.cos(theta);
     const sinT = Math.sin(theta);
 
@@ -646,52 +626,191 @@ export default function MapCanvas({
       return Math.hypot(px - (ax + b * vx), py - (ay + b * vy));
     };
 
+    // Build location-unique spines & hubs driven by archetype + seeded PRNG
+    const spines = [];
+    const hubs = [];
+    const coreAspectX = archetype === 'linear_corridor' ? 1.15 : 0.92 + rng() * 0.22;
+    const coreAspectY = archetype === 'linear_corridor' ? 0.44 + rng() * 0.12 : 0.86 + rng() * 0.24;
+
+    if (archetype === 'compact_hub') {
+      // Compact market / plaza: dense focal anchor + 2–3 unique entry gates
+      hubs.push({ x: (rng() - 0.5) * 0.18, y: (rng() - 0.5) * 0.18, sigma: 0.42 + rng() * 0.12, w: 0.98 });
+      const gateCount = 2 + Math.floor(rng() * 2);
+      for (let g = 0; g < gateCount; g += 1) {
+        const ga = (g / gateCount) * Math.PI * 2 + (rng() - 0.5) * 0.8;
+        const gr = 0.46 + rng() * 0.28;
+        hubs.push({ x: Math.cos(ga) * gr, y: Math.sin(ga) * gr, sigma: 0.26 + rng() * 0.1, w: 0.68 + rng() * 0.16 });
+        spines.push({ ax: 0, ay: 0, bx: Math.cos(ga) * (gr + 0.35), by: Math.sin(ga) * (gr + 0.35), sigma: 0.18, w: 0.52 });
+      }
+    } else if (archetype === 'linear_corridor') {
+      // Street / commercial avenue: elongated main retail strip + unique cross-intersections
+      const curveBend = (rng() - 0.5) * 0.28;
+      spines.push({ ax: -1.12, ay: -curveBend, bx: 0, by: curveBend * 0.6, sigma: 0.20, w: 0.88 });
+      spines.push({ ax: 0, ay: curveBend * 0.6, bx: 1.12, by: -curveBend * 0.5, sigma: 0.20, w: 0.86 });
+      const crossCount = 2 + Math.floor(rng() * 2);
+      for (let c = 0; c < crossCount; c += 1) {
+        const cx = -0.65 + (c / Math.max(1, crossCount - 1)) * 1.3 + (rng() - 0.5) * 0.18;
+        const len = 0.35 + rng() * 0.32;
+        spines.push({ ax: cx, ay: -len, bx: cx + (rng() - 0.5) * 0.2, by: len, sigma: 0.15, w: 0.54 });
+        hubs.push({ x: cx, y: (rng() - 0.5) * 0.14, sigma: 0.26, w: 0.82 + rng() * 0.14 });
+      }
+    } else if (archetype === 'district') {
+      // Neighborhood / commercial district: 3–4 asymmetric sub-clusters + linking arteries
+      const clusterCount = 3 + Math.floor(rng() * 2);
+      for (let k = 0; k < clusterCount; k += 1) {
+        const ca = (k / clusterCount) * Math.PI * 2 + rng() * 0.9;
+        const cr = k === 0 ? 0.16 + rng() * 0.14 : 0.48 + rng() * 0.36;
+        const hx = Math.cos(ca) * cr;
+        const hy = Math.sin(ca) * cr;
+        hubs.push({ x: hx, y: hy, sigma: 0.32 + rng() * 0.14, w: k === 0 ? 0.96 : 0.72 + rng() * 0.18 });
+        if (k > 0) {
+          spines.push({ ax: hubs[0].x, ay: hubs[0].y, bx: hx * 1.15, by: hy * 1.15, sigma: 0.20, w: 0.56 });
+        }
+      }
+    } else {
+      // Multi-hub city: 4–5 distinct commercial nodes + arterial corridors
+      const nodeCount = 4 + Math.floor(rng() * 2);
+      for (let k = 0; k < nodeCount; k += 1) {
+        const na = (k / nodeCount) * Math.PI * 2 + rng() * 0.75;
+        const nr = k === 0 ? 0.12 : 0.45 + rng() * 0.45;
+        const hx = Math.cos(na) * nr;
+        const hy = Math.sin(na) * nr;
+        hubs.push({ x: hx, y: hy, sigma: 0.28 + rng() * 0.16, w: k === 0 ? 0.95 : 0.66 + rng() * 0.22 });
+        if (k > 0) {
+          const prev = hubs[k - 1];
+          spines.push({ ax: prev.x, ay: prev.y, bx: hx, by: hy, sigma: 0.19, w: 0.52 });
+        }
+      }
+    }
+
+    // Check if backend supplied explicit spatial nodes/points
+    const backendPoints =
+      scanData?.spatial_cells ||
+      scanData?.heatmap_points ||
+      scanData?.merchant_nodes ||
+      null;
+    const hasBackendSpatialPts = Array.isArray(backendPoints) && backendPoints.length >= 4;
+
     const rawCells = [];
-    let totalIntensity = 0;
+    const corePolarPts = [];
+    const outerPolarPts = [];
 
     for (let ix = -halfSpan; ix <= halfSpan; ix += 1) {
       for (let iy = -halfSpan; iy <= halfSpan; iy += 1) {
-        const u = ix * cosT - iy * sinT;
-        const v = ix * sinT + iy * cosT;
-
-        const dSpineMain = distToSeg(u, v, -16, 17, 15, -14);
-        const dSpineCross = distToSeg(u, v, -22, -4, 19, 6);
-        const dSpineNorth = distToSeg(u, v, -11, 21, -7, 2);
-
-        const dHub1 = Math.hypot(u + 1.5, v - 2.0);
-        const dHub2 = Math.hypot(u - 9.0, v + 8.5);
-        const dHub3 = Math.hypot(u + 11.5, v - 12.5);
-        const dCrescent = Math.abs(Math.hypot(u - 6.5, v + 6.0) - 5.2) + Math.max(0, (v + 6.0) * 0.9);
-
-        const spineField =
-          0.74 * Math.exp(-(dSpineMain * dSpineMain) / 14.5) +
-          0.52 * Math.exp(-(dSpineCross * dSpineCross) / 12.0) +
-          0.56 * Math.exp(-(dSpineNorth * dSpineNorth) / 9.5);
-
-        const clusterField =
-          0.95 * Math.exp(-(dHub1 * dHub1) / 26.0) +
-          0.86 * Math.exp(-(dHub2 * dHub2) / 22.0) +
-          0.78 * Math.exp(-(dHub3 * dHub3) / 16.0) +
-          0.62 * Math.exp(-(dCrescent * dCrescent) / 2.2);
-
-        const grain =
-          Math.sin((ix + seed) * 0.65) * Math.cos((iy - seed) * 0.58) * 0.14 +
-          Math.cos((ix * 0.31 - iy * 0.44 + seed) * 0.9) * 0.09 +
-          Math.sin(ix * 1.15 + iy * 1.07 + seed) * 0.05;
-
-        const raw = Math.max(spineField, clusterField * 0.92 + spineField * 0.34);
-        const intensity = Math.max(0, Math.min(1, raw + grain * Math.min(1, raw * 1.4)));
-
-        if (intensity < 0.14) continue;
-
         const lng = centerLng + ix * lngStep;
         const lat = centerLat + iy * latStep;
-        totalIntensity += intensity;
+
+        // Normalized local coordinates where r = 1.0 equals Core Target radius
+        const nxRaw = ((lng - centerLng) * cosLat) / coreRadiusDeg;
+        const nyRaw = (lat - centerLat) / coreRadiusDeg;
+        const u = nxRaw * cosT - nyRaw * sinT;
+        const v = nxRaw * sinT + nyRaw * cosT;
+
+        const ellipticalR = Math.hypot(u / coreAspectX, v / coreAspectY);
+        if (ellipticalR > 1.44) continue;
+
+        let raw = 0;
+        if (hasBackendSpatialPts) {
+          for (let b = 0; b < backendPoints.length; b += 1) {
+            const pt = backendPoints[b];
+            const bLng = Number(pt.lng ?? pt.lon ?? pt[0]);
+            const bLat = Number(pt.lat ?? pt[1]);
+            const bW = Number(pt.weight ?? pt.intensity ?? pt[2] ?? 0.8);
+            if (!Number.isFinite(bLng) || !Number.isFinite(bLat)) continue;
+            const d = Math.hypot(((lng - bLng) * cosLat) / coreRadiusDeg, (lat - bLat) / coreRadiusDeg);
+            raw = Math.max(raw, bW * Math.exp(-(d * d) / 0.16));
+          }
+        } else {
+          let spineField = 0;
+          for (let s = 0; s < spines.length; s += 1) {
+            const sp = spines[s];
+            const d = distToSeg(u, v, sp.ax, sp.ay, sp.bx, sp.by);
+            spineField += sp.w * Math.exp(-(d * d) / (2 * sp.sigma * sp.sigma));
+          }
+          let hubField = 0;
+          for (let h = 0; h < hubs.length; h += 1) {
+            const hb = hubs[h];
+            const d = Math.hypot(u - hb.x, v - hb.y);
+            hubField += hb.w * Math.exp(-(d * d) / (2 * hb.sigma * hb.sigma));
+          }
+          raw = Math.max(spineField, hubField * 0.88 + spineField * 0.30);
+        }
+
+        // Smooth decay outside the Core Target boundary so surrounding spillover fades naturally
+        const spillDecay = ellipticalR <= 1.0 ? 1.0 : Math.exp(-Math.pow((ellipticalR - 1.0) / 0.34, 2));
+        const grain =
+          Math.sin(u * 5.2 + (seed % 97)) * Math.cos(v * 4.8 - (seed % 53)) * 0.11 +
+          Math.cos((u * 3.1 - v * 3.7) + (seed % 41)) * 0.07;
+
+        const intensity = Math.max(0, Math.min(1, raw * spillDecay + grain * Math.min(1, raw * spillDecay * 1.3)));
+        if (intensity < 0.15) continue;
+
+        const dxDeg = (lng - centerLng) * cosLat;
+        const dyDeg = lat - centerLat;
+        const rDeg = Math.hypot(dxDeg, dyDeg);
+        let aRad = Math.atan2(dyDeg, dxDeg);
+        if (aRad < 0) aRad += Math.PI * 2;
+
+        const isCoreCandidate = ellipticalR <= 0.98 && intensity >= 0.22;
+        if (isCoreCandidate) {
+          corePolarPts.push({ r: rDeg, a: aRad, intensity });
+        }
+        outerPolarPts.push({ r: rDeg, a: aRad, intensity });
         rawCells.push({ lng, lat, intensity });
       }
     }
 
-    const safeTotalIntensity = Math.max(1e-6, totalIntensity);
+    // 1. Build Core Target Geofence Ring (backend polygon if present, else tightly fitted N-sided hull around Core Target ONLY)
+    const backendRing =
+      scanData?.city_overview?.boundary_polygon ||
+      scanData?.structural_ground_truth?.boundary_polygon ||
+      scanData?.geofence?.coordinates?.[0] ||
+      null;
+
+    let coreRing;
+    let resolvedSides = sides;
+    if (hasCustomPolygon) {
+      coreRing = [...customPolyPoints, customPolyPoints[0]];
+      resolvedSides = customPolyPoints.length;
+    } else if (Array.isArray(backendRing) && backendRing.length >= 3 && Array.isArray(backendRing[0])) {
+      const first = backendRing[0];
+      const last = backendRing[backendRing.length - 1];
+      coreRing = first[0] === last[0] && first[1] === last[1] ? backendRing : [...backendRing, first];
+      resolvedSides = Math.max(3, coreRing.length - 1);
+    } else {
+      coreRing = buildAdaptiveEnvelopeRing(
+        centerLng,
+        centerLat,
+        cosLat,
+        corePolarPts.length >= 6 ? corePolarPts : outerPolarPts,
+        sides,
+        latStep * 0.65,
+        coreRadiusDeg * 0.88
+      );
+    }
+
+    // 2. Build Subtle Dashed Surrounding Catchment Ring (shows context spillover outside Core Target)
+    const catchmentRing = hasCustomPolygon
+      ? null
+      : buildAdaptiveEnvelopeRing(
+          centerLng,
+          centerLat,
+          cosLat,
+          outerPolarPts,
+          Math.max(8, sides),
+          latStep * 0.75,
+          outerRadiusDeg * 0.95
+        );
+
+    // 3. Conserve 100% of backend headline cashflow & active buyers strictly inside the Core Target polygon
+    let totalCoreIntensity = 0;
+    const classifiedCells = rawCells.map((c) => {
+      const inCore = isPointInPolygon([c.lng, c.lat], coreRing);
+      if (inCore) totalCoreIntensity += c.intensity;
+      return { ...c, inCore };
+    });
+
+    const safeCoreIntensity = Math.max(1e-6, totalCoreIntensity);
     const totalHourlyFlow = telemetrySync.activeHourlyFlow;
     const totalBuyers = telemetrySync.activeBuyers;
 
@@ -699,8 +818,9 @@ export default function MapCanvas({
     let capturedCells = 0;
     let capturedVolume = 0;
     let capturedBuyers = 0;
+    let totalCoreCells = 0;
 
-    const features = rawCells.map((c) => {
+    const features = classifiedCells.map((c) => {
       let stop = VALGO_STOPS[0];
       for (let s = VALGO_STOPS.length - 1; s >= 0; s -= 1) {
         if (c.intensity >= VALGO_STOPS[s].minRatio) {
@@ -709,31 +829,40 @@ export default function MapCanvas({
         }
       }
 
-      // Conserved backend allocation: sum of all cells equals backend hourly flow & active buyers
-      const share = c.intensity / safeTotalIntensity;
+      if (c.inCore) totalCoreCells += 1;
+
+      const share = c.inCore ? c.intensity / safeCoreIntensity : (c.intensity / safeCoreIntensity) * 0.35;
       const cellVolume = totalHourlyFlow * share;
       const cellBuyers = totalBuyers * share;
-      if (cellVolume > maxCellVol) maxCellVol = cellVolume;
+      if (c.inCore && cellVolume > maxCellVol) maxCellVol = cellVolume;
 
-      const inPoly = hasCustomPolygon ? isPointInPolygon([c.lng, c.lat], customPolyPoints) : true;
-      if (hasCustomPolygon && inPoly) {
+      if (hasCustomPolygon && c.inCore) {
         capturedCells += 1;
         capturedVolume += cellVolume;
         capturedBuyers += cellBuyers;
       }
+
+      // Visually distinguish Core Target (full opacity) vs Surrounding Catchment spillover (dimmed contextual halo)
+      const cellOpacity = hasCustomPolygon
+        ? c.inCore
+          ? Math.min(0.98, stop.opacity * 1.08)
+          : 0.12
+        : c.inCore
+        ? stop.opacity
+        : Math.min(0.24, stop.opacity * 0.28);
 
       return {
         type: 'Feature',
         properties: {
           color: stop.color,
           tier: stop.label,
-          // Dim cells outside user-drawn polygon so captured zone stands out sharply
-          opacity: hasCustomPolygon ? (inPoly ? Math.min(0.98, stop.opacity * 1.08) : 0.12) : stop.opacity,
+          zone: c.inCore ? 'core' : 'catchment',
+          opacity: cellOpacity,
           intensity: Number(c.intensity.toFixed(2)),
           volume: Number(cellVolume.toFixed(2)),
           buyers: Number(cellBuyers.toFixed(1)),
           sharePct: Number((share * 100).toFixed(2)),
-          inPolygon: inPoly,
+          inPolygon: c.inCore,
         },
         geometry: {
           type: 'Polygon',
@@ -757,15 +886,37 @@ export default function MapCanvas({
           capturedBuyers: Math.round(capturedBuyers),
           corridorSharePct: totalHourlyFlow > 0 ? Math.min(100, (capturedVolume / totalHourlyFlow) * 100) : 0,
         }
-      : null;
+      : {
+          coreCells: totalCoreCells,
+          spilloverCells: Math.max(0, features.length - totalCoreCells),
+        };
 
     return {
       valgoGeoJSON: { type: 'FeatureCollection', features },
+      geofenceGeoJSON: {
+        type: 'Feature',
+        geometry: { type: 'Polygon', coordinates: [coreRing] },
+      },
+      catchmentGeoJSON: catchmentRing
+        ? {
+            type: 'Feature',
+            geometry: { type: 'Polygon', coordinates: [catchmentRing] },
+          }
+        : { type: 'FeatureCollection', features: [] },
+      autoGeofenceSides: resolvedSides,
       peakCellVolume: maxCellVol,
       midCellVolume: maxCellVol * 0.5,
       captureStats: stats,
     };
-  }, [targetCoords, telemetrySync.resolvedName, telemetrySync.activeHourlyFlow, telemetrySync.activeBuyers, hasCustomPolygon, customPolyPoints]);
+  }, [
+    targetCoords,
+    targetProfile,
+    scanData,
+    telemetrySync.activeHourlyFlow,
+    telemetrySync.activeBuyers,
+    hasCustomPolygon,
+    customPolyPoints,
+  ]);
 
   // Sync custom polygon capture ratio with DataOverviewTab when user locks a polygon
   useEffect(() => {
@@ -780,27 +931,6 @@ export default function MapCanvas({
       setActiveTourNode(null);
     }
   }, [hasCustomPolygon, captureStats, isPlaying, setActiveTourNode]);
-
-  const { geofenceGeoJSON, autoGeofenceSides } = useMemo(() => {
-    if (!targetCoords) {
-      return {
-        geofenceGeoJSON: { type: 'FeatureCollection', features: [] },
-        autoGeofenceSides: 0,
-      };
-    }
-    const result = generateGeofence(
-      targetCoords.lng,
-      targetCoords.lat,
-      customPolyPoints,
-      valgoGeoJSON.features,
-      scanData,
-      telemetrySync
-    );
-    return {
-      geofenceGeoJSON: result.feature,
-      autoGeofenceSides: result.sides,
-    };
-  }, [generateGeofence, targetCoords, customPolyPoints, valgoGeoJSON.features, scanData, telemetrySync]);
 
   // Live drawing preview GeoJSON (vertices + rubber-band line)
   const polyDrawingGeoJSON = useMemo(() => {
@@ -874,10 +1004,13 @@ export default function MapCanvas({
     isZoomedIn,
     activeTool,
     polyLocked,
+    hasCustomPolygon,
     customPolyPoints,
     targetCoords,
+    targetZoom: targetProfile.targetZoom,
     valgoGeoJSON,
     geofenceGeoJSON,
+    catchmentGeoJSON,
     polyDrawingGeoJSON,
     flowmapNodes,
     flowmapEdges,
@@ -889,10 +1022,13 @@ export default function MapCanvas({
       isZoomedIn,
       activeTool,
       polyLocked,
+      hasCustomPolygon,
       customPolyPoints,
       targetCoords,
+      targetZoom: targetProfile.targetZoom,
       valgoGeoJSON,
       geofenceGeoJSON,
+      catchmentGeoJSON,
       polyDrawingGeoJSON,
       flowmapNodes,
       flowmapEdges,
@@ -976,16 +1112,19 @@ export default function MapCanvas({
       isDataGenerated: dataGen,
       isZoomedIn: zoomed,
       activeTool: tool,
+      hasCustomPolygon: customPoly,
       targetCoords: tCoords,
       valgoGeoJSON: gridData,
       geofenceGeoJSON: geoData,
+      catchmentGeoJSON: catchData,
       polyDrawingGeoJSON: drawData,
     } = liveStateRef.current;
 
     const active = Boolean(dataGen && tCoords);
-    const gridOpacityScale = active ? (zoomed ? 0.56 : 0.90) : 0.0;
-    const geoLineOpacity = active ? 0.92 : 0.0;
-    const geoFillOpacity = active ? 0.07 : 0.0;
+    const gridOpacityScale = active ? (zoomed ? 0.62 : 0.90) : 0.0;
+    const geoLineOpacity = active ? 0.95 : 0.0;
+    const geoFillOpacity = active ? 0.06 : 0.0;
+    const catchmentLineOpacity = active && !customPoly ? 0.45 : 0.0;
 
     // Find first label layer so street names & place names ALWAYS render ON TOP of heatmap
     const layers = map.getStyle()?.layers || [];
@@ -1003,6 +1142,7 @@ export default function MapCanvas({
 
     upsertSource('valgo-grid', gridData);
     upsertSource('geofence', geoData);
+    upsertSource('catchment', catchData);
     upsertSource('poly-preview-line', drawData.previewLine);
     upsertSource('poly-vertices', drawData.vertices);
 
@@ -1026,7 +1166,27 @@ export default function MapCanvas({
       map.setPaintProperty('valgo-grid-layer', 'fill-opacity', opacityExpr);
     }
 
-    // 3. Geofence Fill & Emerald Perimeter Line (also below street labels)
+    // 3. Outer Dashed Surrounding Catchment Line (distinguishes spillover from Core Target)
+    if (!map.getLayer('catchment-line')) {
+      map.addLayer(
+        {
+          id: 'catchment-line',
+          type: 'line',
+          source: 'catchment',
+          paint: {
+            'line-color': '#94a3b8',
+            'line-width': 1.2,
+            'line-dasharray': [3, 3],
+            'line-opacity': catchmentLineOpacity,
+          },
+        },
+        firstLabelLayerId
+      );
+    } else {
+      map.setPaintProperty('catchment-line', 'line-opacity', catchmentLineOpacity);
+    }
+
+    // 4. Core Target Geofence Fill & Solid Emerald Perimeter Line (also below street labels)
     if (!map.getLayer('geofence-fill')) {
       map.addLayer(
         {
@@ -1055,7 +1215,7 @@ export default function MapCanvas({
       map.setPaintProperty('geofence-line', 'line-opacity', geoLineOpacity);
     }
 
-    // 4. Interactive Polygon Drawing Preview Line & Vertex Handles
+    // 5. Interactive Polygon Drawing Preview Line & Vertex Handles
     const showDrawTools = tool === 'poly' || drawData.vertices.features.length >= 3;
     if (!map.getLayer('poly-preview-line-layer')) {
       map.addLayer({
@@ -1097,7 +1257,7 @@ export default function MapCanvas({
   }, [enhanceStreetLabels, projectFlowmap]);
 
   // ==========================================
-  // INITIALIZE MAPLIBRE AT CONTINENT VIEW
+  // INITIALIZE MAPLIBRE AT MULTI-CONTINENT VIEW
   // ==========================================
   useEffect(() => {
     if (!document.getElementById('maplibre-css')) {
@@ -1112,7 +1272,7 @@ export default function MapCanvas({
       if (!mapContainerRef.current || mapRef.current) return;
 
       const initialCenter = liveStateRef.current.targetCoords || DEFAULT_CONTINENT_CENTER;
-      const initialZoom = liveStateRef.current.targetCoords ? 12.6 : DEFAULT_CONTINENT_ZOOM;
+      const initialZoom = liveStateRef.current.targetCoords ? liveStateRef.current.targetZoom : DEFAULT_CONTINENT_ZOOM;
       const initialPitch = liveStateRef.current.targetCoords ? 34 : 0;
 
       const map = new window.maplibregl.Map({
@@ -1133,7 +1293,7 @@ export default function MapCanvas({
         if (liveStateRef.current.targetCoords) {
           map.flyTo({
             center: [liveStateRef.current.targetCoords.lng, liveStateRef.current.targetCoords.lat],
-            zoom: 12.6,
+            zoom: liveStateRef.current.targetZoom,
             pitch: 34,
             bearing: -6,
             speed: 1.35,
@@ -1153,7 +1313,7 @@ export default function MapCanvas({
         }
       });
 
-      // Interactive Valgo Cell Hover Inspector
+      // Interactive Valgo Cell Hover Inspector (distinguishes Core Target vs Surrounding Catchment)
       map.on('mousemove', 'valgo-grid-layer', (e) => {
         if (!liveStateRef.current.isDataGenerated) return;
         const feat = e.features && e.features[0];
@@ -1167,6 +1327,7 @@ export default function MapCanvas({
           sharePct: Number(feat.properties.sharePct || 0),
           tier: feat.properties.tier,
           color: feat.properties.color,
+          zone: feat.properties.zone || 'core',
         });
       });
 
@@ -1218,7 +1379,7 @@ export default function MapCanvas({
   useEffect(() => {
     syncMapLayers();
     projectFlowmap();
-  }, [isDataGenerated, isZoomedIn, targetCoords, valgoGeoJSON, geofenceGeoJSON, polyDrawingGeoJSON, flowmapNodes, syncMapLayers, projectFlowmap]);
+  }, [isDataGenerated, isZoomedIn, targetCoords, valgoGeoJSON, geofenceGeoJSON, catchmentGeoJSON, polyDrawingGeoJSON, flowmapNodes, syncMapLayers, projectFlowmap]);
 
   // Cursor state for Polygon Area tool
   useEffect(() => {
@@ -1410,7 +1571,7 @@ export default function MapCanvas({
       />
 
       {/* ========================================== */}
-      {/* SIGMA-ALIGNED SCULPTED FLOWMAP RIBBONS     */}
+      {/* 1NTEGR-ALIGNED SCULPTED FLOWMAP RIBBONS     */}
       {/* ========================================== */}
       <svg
         ref={svgRef}
@@ -1538,48 +1699,66 @@ export default function MapCanvas({
         <div
           style={{
             position: 'absolute',
-            left: Math.min(hoveredCell.x + 14, (mapContainerRef.current?.clientWidth || 600) - 210),
-            top: Math.max(58, hoveredCell.y - 88),
+            left: Math.min(hoveredCell.x + 14, (mapContainerRef.current?.clientWidth || 600) - 224),
+            top: Math.max(58, hoveredCell.y - 96),
             background: 'rgba(5, 7, 6, 0.95)',
             backdropFilter: 'blur(12px)',
-            border: '1px solid rgba(255,255,255,0.14)',
+            border: hoveredCell.zone === 'core' ? '1px solid rgba(16, 185, 129, 0.45)' : '1px solid rgba(148, 163, 184, 0.3)',
             borderRadius: '7px',
             padding: '9px 11px',
             zIndex: 80,
             pointerEvents: 'none',
             boxShadow: '0 14px 32px rgba(0,0,0,0.85)',
-            minWidth: '188px',
+            minWidth: '204px',
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', marginBottom: '5px' }}>
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', fontFamily: mono, fontSize: '9px', color: '#e4e4e7', fontWeight: '700', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
               <span style={{ width: '7px', height: '7px', borderRadius: '2px', background: hoveredCell.color }} />
-              {hoveredCell.tier} Cell ({hoveredCell.sharePct.toFixed(2)}%)
+              {hoveredCell.tier} Cell
             </span>
-            <span style={{ fontFamily: mono, fontSize: '8px', color: '#10b981', fontWeight: '700' }}>
-              {telemetrySync.isBenchmarkMode ? 'BENCH' : 'LIVE'}
+            <span
+              style={{
+                fontFamily: mono,
+                fontSize: '8px',
+                color: hoveredCell.zone === 'core' ? '#10b981' : '#94a3b8',
+                fontWeight: '700',
+              }}
+            >
+              {hoveredCell.zone === 'core' ? 'CORE TARGET' : 'SURROUNDING'}
             </span>
           </div>
-          <div style={{ fontFamily: mono, fontSize: '13.5px', fontWeight: '700', color: '#ffffff', fontVariantNumeric: 'tabular-nums' }}>
-            {formatCompactCurrency(hoveredCell.volume, telemetrySync.currency)}
-            <span style={{ fontSize: '9px', color: '#71717a', fontWeight: '500' }}>/hr cell share</span>
-          </div>
-          <div style={{ display: 'flex', justifyContent: 'space-between', gap: '10px', fontFamily: mono, fontSize: '9px', color: '#a1a1aa', marginTop: '5px', paddingTop: '5px', borderTop: '1px solid rgba(255,255,255,0.07)' }}>
-            <span>
-              Buyers:{' '}
-              <strong style={{ color: '#f4f4f5' }}>
-                {hoveredCell.buyers >= 1 ? Math.round(hoveredCell.buyers).toLocaleString() : hoveredCell.buyers > 0 ? hoveredCell.buyers.toFixed(1) : '0'}
-              </strong>
-            </span>
-            {telemetrySync.liveTicketPrice > 0 && (
-              <span>
-                Avg Tkt:{' '}
-                <strong style={{ color: '#10b981' }}>
-                  {formatCompactCurrency(telemetrySync.liveTicketPrice, telemetrySync.currency)}
-                </strong>
-              </span>
-            )}
-          </div>
+
+          {hoveredCell.zone === 'core' ? (
+            <>
+              <div style={{ fontFamily: mono, fontSize: '13.5px', fontWeight: '700', color: '#ffffff', fontVariantNumeric: 'tabular-nums' }}>
+                {formatCompactCurrency(hoveredCell.volume, telemetrySync.currency)}
+                <span style={{ fontSize: '9px', color: '#71717a', fontWeight: '500' }}>
+                  /hr ({hoveredCell.sharePct.toFixed(2)}%)
+                </span>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', gap: '10px', fontFamily: mono, fontSize: '9px', color: '#a1a1aa', marginTop: '5px', paddingTop: '5px', borderTop: '1px solid rgba(255,255,255,0.07)' }}>
+                <span>
+                  Buyers:{' '}
+                  <strong style={{ color: '#f4f4f5' }}>
+                    {hoveredCell.buyers >= 1 ? Math.round(hoveredCell.buyers).toLocaleString() : hoveredCell.buyers > 0 ? hoveredCell.buyers.toFixed(1) : '0'}
+                  </strong>
+                </span>
+                {telemetrySync.liveTicketPrice > 0 && (
+                  <span>
+                    Avg Tkt:{' '}
+                    <strong style={{ color: '#10b981' }}>
+                      {formatCompactCurrency(telemetrySync.liveTicketPrice, telemetrySync.currency)}
+                    </strong>
+                  </span>
+                )}
+              </div>
+            </>
+          ) : (
+            <div style={{ fontFamily: mono, fontSize: '9.5px', color: '#a1a1aa', lineHeight: 1.45 }}>
+              Surrounding catchment spillover · Context only (excluded from target headline totals).
+            </div>
+          )}
         </div>
       )}
 
@@ -1884,7 +2063,7 @@ export default function MapCanvas({
             {currentDescription}
           </div>
           <div style={{ marginTop: '8px', background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.06)', borderRadius: '5px', padding: '5px 7px', fontSize: '8px', color: '#a1a1aa', fontWeight: '500', fontFamily: mono }}>
-            [{hasCustomPolygon ? `Polygon active (${captureStats?.capturedCells || 0} cells).` : `${autoGeofenceSides}-sided geofence synced.`} Phase: {telemetrySync.phase}]
+            [{hasCustomPolygon ? `Polygon active (${captureStats?.capturedCells || 0} cells).` : `${autoGeofenceSides}-sided core target synced.`} Phase: {telemetrySync.phase}]
           </div>
         </div>
       )}
@@ -1902,7 +2081,7 @@ export default function MapCanvas({
           border: '1px solid rgba(255,255,255,0.1)',
           borderRadius: '8px',
           padding: '10px 12px',
-          width: '242px',
+          width: '248px',
           zIndex: 40,
           opacity: isDataGenerated && targetCoords ? 1 : 0,
           pointerEvents: isDataGenerated && targetCoords ? 'auto' : 'none',
@@ -1938,6 +2117,18 @@ export default function MapCanvas({
               {t.label}
             </span>
           ))}
+        </div>
+
+        {/* Boundary Scope Key: Core Target vs. Surrounding Spillover */}
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', marginTop: '6px', paddingTop: '6px', borderTop: '1px solid rgba(255,255,255,0.06)', fontFamily: mono, fontSize: '7.5px', color: '#a1a1aa' }}>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+            <span style={{ width: '10px', height: '2px', background: '#10b981' }} />
+            Core Target (100%)
+          </span>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', color: '#71717a' }}>
+            <span style={{ width: '10px', borderTop: '1.5px dashed #94a3b8' }} />
+            Spillover (Context)
+          </span>
         </div>
       </div>
 
@@ -2042,7 +2233,7 @@ export default function MapCanvas({
             </>
           ) : (
             <>
-              Scope: <span style={{ color: '#d4d4d8' }}>Global Continent View</span>
+              Scope: <span style={{ color: '#d4d4d8' }}>Global Multi-Continent View</span>
               <span style={{ margin: '0 8px', color: '#27272a' }}>|</span>
               Prompt any street, corridor, or city to lock spatial telemetry
             </>
@@ -2054,6 +2245,44 @@ export default function MapCanvas({
       <style>{`
         @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap');
         @keyframes flowDash { from { stroke-dashoffset: 92; } to { stroke-dashoffset: 0; } }
+
+        @media (max-width: 768px) {
+          .map-hud-tc {
+            top: 10px !important;
+            height: 28px !important;
+          }
+          .map-hud-tl {
+            top: 46px !important;
+            left: 10px !important;
+            max-width: calc(100vw - 20px) !important;
+          }
+          .map-hud-tr {
+            top: 46px !important;
+            right: 10px !important;
+          }
+          .map-kbd-hint {
+            display: none !important;
+          }
+          .map-hud-desc {
+            display: none !important;
+          }
+          .map-hud-legend {
+            bottom: 30px !important;
+            left: 10px !important;
+            width: 196px !important;
+            padding: 7px 9px !important;
+          }
+          .map-hud-tour {
+            bottom: 30px !important;
+            left: auto !important;
+            right: 10px !important;
+            transform: none !important;
+          }
+          .map-hud-footer {
+            padding: 0 10px !important;
+            font-size: 8px !important;
+          }
+        }
       `}</style>
     </div>
   );

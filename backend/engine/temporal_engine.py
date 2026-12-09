@@ -286,7 +286,7 @@ class DynamicTemporalEngine:
                 await asyncio.sleep(3.0 - elapsed)
             DynamicTemporalEngine._gdelt_last_call = time.time()
             try:
-                async with httpx.AsyncClient(timeout=8.5, headers=self.headers) as g_client:
+                async with httpx.AsyncClient(timeout=3.5, headers=self.headers) as g_client:
                     res = await g_client.get(
                         self.gdelt_url,
                         params={
@@ -329,7 +329,7 @@ class DynamicTemporalEngine:
                 "https://mastodon.social/api/v2/search",
                 params={"q": search_phrase, "type": "statuses", "limit": 15},
                 headers={"User-Agent": "StreetAI-Temporal/9.6 (https://streetai.io)"},
-                timeout=4.5,
+                timeout=3.0,
             ),
         ]
         if bsky_jwt:
@@ -338,7 +338,7 @@ class DynamicTemporalEngine:
                     "https://bsky.social/xrpc/app.bsky.feed.searchPosts",
                     params={"q": search_phrase, "since": cutoff_iso, "limit": 20},
                     headers={"Authorization": f"Bearer {bsky_jwt}"},
-                    timeout=5.0,
+                    timeout=3.0,
                 )
             )
 
@@ -502,10 +502,31 @@ class DynamicTemporalEngine:
         pw_live_pct: Optional[int] = None
         pw_sub_open_ratio: Optional[float] = None
         pw_sub_observed: int = 0
+        pw_dwell_minutes: Optional[float] = None
+        pw_attempted: bool = False
         if obs_current_pct is None and obs_trading_pct is None:
-            pw_data = await live_occupancy_browser.fetch_live_place_telemetry(
-                lat, lon, venue_name, clean_city, local_hour
-            )
+            pw_attempted = True
+            pw_ck = f"gmaps_pw_v1:{round(lat, 3)}:{round(lon, 3)}:{venue_name.lower()[:32]}:{local_hour}"
+            cached_pw = llm_router.get_cached(pw_ck)
+            if isinstance(cached_pw, dict):
+                pw_data = cached_pw
+            else:
+                try:
+                    pw_data = await asyncio.wait_for(
+                        live_occupancy_browser.fetch_live_place_telemetry(
+                            lat, lon, venue_name, clean_city, local_hour
+                        ),
+                        timeout=12.0,
+                    )
+                except asyncio.TimeoutError:
+                    logger.warning(f"⚠️ GMaps Playwright timed out (>12s) for '{venue_name}'; using sensor fallback.")
+                    pw_data = {"browser_verified": False}
+                llm_router.set_cached(
+                    pw_ck,
+                    pw_data,
+                    ttl_seconds=1800 if pw_data.get("browser_verified") else 600,
+                )
+
             if pw_data.get("browser_verified"):
                 pw_live_pct = pw_data.get("observed_live_busyness_pct")
                 obs_current_pct = pw_data.get("observed_current_hour_occupancy_pct")
@@ -517,11 +538,15 @@ class DynamicTemporalEngine:
                 pw_hours_text = pw_data.get("observed_hours_text")
                 pw_sub_open_ratio = pw_data.get("sub_merchants_open_ratio")
                 pw_sub_observed = int(pw_data.get("sub_merchants_observed", 0) or 0)
+                if pw_data.get("observed_dwell_minutes"):
+                    pw_dwell_minutes = float(pw_data["observed_dwell_minutes"])
 
         return {
             "observed_live_busyness_pct": pw_live_pct,
             "observed_current_hour_occupancy_pct": obs_current_pct,
             "observed_trading_window_occupancy_pct": obs_trading_pct,
+            "observed_dwell_minutes": pw_dwell_minutes,
+            "gmaps_browser_attempted": pw_attempted,
             "hourly_histogram": hourly_histogram,
             "live_occupancy_status_text": live_status_text,
             "browser_is_open_now": pw_open_now,
@@ -713,6 +738,8 @@ class DynamicTemporalEngine:
             "observed_protobuf_occupancy_pct": obs_current_occ,
             "observed_trading_window_occupancy_pct": obs_trading_occ,
             "observed_hourly_histogram": occ_social.get("hourly_histogram") or {},
+            "observed_dwell_minutes": occ_social.get("observed_dwell_minutes"),
+            "gmaps_browser_attempted": bool(occ_social.get("gmaps_browser_attempted", False)),
             "live_occupancy_status_text": occ_social["live_occupancy_status_text"],
             "is_occupancy_empirically_observed": is_occ_observed,
             "market_operating_state": operating_state,

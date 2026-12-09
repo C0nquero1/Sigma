@@ -253,7 +253,7 @@ const ExportModal = ({ onClose, scanData, contextHub, derived }) => {
 
     // PDF via clean print-ready monochrome executive report
     const reportHtml = `<!DOCTYPE html>
-<html><head><meta charset="utf-8" /><title>Sigma Deep Analysis — ${contextHub}</title>
+<html><head><meta charset="utf-8" /><title>1ntegr Deep Analysis — ${contextHub}</title>
 <style>
   body { font-family: Inter, -apple-system, sans-serif; color: #111; background: #fff; margin: 36px; line-height: 1.55; }
   h1 { font-size: 24px; margin: 0 0 6px 0; letter-spacing: -0.03em; }
@@ -268,7 +268,7 @@ const ExportModal = ({ onClose, scanData, contextHub, derived }) => {
   th { font-family: monospace; font-size: 10px; text-transform: uppercase; color: #555; }
   ul { padding-left: 18px; }
 </style></head><body>
-  <h1>Sigma Deep Topology Report: ${contextHub}</h1>
+  <h1>1ntegr Deep Topology Report: ${contextHub}</h1>
   <div class="meta">H3 Cell: ${derived.cellToken} | Phase: ${derived.phase} | Currency: ${derived.currency} | Generated: ${new Date().toLocaleString()}</div>
   <div class="grid">
     <div class="box"><div class="k">Daily Cashflow</div><div class="v">${formatMoney(derived.dailyCashflow, derived.currency)}</div></div>
@@ -1233,7 +1233,7 @@ export default function DeepAnalysisTab({ canvasMode, scanData, contextHub, setC
 
   return (
     <div
-      className="sigma-mono-scroll"
+      className="sigma-mono-scroll da-root"
       style={{
         position: 'absolute',
         inset: 0,
@@ -1561,6 +1561,38 @@ export default function DeepAnalysisTab({ canvasMode, scanData, contextHub, setC
         }
         @media (max-width: 820px) {
           .da-widget-grid { grid-template-columns: 1fr !important; }
+        }
+        @media (max-width: 768px) {
+          .da-root {
+            padding: 18px 14px 28px 14px !important;
+          }
+          .da-main-split {
+            gap: 20px !important;
+          }
+          .da-widget-grid {
+            grid-template-columns: 1fr !important;
+            gap: 14px !important;
+          }
+          .da-card > div {
+            padding: 16px !important;
+            gap: 14px !important;
+          }
+          .da-report-col > .sigma-mono-scroll {
+            padding: 20px 16px !important;
+            max-height: none !important;
+            overflow-y: visible !important;
+          }
+          .da-btn-secondary,
+          .da-btn-primary {
+            flex: 1 1 auto !important;
+            justify-content: center !important;
+            padding: 9px 12px !important;
+            font-size: 10.5px !important;
+          }
+          .da-smart-btn {
+            flex: 1 1 auto !important;
+            text-align: center !important;
+          }
         }
 
         .sigma-mono-scroll { color-scheme: dark; }

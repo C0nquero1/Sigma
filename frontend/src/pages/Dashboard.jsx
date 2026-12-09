@@ -10,8 +10,11 @@ import ExportData from '../components/ExportData';
 import BillingPage, { PlanPaywallModal, hasRemainingScans, recordScanUsage } from '../components/BillingPage';
 import Website from './Website';
 import SettingsPage from '../components/SettingsPage';
+import BrandMark from '../components/BrandMark';
 
 const API_BASE = (import.meta?.env?.VITE_API_BASE_URL || 'http://127.0.0.1:8000').replace(/\/$/, '');
+const sans = "'Inter', 'SF Pro Display', -apple-system, BlinkMacSystemFont, sans-serif";
+const mono = "'JetBrains Mono', 'Geist Mono', ui-monospace, SFMono-Regular, monospace";
 
 export default function Dashboard({ onNavigate, isAuthenticated = true }) {
   const [navExpanded, setNavExpanded] = useState(false);
@@ -19,6 +22,10 @@ export default function Dashboard({ onNavigate, isAuthenticated = true }) {
   const [activePage, setActivePage] = useState('Command');
   const [canvasMode, setCanvasMode] = useState('map');
   const [commandTab, setCommandTab] = useState('chat');
+
+  // Mobile-only viewport state (desktop layout stays 100% untouched above 768px)
+  const [isMobile, setIsMobile] = useState(() => (typeof window !== 'undefined' ? window.innerWidth <= 768 : false));
+  const [mobilePane, setMobilePane] = useState('deck'); // 'deck' | 'map'
 
   const [scanData, setScanData] = useState(null);
   const [scanError, setScanError] = useState(null);
@@ -30,6 +37,20 @@ export default function Dashboard({ onNavigate, isAuthenticated = true }) {
   const [searchQuery, setSearchQuery] = useState('');
   const [activeTourNode, setActiveTourNode] = useState(null);
   const [paywallReason, setPaywallReason] = useState(null); // null | 'onboarding' | 'exhausted'
+
+  useEffect(() => {
+    const onResize = () => setIsMobile(window.innerWidth <= 768);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  // Recalculate MapLibre canvas dimensions when switching to Map pane on mobile
+  useEffect(() => {
+    if (isMobile && mobilePane === 'map') {
+      const t = setTimeout(() => window.dispatchEvent(new Event('resize')), 60);
+      return () => clearTimeout(t);
+    }
+  }, [isMobile, mobilePane]);
 
   // Trigger plan paywall ONLY AFTER authentication completes (so AuthPage runs first and clicks are unlocked)
   useEffect(() => {
@@ -99,7 +120,7 @@ export default function Dashboard({ onNavigate, isAuthenticated = true }) {
       setIsDataGenerated(true);
       recordScanUsage();
     } catch (err) {
-      setScanError(err?.message || 'Unable to reach Sigma backend at http://127.0.0.1:8000.');
+      setScanError(err?.message || 'Unable to reach 1ntegr backend at http://127.0.0.1:8000.');
       setIsDataGenerated(false);
     } finally {
       setIsSearching(false);
@@ -107,8 +128,20 @@ export default function Dashboard({ onNavigate, isAuthenticated = true }) {
   };
 
   return (
-    <div style={{ display: 'flex', height: '100vh', width: '100vw', background: '#000000', color: '#ededef', overflow: 'hidden', position: 'relative' }}>
-
+    <div
+      style={{
+        display: 'flex',
+        flexDirection: isMobile ? 'column' : 'row',
+        height: isMobile ? '100dvh' : '100vh',
+        width: '100vw',
+        background: '#000000',
+        color: '#ededef',
+        overflow: 'hidden',
+        position: 'relative',
+        paddingBottom: isMobile ? 'calc(58px + env(safe-area-inset-bottom))' : 0,
+        boxSizing: 'border-box',
+      }}
+    >
       {/* Plan Paywall Modal (Post-Auth Onboarding + Monthly Scan Limit Exhausted) */}
       <PlanPaywallModal
         isOpen={isAuthenticated && Boolean(paywallReason)}
@@ -124,16 +157,21 @@ export default function Dashboard({ onNavigate, isAuthenticated = true }) {
       )}
 
       {/* PERFECTED OVERLAY: Anchored to left 0 to prevent background bleeding */}
-      <div style={{
-        position: 'fixed',
-        top: 0, right: 0, bottom: 0, left: 0,
-        paddingLeft: navExpanded ? '240px' : '64px',
-        opacity: (activePage === 'Command' && canvasMode === 'analysis') ? 1 : 0,
-        pointerEvents: (activePage === 'Command' && canvasMode === 'analysis') ? 'auto' : 'none',
-        transition: 'opacity 0.4s cubic-bezier(0.16, 1, 0.3, 1), padding-left 0.4s ease-in-out',
-        zIndex: 40,
-        background: '#000000'
-      }}>
+      <div
+        style={{
+          position: 'fixed',
+          top: 0,
+          right: 0,
+          bottom: isMobile ? 'calc(58px + env(safe-area-inset-bottom))' : 0,
+          left: 0,
+          paddingLeft: isMobile ? 0 : navExpanded ? '240px' : '64px',
+          opacity: activePage === 'Command' && canvasMode === 'analysis' ? 1 : 0,
+          pointerEvents: activePage === 'Command' && canvasMode === 'analysis' ? 'auto' : 'none',
+          transition: 'opacity 0.4s cubic-bezier(0.16, 1, 0.3, 1), padding-left 0.4s ease-in-out',
+          zIndex: 40,
+          background: '#000000',
+        }}
+      >
         <div style={{ position: 'relative', width: '100%', height: '100%' }}>
           <DeepAnalysisTab canvasMode={canvasMode} scanData={scanData} contextHub={contextHub} setCanvasMode={setCanvasMode} />
         </div>
@@ -143,37 +181,204 @@ export default function Dashboard({ onNavigate, isAuthenticated = true }) {
 
       {activePage === 'Business' ? (
         <BusinessDashboard />
-        ) : ['API', 'Export', 'Billing', 'Settings'].includes(activePage) ? (
-          <div style={{ flex: 1, background: '#000000', color: '#fff', overflowY: 'auto' }}>
-            {activePage === 'API' && <API />}
-            {activePage === 'Export' && <ExportData scanData={scanData} contextHub={contextHub} />}
-            {activePage === 'Billing' && <BillingPage onNavigateToApi={() => setActivePage('API')} />}
-            {activePage === 'Settings' && (
-              <SettingsPage
-                onNavigate={onNavigate}
-                onReturn={() => setActivePage('Command')}
-                onNavigateToApi={() => setActivePage('API')}
-              />
-            )}
+      ) : ['API', 'Export', 'Billing', 'Settings'].includes(activePage) ? (
+        <div className="sigma-mono-scroll" style={{ flex: 1, height: '100%', minHeight: 0, background: '#000000', color: '#fff', overflowY: 'auto' }}>
+          {activePage === 'API' && <API />}
+          {activePage === 'Export' && <ExportData scanData={scanData} contextHub={contextHub} />}
+          {activePage === 'Billing' && <BillingPage onNavigateToApi={() => setActivePage('API')} />}
+          {activePage === 'Settings' && (
+            <SettingsPage
+              onNavigate={onNavigate}
+              onReturn={() => setActivePage('Command')}
+              onNavigateToApi={() => setActivePage('API')}
+            />
+          )}
+        </div>
+      ) : isMobile ? (
+        /* ====================================================================
+           MOBILE FULL-SCREEN DECK / MAP SWITCHER (<= 768px ONLY)
+           ==================================================================== */
+        <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0, minHeight: 0, position: 'relative', background: '#000000' }}>
+          {/* Compact Top Switcher Bar */}
+          <div
+            style={{
+              height: '48px',
+              padding: '0 14px',
+              borderBottom: '1px solid rgba(255,255,255,0.08)',
+              background: '#020403',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '10px',
+              flexShrink: 0,
+              zIndex: 35,
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
+              <span style={{ display: 'flex', flexShrink: 0 }}>
+                <BrandMark size={15} />
+              </span>
+              <span
+                style={{
+                  fontSize: '12.5px',
+                  fontWeight: '650',
+                  color: '#ffffff',
+                  fontFamily: sans,
+                  whiteSpace: 'nowrap',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                }}
+              >
+                {isDataGenerated ? contextHub : '1ntegr'}
+              </span>
+            </div>
+
+            <div
+              style={{
+                display: 'inline-flex',
+                background: '#0a0c0b',
+                border: '1px solid rgba(255,255,255,0.12)',
+                borderRadius: '100px',
+                padding: '2px',
+                gap: '2px',
+                flexShrink: 0,
+              }}
+            >
+              <button
+                type="button"
+                onClick={() => setMobilePane('deck')}
+                style={{
+                  border: 'none',
+                  borderRadius: '100px',
+                  padding: '5px 12px',
+                  fontSize: '11px',
+                  fontWeight: '650',
+                  fontFamily: mono,
+                  cursor: 'pointer',
+                  background: mobilePane === 'deck' ? '#10b981' : 'transparent',
+                  color: mobilePane === 'deck' ? '#000000' : '#a1a1aa',
+                }}
+              >
+                Deck
+              </button>
+              <button
+                type="button"
+                onClick={() => setMobilePane('map')}
+                style={{
+                  border: 'none',
+                  borderRadius: '100px',
+                  padding: '5px 12px',
+                  fontSize: '11px',
+                  fontWeight: '650',
+                  fontFamily: mono,
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '5px',
+                  background: mobilePane === 'map' ? '#10b981' : 'transparent',
+                  color: mobilePane === 'map' ? '#000000' : '#a1a1aa',
+                }}
+              >
+                {isDataGenerated && mobilePane !== 'map' && (
+                  <span style={{ width: '5px', height: '5px', borderRadius: '50%', background: '#10b981' }} />
+                )}
+                Map
+              </button>
+            </div>
           </div>
-        ) : (
+
+          {/* Mounted Dual Stage (Zero State Loss When Switching Deck <-> Map) */}
+          <div style={{ flex: 1, position: 'relative', minHeight: 0, overflow: 'hidden' }}>
+            <div
+              style={{
+                position: 'absolute',
+                inset: 0,
+                zIndex: mobilePane === 'deck' ? 15 : 5,
+                opacity: mobilePane === 'deck' ? 1 : 0,
+                pointerEvents: mobilePane === 'deck' ? 'auto' : 'none',
+                background: '#000000',
+              }}
+            >
+              <CommandPanel
+                executeIntelligenceScan={executeIntelligenceScan}
+                isSearching={isSearching}
+                isDataGenerated={isDataGenerated}
+                scanData={scanData}
+                scanError={scanError}
+                searchQuery={searchQuery}
+                contextHub={contextHub}
+                setCanvasMode={setCanvasMode}
+                activeTourNode={activeTourNode}
+                commandTab={commandTab}
+                setCommandTab={setCommandTab}
+              />
+            </div>
+
+            <div
+              style={{
+                position: 'absolute',
+                inset: 0,
+                zIndex: mobilePane === 'map' ? 15 : 5,
+                opacity: mobilePane === 'map' ? 1 : 0,
+                pointerEvents: mobilePane === 'map' ? 'auto' : 'none',
+              }}
+            >
+              <MapCanvas
+                searchQuery={searchQuery}
+                resolvedLocation={resolvedLocation}
+                isDataGenerated={isDataGenerated}
+                scanData={scanData}
+                canvasMode={canvasMode}
+                setCanvasMode={setCanvasMode}
+                setActiveTourNode={setActiveTourNode}
+              />
+            </div>
+          </div>
+        </div>
+      ) : (
+        /* ====================================================================
+           DESKTOP 40/60 SPLIT VIEW (100% UNCHANGED)
+           ==================================================================== */
         <div style={{ flex: 1, display: 'flex', minWidth: 0, height: '100%', position: 'relative' }}>
           {/* 40% Command / Data Panel */}
-          <div style={{ 
-            width: deckExpanded ? '40%' : '0%', 
-            minWidth: deckExpanded ? '360px' : '0px', 
-            maxWidth: deckExpanded ? '40%' : '0%', 
-            flex: deckExpanded ? '0 0 40%' : '0 0 0%', 
-            display: 'flex', flexDirection: 'column', 
-            background: '#000000', 
-            borderRight: '1px solid rgba(255,255,255,0.08)',
-            position: 'relative', 
-            zIndex: 20, 
-            transition: 'all 0.3s ease-in-out' 
-          }}>
-
-            <div onClick={() => setDeckExpanded(!deckExpanded)} style={{ position: 'absolute', top: '50%', right: '-14px', transform: 'translateY(-50%)', width: '28px', height: '56px', background: '#000000', border: '1px solid rgba(255,255,255,0.1)', borderRadius: '14px', display: 'flex', justifyContent: 'center', alignItems: 'center', cursor: 'pointer', zIndex: 50, color: '#fff' }}>
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><polyline points={deckExpanded ? "15 18 9 12 15 6" : "9 18 15 12 9 6"} /></svg>
+          <div
+            style={{
+              width: deckExpanded ? '40%' : '0%',
+              minWidth: deckExpanded ? '360px' : '0px',
+              maxWidth: deckExpanded ? '40%' : '0%',
+              flex: deckExpanded ? '0 0 40%' : '0 0 0%',
+              display: 'flex',
+              flexDirection: 'column',
+              background: '#000000',
+              borderRight: '1px solid rgba(255,255,255,0.08)',
+              position: 'relative',
+              zIndex: 20,
+              transition: 'all 0.3s ease-in-out',
+            }}
+          >
+            <div
+              onClick={() => setDeckExpanded(!deckExpanded)}
+              style={{
+                position: 'absolute',
+                top: '50%',
+                right: '-14px',
+                transform: 'translateY(-50%)',
+                width: '28px',
+                height: '56px',
+                background: '#000000',
+                border: '1px solid rgba(255,255,255,0.1)',
+                borderRadius: '14px',
+                display: 'flex',
+                justifyContent: 'center',
+                alignItems: 'center',
+                cursor: 'pointer',
+                zIndex: 50,
+                color: '#fff',
+              }}
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+                <polyline points={deckExpanded ? '15 18 9 12 15 6' : '9 18 15 12 9 6'} />
+              </svg>
             </div>
 
             <div style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column', opacity: deckExpanded ? 1 : 0, transition: 'opacity 0.2s' }}>
@@ -209,6 +414,15 @@ export default function Dashboard({ onNavigate, isAuthenticated = true }) {
           </div>
         </div>
       )}
+
+      <style>{`
+        .sigma-mono-scroll { color-scheme: dark; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,0.16) #000000; }
+        .sigma-mono-scroll::-webkit-scrollbar { width: 5px; height: 5px; }
+        .sigma-mono-scroll::-webkit-scrollbar-track { background: #000000; }
+        .sigma-mono-scroll::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
+        .sigma-mono-scroll::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.16); border-radius: 999px; }
+        .sigma-mono-scroll::-webkit-scrollbar-thumb:hover { background: rgba(255,255,255,0.38); }
+      `}</style>
     </div>
   );
 }

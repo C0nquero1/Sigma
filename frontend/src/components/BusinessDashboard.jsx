@@ -13,6 +13,7 @@ import {
   ResponsiveContainer,
   Tooltip as RechartsTooltip,
 } from 'recharts';
+import BrandMark from './BrandMark';
 
 const sans = "'Inter', 'SF Pro Display', -apple-system, BlinkMacSystemFont, sans-serif";
 const mono = "'JetBrains Mono', 'Geist Mono', ui-monospace, SFMono-Regular, monospace";
@@ -52,13 +53,7 @@ const CornerReticles = ({ color = 'rgba(255, 255, 255, 0.22)', size = 8 }) => (
 );
 
 const Icons = {
-  sigmaCore: (size = 18) => (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
-      <path d="M4.5 5H19.5L12.2 12L19.5 19H4.5" stroke="#ffffff" strokeWidth="2" strokeLinecap="square" strokeLinejoin="miter" />
-      <rect x="3.5" y="4" width="2" height="2" fill="#10b981" />
-      <rect x="18.5" y="18" width="2" height="2" fill="#10b981" />
-    </svg>
-  ),
+  sigmaCore: (size = 18) => <BrandMark size={size} />,
   velocity: (size = 15) => (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="square">
       <path d="M2.5 13H6.5L9.5 5.5L13.5 18.5L16.5 11.5L18.5 13H21.5" />
@@ -689,6 +684,13 @@ const BusinessSetupView = ({ initialProfile, onSubmit, onCancel }) => {
   );
   const [validationMsg, setValidationMsg] = useState('');
 
+  const setupInputStyle = {
+    ...inputStyle,
+    padding: '8px 11px',
+    borderRadius: '6px',
+    fontSize: '12px',
+  };
+
   const handleLaunch = (e) => {
     e.preventDefault();
     if (!businessName.trim() || !location.trim()) {
@@ -727,14 +729,14 @@ const BusinessSetupView = ({ initialProfile, onSubmit, onCancel }) => {
       className="sigma-mono-scroll"
       style={{
         flex: 1,
-        minHeight: '100vh',
+        height: '100vh',
         background: '#000000',
         color: '#ffffff',
         fontFamily: sans,
         display: 'flex',
         justifyContent: 'center',
-        alignItems: 'center',
-        padding: '40px 4vw',
+        alignItems: 'flex-start',
+        padding: '20px 3vw',
         overflowY: 'auto',
         position: 'relative',
         boxSizing: 'border-box',
@@ -757,16 +759,17 @@ const BusinessSetupView = ({ initialProfile, onSubmit, onCancel }) => {
           position: 'relative',
           zIndex: 1,
           width: '100%',
-          maxWidth: '880px',
+          maxWidth: '660px',
+          margin: 'auto',
           background: '#060606',
           border: '1px solid rgba(255, 255, 255, 0.1)',
-          borderRadius: '14px',
-          padding: '40px',
-          boxShadow: '0 40px 100px rgba(0,0,0,0.9)',
+          borderRadius: '11px',
+          padding: '22px 26px',
+          boxShadow: '0 28px 72px rgba(0,0,0,0.9)',
           animation: 'fadeIn 0.45s ease-out backwards',
         }}
       >
-        <CornerReticles color="rgba(16, 185, 129, 0.55)" size={10} />
+        <CornerReticles color="rgba(16, 185, 129, 0.55)" size={8} />
 
         {/* Header */}
         <div
@@ -774,19 +777,19 @@ const BusinessSetupView = ({ initialProfile, onSubmit, onCancel }) => {
             display: 'flex',
             justifyContent: 'space-between',
             alignItems: 'flex-start',
-            gap: '20px',
-            paddingBottom: '26px',
-            marginBottom: '28px',
+            gap: '14px',
+            paddingBottom: '14px',
+            marginBottom: '16px',
             borderBottom: '1px solid rgba(255,255,255,0.08)',
             flexWrap: 'wrap',
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
             <div
               style={{
-                width: '44px',
-                height: '44px',
-                borderRadius: '9px',
+                width: '34px',
+                height: '34px',
+                borderRadius: '7px',
                 background: '#0b0e0d',
                 border: '1px solid rgba(255,255,255,0.16)',
                 display: 'flex',
@@ -795,17 +798,17 @@ const BusinessSetupView = ({ initialProfile, onSubmit, onCancel }) => {
                 flexShrink: 0,
               }}
             >
-              {Icons.sigmaCore(20)}
+              {Icons.sigmaCore(16)}
             </div>
             <div>
-              <div style={{ fontFamily: mono, fontSize: '10px', color: '#10b981', letterSpacing: '0.12em', marginBottom: '5px', fontWeight: '700' }}>
+              <div style={{ fontFamily: mono, fontSize: '9px', color: '#10b981', letterSpacing: '0.12em', marginBottom: '3px', fontWeight: '700' }}>
                 BUSINESS INTELLIGENCE // REAL-TIME CALIBRATION
               </div>
-              <h1 style={{ fontSize: '24px', fontWeight: '700', color: '#ffffff', letterSpacing: '-0.03em', margin: 0 }}>
+              <h1 style={{ fontSize: '18px', fontWeight: '700', color: '#ffffff', letterSpacing: '-0.03em', margin: 0 }}>
                 Configure Your Live Business Feed
               </h1>
-              <p style={{ fontSize: '13.5px', color: '#a1a1aa', margin: '5px 0 0 0', lineHeight: 1.5 }}>
-                Tell Sigma what you operate and where you operate. We lock live street FX, congestion, clearing prices, footfall, and cashflow around your exact corridor.
+              <p style={{ fontSize: '11.5px', color: '#a1a1aa', margin: '3px 0 0 0', lineHeight: 1.45 }}>
+                Tell 1ntegr what you operate and where you operate. We lock live street FX, congestion, clearing prices, footfall, and cashflow around your exact corridor.
               </p>
             </div>
           </div>
@@ -817,11 +820,11 @@ const BusinessSetupView = ({ initialProfile, onSubmit, onCancel }) => {
               style={{
                 background: 'transparent',
                 border: '1px solid rgba(255,255,255,0.14)',
-                borderRadius: '7px',
+                borderRadius: '6px',
                 color: '#a1a1aa',
-                padding: '7px 12px',
+                padding: '5px 10px',
                 fontFamily: mono,
-                fontSize: '10.5px',
+                fontSize: '9.5px',
                 fontWeight: '600',
                 cursor: 'pointer',
               }}
@@ -832,11 +835,11 @@ const BusinessSetupView = ({ initialProfile, onSubmit, onCancel }) => {
         </div>
 
         {/* Business Type Quick-Select Pills */}
-        <div style={{ marginBottom: '24px' }}>
-          <label style={{ display: 'block', fontFamily: mono, fontSize: '10px', color: '#a1a1aa', textTransform: 'uppercase', letterSpacing: '0.09em', marginBottom: '10px', fontWeight: '600' }}>
+        <div style={{ marginBottom: '14px' }}>
+          <label style={{ display: 'block', fontFamily: mono, fontSize: '9px', color: '#a1a1aa', textTransform: 'uppercase', letterSpacing: '0.09em', marginBottom: '7px', fontWeight: '600' }}>
             01 // Business Type &amp; Sector
           </label>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
             {BUSINESS_TYPES.map((type) => {
               const selected = businessType === type;
               return (
@@ -845,9 +848,9 @@ const BusinessSetupView = ({ initialProfile, onSubmit, onCancel }) => {
                   type="button"
                   onClick={() => setBusinessType(type)}
                   style={{
-                    padding: '8px 13px',
-                    borderRadius: '7px',
-                    fontSize: '12px',
+                    padding: '5px 10px',
+                    borderRadius: '6px',
+                    fontSize: '11px',
                     fontWeight: selected ? '700' : '500',
                     fontFamily: sans,
                     cursor: 'pointer',
@@ -865,9 +868,9 @@ const BusinessSetupView = ({ initialProfile, onSubmit, onCancel }) => {
         </div>
 
         {/* Two-Column Parameters */}
-        <div className="biz-setup-grid" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '20px', marginBottom: '24px' }}>
+        <div className="biz-setup-grid" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px 14px', marginBottom: '14px' }}>
           <div>
-            <label style={{ display: 'block', fontFamily: mono, fontSize: '10px', color: '#a1a1aa', textTransform: 'uppercase', letterSpacing: '0.09em', marginBottom: '8px', fontWeight: '600' }}>
+            <label style={{ display: 'block', fontFamily: mono, fontSize: '9px', color: '#a1a1aa', textTransform: 'uppercase', letterSpacing: '0.09em', marginBottom: '5px', fontWeight: '600' }}>
               02 // Business Name *
             </label>
             <input
@@ -876,12 +879,12 @@ const BusinessSetupView = ({ initialProfile, onSubmit, onCancel }) => {
               onChange={(e) => setBusinessName(e.target.value)}
               placeholder="e.g. Kano Textile Depot, Meridian Cafe"
               className="biz-input"
-              style={inputStyle}
+              style={setupInputStyle}
             />
           </div>
 
           <div>
-            <label style={{ display: 'block', fontFamily: mono, fontSize: '10px', color: '#a1a1aa', textTransform: 'uppercase', letterSpacing: '0.09em', marginBottom: '8px', fontWeight: '600' }}>
+            <label style={{ display: 'block', fontFamily: mono, fontSize: '9px', color: '#a1a1aa', textTransform: 'uppercase', letterSpacing: '0.09em', marginBottom: '5px', fontWeight: '600' }}>
               03 // Exact Street, Market or City Location *
             </label>
             <input
@@ -890,12 +893,12 @@ const BusinessSetupView = ({ initialProfile, onSubmit, onCancel }) => {
               onChange={(e) => setLocation(e.target.value)}
               placeholder="e.g. Wuse Market, Abuja or Oxford Street, London"
               className="biz-input"
-              style={inputStyle}
+              style={setupInputStyle}
             />
           </div>
 
           <div>
-            <label style={{ display: 'block', fontFamily: mono, fontSize: '10px', color: '#a1a1aa', textTransform: 'uppercase', letterSpacing: '0.09em', marginBottom: '8px', fontWeight: '600' }}>
+            <label style={{ display: 'block', fontFamily: mono, fontSize: '9px', color: '#a1a1aa', textTransform: 'uppercase', letterSpacing: '0.09em', marginBottom: '5px', fontWeight: '600' }}>
               04 // Core Products / Offerings
             </label>
             <input
@@ -904,22 +907,22 @@ const BusinessSetupView = ({ initialProfile, onSubmit, onCancel }) => {
               onChange={(e) => setProducts(e.target.value)}
               placeholder="e.g. Wholesale fabrics, smartphones, groceries, coffee"
               className="biz-input"
-              style={inputStyle}
+              style={setupInputStyle}
             />
           </div>
 
           <div>
-            <label style={{ display: 'block', fontFamily: mono, fontSize: '10px', color: '#a1a1aa', textTransform: 'uppercase', letterSpacing: '0.09em', marginBottom: '8px', fontWeight: '600' }}>
+            <label style={{ display: 'block', fontFamily: mono, fontSize: '9px', color: '#a1a1aa', textTransform: 'uppercase', letterSpacing: '0.09em', marginBottom: '5px', fontWeight: '600' }}>
               05 // Trading Hours &amp; Daily Target (Optional)
             </label>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
               <input
                 type="text"
                 value={operatingHours}
                 onChange={(e) => setOperatingHours(e.target.value)}
                 placeholder="08:00 - 20:00"
                 className="biz-input"
-                style={{ ...inputStyle, fontFamily: mono, fontSize: '12.5px' }}
+                style={{ ...setupInputStyle, fontFamily: mono, fontSize: '11px' }}
               />
               <input
                 type="text"
@@ -927,14 +930,14 @@ const BusinessSetupView = ({ initialProfile, onSubmit, onCancel }) => {
                 onChange={(e) => setDailyTarget(e.target.value)}
                 placeholder="Target / day"
                 className="biz-input"
-                style={{ ...inputStyle, fontFamily: mono, fontSize: '12.5px' }}
+                style={{ ...setupInputStyle, fontFamily: mono, fontSize: '11px' }}
               />
             </div>
           </div>
         </div>
 
-        <div style={{ marginBottom: '26px' }}>
-          <label style={{ display: 'block', fontFamily: mono, fontSize: '10px', color: '#a1a1aa', textTransform: 'uppercase', letterSpacing: '0.09em', marginBottom: '8px', fontWeight: '600' }}>
+        <div style={{ marginBottom: '16px' }}>
+          <label style={{ display: 'block', fontFamily: mono, fontSize: '9px', color: '#a1a1aa', textTransform: 'uppercase', letterSpacing: '0.09em', marginBottom: '5px', fontWeight: '600' }}>
             06 // Primary Operational Focus
           </label>
           <input
@@ -943,20 +946,20 @@ const BusinessSetupView = ({ initialProfile, onSubmit, onCancel }) => {
             onChange={(e) => setFocusGoal(e.target.value)}
             placeholder="e.g. Track street FX impact on restocking, optimize staffing around footfall peaks"
             className="biz-input"
-            style={inputStyle}
+            style={setupInputStyle}
           />
         </div>
 
         {validationMsg && (
           <div
             style={{
-              marginBottom: '18px',
-              padding: '10px 14px',
-              borderRadius: '7px',
+              marginBottom: '12px',
+              padding: '8px 11px',
+              borderRadius: '6px',
               background: '#0d0d0d',
               border: '1px solid rgba(255,255,255,0.2)',
               fontFamily: mono,
-              fontSize: '11px',
+              fontSize: '10px',
               color: '#e4e4e7',
             }}
           >
@@ -964,8 +967,8 @@ const BusinessSetupView = ({ initialProfile, onSubmit, onCancel }) => {
           </div>
         )}
 
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '16px', flexWrap: 'wrap' }}>
-          <div style={{ fontFamily: mono, fontSize: '10.5px', color: '#71717a' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+          <div style={{ fontFamily: mono, fontSize: '9px', color: '#71717a' }}>
             LIVE SENSORS // STREET FX · CONGESTION · CLEARING · FOOTFALL · CASHFLOW
           </div>
           <button
@@ -975,20 +978,20 @@ const BusinessSetupView = ({ initialProfile, onSubmit, onCancel }) => {
               background: '#ffffff',
               color: '#000000',
               border: 'none',
-              padding: '13px 26px',
-              borderRadius: '8px',
-              fontSize: '13.5px',
+              padding: '9px 18px',
+              borderRadius: '7px',
+              fontSize: '12px',
               fontWeight: '700',
               fontFamily: sans,
               cursor: 'pointer',
               display: 'inline-flex',
               alignItems: 'center',
-              gap: '9px',
+              gap: '7px',
               transition: 'all 0.18s ease',
             }}
           >
             Generate Live Business Dashboard
-            {Icons.arrowRight(15)}
+            {Icons.arrowRight(13)}
           </button>
         </div>
       </form>
@@ -1175,7 +1178,7 @@ export default function BusinessDashboard() {
         const det = fin.live_deterministic || {};
         const curr = String(fin.local_currency || fin.pricing_matrix?.currency || 'USD').toUpperCase();
         const daily = formatMoney(det.projected_daily_cashflow_local || fin.daily_volume || 0, 'LOCAL', curr, 1, true);
-        new window.Notification(`Sigma Pulse · ${bizName}`, {
+        new window.Notification(`1ntegr Pulse · ${bizName}`, {
           body: `${branchLoc}: Live daily projection ${daily} synced.`,
         });
       } catch {
@@ -1205,7 +1208,7 @@ export default function BusinessDashboard() {
         });
 
         const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data?.detail || `Sigma backend returned HTTP ${res.status}`);
+        if (!res.ok) throw new Error(data?.detail || `1ntegr backend returned HTTP ${res.status}`);
         if (data?.status === 'AMBIGUOUS_TARGET') {
           throw new Error(data?.message || `Location "${targetBranch.location}" is ambiguous. Edit with a more specific street or city.`);
         }
@@ -1223,7 +1226,7 @@ export default function BusinessDashboard() {
           setTimeout(() => setUpdateStatus('idle'), 2400);
         }
       } catch (err) {
-        const msg = err?.message || 'Unable to reach Sigma backend at http://127.0.0.1:8000.';
+        const msg = err?.message || 'Unable to reach 1ntegr backend at http://127.0.0.1:8000.';
         setErrorMsg(msg);
         if (isBackgroundRefresh) setUpdateStatus('idle');
         else setViewMode('error');
@@ -1648,7 +1651,7 @@ export default function BusinessDashboard() {
             {errorMsg}
           </p>
           <div style={{ fontFamily: mono, fontSize: '11px', color: '#71717a', background: '#000000', border: '1px solid rgba(255,255,255,0.07)', borderRadius: '7px', padding: '12px', marginBottom: '22px' }}>
-            Ensure your Sigma backend is active at <span style={{ color: '#ffffff' }}>{API_BASE}</span> (python main.py), then retry.
+            Ensure your 1ntegr backend is active at <span style={{ color: '#ffffff' }}>{API_BASE}</span> (python main.py), then retry.
           </div>
           <div style={{ display: 'flex', gap: '10px' }}>
             <button
@@ -2777,6 +2780,25 @@ export default function BusinessDashboard() {
           .biz-grid-4 { grid-template-columns: 1fr; }
           .biz-adv-grid { grid-template-columns: 1fr !important; }
           .biz-setup-grid { grid-template-columns: 1fr !important; }
+        }
+        @media (max-width: 768px) {
+          .biz-floating-dock {
+            bottom: calc(70px + env(safe-area-inset-bottom)) !important;
+            padding: 8px 16px !important;
+          }
+          .biz-grid-4 {
+            position: static !important;
+            grid-template-columns: repeat(2, 1fr) !important;
+            gap: 8px !important;
+          }
+          .biz-input {
+            font-size: 16px !important;
+          }
+        }
+        @media (max-width: 480px) {
+          .biz-grid-4 {
+            grid-template-columns: 1fr !important;
+          }
         }
 
         .sigma-mono-scroll { color-scheme: dark; }

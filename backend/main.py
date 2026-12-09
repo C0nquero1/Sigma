@@ -135,7 +135,7 @@ def discover_active_groq_model(api_key: str) -> str:
     return PREFERRED_GROQ_MODELS[0]
 
 
-ACTIVE_GROQ_MODEL = discover_active_groq_model(groq_api_key)
+ACTIVE_GROQ_MODEL = PREFERRED_GROQ_MODELS[0]
 groq_client = Groq(api_key=groq_api_key, max_retries=0, timeout=12.0) if groq_api_key else None
 
 # Globally Instantiate Pure Physical Reality Engines
@@ -237,7 +237,7 @@ async def _resolve_live_country_metadata(
 
         # Tier 2: GeoNames KD-Tree if ISO2 still unverified
         if not clean_cc or len(clean_cc) != 2:
-            hits = await asyncio.to_thread(rg.search, (lat_val, lon_val), verbose=False)
+            hits = await asyncio.to_thread(rg.search, (lat_val, lon_val), mode=1, verbose=False)
             if hits and hits[0].get("cc"):
                 clean_cc = hits[0]["cc"].strip().upper()
 
@@ -315,6 +315,8 @@ async def _resolve_live_country_metadata(
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    global ACTIVE_GROQ_MODEL
+    ACTIVE_GROQ_MODEL = discover_active_groq_model(groq_api_key)
     llm_router.refresh_providers()
     _, has_gmaps_auth = _load_gmaps_cookies()
     logger.info(
@@ -586,6 +588,14 @@ async def process_street_intelligence(request: UserPromptRequest):
         unit_price = float(pricing_payload.get("price", 0.0))
         sector_breakdown = pricing_payload.get("sector_breakdown", [])
 
+        temp_mob = temporal_payload.get("mobile_device_telemetry", {})
+        temporal_gmaps_dwell = (
+            temp_mob.get("observed_dwell_minutes")
+            or temp_mob.get("gmaps_dwell_minutes")
+            or temp_mob.get("dwell_minutes")
+            or temporal_payload.get("observed_dwell_minutes")
+        )
+
         # Step 4: Mobility, Public Sensors & Empirical Dwell Conversion Triangulation (with real venue_hint & city_hint)
         crowd_payload = await crowd_engine.get_live_cluster_busyness(
             lat_val,
@@ -594,14 +604,14 @@ async def process_street_intelligence(request: UserPromptRequest):
             active_networks,
             venue_hint=target_loc,
             city_hint=city_name_str,
+            observed_dwell_minutes=temporal_gmaps_dwell,
+            skip_browser_fallback=bool(temp_mob.get("gmaps_browser_attempted", False)),
         )
         raw_crowd = crowd_payload.get("raw_physical_telemetry", {})
         active_mpos_hardware = int(raw_crowd.get("active_mpos_terminals", 0))
         rf_devices = int(raw_crowd.get("rf_devices_detected", 0))
         dwell_mins = float(raw_crowd.get("device_dwell_time_minutes", 0.0))
         foot_kmh = float(raw_crowd.get("foot_velocity_kmh", 0.0))
-
-        temp_mob = temporal_payload.get("mobile_device_telemetry", {})
         temp_density = int(temp_mob.get("live_device_density_index", 0) or 0)
         planet_phys = temporal_payload.get("planetary_physics", {})
         is_day = bool(planet_phys.get("is_day", True))

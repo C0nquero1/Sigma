@@ -702,7 +702,7 @@ class DynamicCardOrchestrator:
                 "data_breakdown": {
                     "live_sensor_modulator": metrics_payload.get("live_sensor_modulator", 1.0),
                     "event_pulse_multiplier": social_mult,
-                    "news_articles_14d": temp_mob.get("news_articles_indexed", 0),
+                    "local_news_signals_14d": temp_mob.get("news_articles_indexed", 0),
                     "social_posts_14d": temp_mob.get("recent_social_posts_14d", 0),
                     "congestion_ratio": cong_ratio,
                     "parallel_fx_spread_pct": fx_spread,
@@ -1226,7 +1226,8 @@ class DynamicCardOrchestrator:
             "for EVERY single card (all 6). STRICT RULES:\n"
             "1. Only reference numbers that appear inside that specific card's `data_breakdown`.\n"
             "2. Never invent statistics, never repeat Card 1's summary on other cards, and if `is_open_now` is false, state clearly the market is currently closed.\n"
-            "3. Directly tie each card's explanation back to the user's prompt.\n\n"
+            "3. Directly tie each card's explanation back to the user's prompt.\n"
+            "4. Never use the word 'article' or 'articles' — always refer to them as 'news' or 'socials'.\n\n"
             f"Cards JSON:\n{json.dumps(compact_cards, ensure_ascii=False)}\n\n"
             "Return strictly valid JSON in this exact format:\n"
             '{"syntheses": {"<card_id>": "2-3 sentence analysis...", ...}}'
@@ -1238,7 +1239,10 @@ class DynamicCardOrchestrator:
         for c in cards:
             cid = c["card_id"]
             if isinstance(syn_map, dict) and isinstance(syn_map.get(cid), str) and len(syn_map[cid].strip()) >= 25:
-                c["ai_synthesis"] = syn_map[cid].strip()
+                cleaned_syn = re.sub(r"\bnews\s+articles\b", "news signals", syn_map[cid].strip(), flags=re.IGNORECASE)
+                cleaned_syn = re.sub(r"\barticles\b", "news signals", cleaned_syn, flags=re.IGNORECASE)
+                cleaned_syn = re.sub(r"\barticle\b", "news signal", cleaned_syn, flags=re.IGNORECASE)
+                c["ai_synthesis"] = cleaned_syn
                 c["synthesis_source"] = "LLM_GROUNDED"
             else:
                 c["synthesis_source"] = "DETERMINISTIC_GROUNDED"

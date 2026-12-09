@@ -28,6 +28,8 @@ class LiveCrowdPatternEngine:
         discovered_networks: List[str],
         venue_hint: Optional[str] = None,
         city_hint: Optional[str] = None,
+        observed_dwell_minutes: Optional[float] = None,
+        skip_browser_fallback: bool = False,
     ) -> Dict[str, Any]:
         logger.info(f"Fusing live empirical telemetry sensors for coordinate {lat},{lon} ({venue_hint or city_hint or 'coord'})...")
 
@@ -35,7 +37,14 @@ class LiveCrowdPatternEngine:
             lat, lon, cell_id=cell_id, venue_hint=venue_hint, city_hint=city_hint
         )
         conversion_task = self.conversion.calculate_physical_conversion(
-            lat, lon, cell_id, discovered_networks, venue_hint=venue_hint, city_hint=city_hint
+            lat,
+            lon,
+            cell_id,
+            discovered_networks,
+            venue_hint=venue_hint,
+            city_hint=city_hint,
+            observed_dwell_minutes=observed_dwell_minutes,
+            skip_browser_fallback=skip_browser_fallback,
         )
 
         results = await asyncio.gather(mobility_task, conversion_task, return_exceptions=True)

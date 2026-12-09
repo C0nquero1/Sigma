@@ -50,7 +50,7 @@ export default function App() {
   };
 
   return (
-    <div style={{ width: '100vw', height: '100vh', overflow: 'hidden', background: '#000' }}>
+    <div className="sigma-app-root" style={{ width: '100vw', height: '100vh', overflow: 'hidden', background: '#000' }}>
       
       {/* 1. The Operated Website */}
       {currentPage === 'landing' && <Website onNavigate={handleNavigate} />}
@@ -80,7 +80,14 @@ export default function App() {
           )}
         </div>
       )}
-      
+
+      <style>{`
+        @media (max-width: 768px) {
+          .sigma-app-root {
+            height: 100dvh !important;
+          }
+        }
+      `}</style>
     </div>
   );
 }

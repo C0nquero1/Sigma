@@ -34,7 +34,7 @@ class SpatialResolver:
         return f"89{digest[2:]}"
 
     def _reverse_lookup_kdtree_sync(self, lat: float, lon: float) -> Dict[str, str]:
-        results = rg.search((lat, lon), verbose=False)
+        results = rg.search((lat, lon), mode=1, verbose=False)
         if results:
             top = results[0]
             return {

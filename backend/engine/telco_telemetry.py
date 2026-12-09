@@ -218,7 +218,11 @@ class TripartiteGlobalGateway:
             }
             headers = {"Authorization": f"Basic {self.wigle_api_token}", "Accept": "application/json"}
             try:
-                async with httpx.AsyncClient(timeout=4.5, headers=headers) as client:
+                async with httpx.AsyncClient(
+                    transport=httpx.AsyncHTTPTransport(local_address="0.0.0.0"),
+                    timeout=httpx.Timeout(2.5, connect=2.0),
+                    headers=headers,
+                ) as client:
                     res = await client.get("https://api.wigle.net/api/v2/network/search", params=params)
                     if res.status_code in (401, 402, 429):
                         LiveInfrastructureEngine._wigle_exhausted = True
@@ -255,7 +259,7 @@ class TripartiteGlobalGateway:
                     f'?cb wdt:P856 ?website . '
                     f'}} LIMIT 3'
                 )
-                async with httpx.AsyncClient(timeout=4.5) as client:
+                async with httpx.AsyncClient(timeout=2.0) as client:
                     r_wd = await client.get(
                         "https://query.wikidata.org/sparql",
                         params={"query": sparql, "format": "json"},
@@ -280,32 +284,53 @@ class TripartiteGlobalGateway:
     async def _measure_sovereign_switch_latency(
         self, country_code: str, country_name: str, local_domains: Optional[List[str]] = None
     ) -> Tuple[float, str]:
-        candidates = await self._discover_sovereign_candidates(country_code, country_name, local_domains)
+        try:
+            candidates = await asyncio.wait_for(
+                self._discover_sovereign_candidates(country_code, country_name, local_domains),
+                timeout=2.2,
+            )
+        except Exception:
+            cc_lower = (country_code or "").strip().lower()
+            candidates = [f"https://www.google.{cc_lower}"] if len(cc_lower) == 2 else []
+            candidates.append("https://www.bis.org")
 
+        hosts: List[str] = []
         for raw_target in candidates:
             target_url = raw_target if raw_target.startswith(("http://", "https://")) else f"https://{raw_target.lstrip('/')}"
-            parsed = urlparse(target_url)
-            host = (parsed.hostname or raw_target).strip().strip("/")
-            if not host:
-                continue
+            host = (urlparse(target_url).hostname or raw_target).strip().strip("/")
+            if host and host not in hosts:
+                hosts.append(host)
+            if len(hosts) >= 3:
+                break
 
-            for try_port in (443, 80):
-                try:
-                    start_time = time.perf_counter()
-                    reader, writer = await asyncio.wait_for(asyncio.open_connection(host, try_port), timeout=3.5)
-                    latency_ms = (time.perf_counter() - start_time) * 1000.0
-                    writer.close()
-                    try:
-                        await writer.wait_closed()
-                    except Exception:
-                        pass
-                    endpoint_label = f"{host}:{try_port}"
-                    logger.info(f"🏛️ Financial Switch Locked & Pinged ({endpoint_label}): {latency_ms:.2f}ms")
-                    return round(latency_ms, 2), endpoint_label
-                except Exception:
-                    pass
+        async def _tcp_probe(host: str, port: int = 443) -> Tuple[float, str]:
+            start_time = time.perf_counter()
+            reader, writer = await asyncio.wait_for(asyncio.open_connection(host, port), timeout=2.5)
+            latency_ms = (time.perf_counter() - start_time) * 1000.0
+            writer.close()
+            try:
+                await writer.wait_closed()
+            except Exception:
+                pass
+            return round(latency_ms, 2), f"{host}:{port}"
 
-        raise RuntimeError(f"CRITICAL: All financial switches for {country_code} unreachable. Halting.")
+        tasks = [asyncio.create_task(_tcp_probe(h, 443)) for h in hosts]
+        if tasks:
+            try:
+                done, pending = await asyncio.wait(tasks, timeout=3.5, return_when=asyncio.FIRST_COMPLETED)
+                for p in pending:
+                    p.cancel()
+                for t in done:
+                    if not t.cancelled() and t.exception() is None:
+                        latency_ms, endpoint_label = t.result()
+                        logger.info(f"🏛️ Financial Switch Locked & Pinged ({endpoint_label}): {latency_ms:.2f}ms")
+                        return latency_ms, endpoint_label
+            except Exception:
+                for t in tasks:
+                    t.cancel()
+
+        logger.warning(f"⚠️ Financial switches for {country_code} timed out (>3.5s); continuing with nominal fallback.")
+        return 0.0, "SWITCH_TIMEOUT_FALLBACK"
 
     async def calculate_digital_liquidity_index(
         self,

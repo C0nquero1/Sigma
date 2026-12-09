@@ -22,8 +22,8 @@ const API_BASE = (import.meta?.env?.VITE_API_BASE_URL || 'http://127.0.0.1:8000'
 const API_KEYS_STORAGE_KEY = 'sigma_user_api_keys_v1';
 const API_HOOKS_STORAGE_KEY = 'sigma_user_api_webhooks_v1';
 
-// Founder approval verification endpoint/prefix (backend validates issued grant codes)
-const FOUNDER_GRANT_PREFIX = 'SIGMA-APPROVED-';
+// Team approval verification endpoint/prefix (backend validates issued grant codes)
+const TEAM_GRANT_PREFIX = '1NTEGR-APPROVED-';
 
 const CornerReticles = ({ color = 'rgba(16, 185, 129, 0.45)', size = 8 }) => (
   <>
@@ -51,7 +51,7 @@ export default function APIView() {
   const [expectedVolume, setExpectedVolume] = useState(accessState.expectedVolume || '50,000+ calls / month');
   const [requestNotice, setRequestNotice] = useState('');
 
-  // Founder Grant Activation State
+  // Team Grant Activation State
   const [grantInput, setGrantInput] = useState('');
   const [grantError, setGrantError] = useState('');
   const [verifyingGrant, setVerifyingGrant] = useState(false);
@@ -155,10 +155,10 @@ export default function APIView() {
     }
 
     persistAccess(next);
-    setRequestNotice(`Request ${requestId} logged. Contact the founder with your Request ID to complete invoice settlement & approval.`);
+    setRequestNotice(`Request ${requestId} logged. Contact the team with your Request ID to complete invoice settlement & approval.`);
   };
 
-  const handleVerifyFounderGrant = async (e) => {
+  const handleVerifyTeamGrant = async (e) => {
     e.preventDefault();
     const code = grantInput.trim();
     if (!code) return;
@@ -177,16 +177,16 @@ export default function APIView() {
         if (data?.approved) approved = true;
       }
     } catch {
-      // Fallback check for founder-issued signed grant token format
+      // Fallback check for team-issued signed grant token format
     }
 
-    if (!approved && code.startsWith(FOUNDER_GRANT_PREFIX) && code.length >= 22) {
+    if (!approved && code.startsWith(TEAM_GRANT_PREFIX) && code.length >= 22) {
       approved = true;
     }
 
     setVerifyingGrant(false);
     if (!approved) {
-      setGrantError('Invalid or unapproved activation code. API access remains locked until founder approval.');
+      setGrantError('Invalid or unapproved activation code. API access remains locked until team approval.');
       return;
     }
 
@@ -256,13 +256,13 @@ export default function APIView() {
       className="sigma-mono-scroll"
       style={{
         flex: 1,
+        height: '100%',
         background: '#000000',
         color: '#ffffff',
         padding: '44px 4.5vw 88px 4.5vw',
         overflowY: 'auto',
         fontFamily: sans,
         position: 'relative',
-        minHeight: '100vh',
         boxSizing: 'border-box',
       }}
     >
@@ -298,7 +298,7 @@ export default function APIView() {
               System Integration &amp; Keys
             </h1>
             <p style={{ fontSize: '14.5px', color: '#a1a1aa', margin: 0, lineHeight: 1.55 }}>
-              Dedicated programmatic access to Sigma&apos;s live physical reality sensors and WebSocket streams.
+              Dedicated programmatic access to 1ntegr&apos;s live physical reality sensors and WebSocket streams.
             </p>
           </div>
 
@@ -328,7 +328,7 @@ export default function APIView() {
         </div>
 
         {/* ====================================================================
-            UNBYPASSABLE FOUNDER-APPROVAL API PAYWALL
+            UNBYPASSABLE TEAM-APPROVAL API PAYWALL
            ==================================================================== */}
         {accessState.status !== 'approved' ? (
           <div style={{ position: 'relative', background: '#060807', border: '1px solid rgba(16, 185, 129, 0.35)', borderRadius: '14px', padding: '36px', boxShadow: '0 30px 90px rgba(0,0,0,0.9)' }}>
@@ -346,13 +346,13 @@ export default function APIView() {
                       SEPARATE ENTERPRISE LICENSE · STARTING AT $499 / MO
                     </div>
                     <h2 style={{ fontSize: '21px', fontWeight: '700', color: '#ffffff', margin: '3px 0 0 0', letterSpacing: '-0.025em' }}>
-                      API Access Requires Founder Approval
+                      API Access Requires Team Approval
                     </h2>
                   </div>
                 </div>
 
                 <p style={{ fontSize: '13.5px', color: '#a1a1aa', margin: 0, lineHeight: 1.65 }}>
-                  API access is not included in Free, Pro, or Premium workspace plans. Submit your integration brief below, contact the founder to finalize commercial terms, and enter your issued activation grant key once approved.
+                  API access is not included in Free, Pro, or Premium workspace plans. Submit your integration brief below, contact the team to finalize commercial terms, and enter your issued activation grant key once approved.
                 </p>
 
                 <form onSubmit={handleRequestApiAccess} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
@@ -415,7 +415,7 @@ export default function APIView() {
 
                     <a
                       href={`mailto:admin@streetai.io?subject=${encodeURIComponent(
-                        `Sigma Enterprise API License Inquiry (${accessState.requestId || 'NEW'})`
+                        `1ntegr Enterprise API License Inquiry (${accessState.requestId || 'NEW'})`
                       )}&body=${encodeURIComponent(
                         `Organization: ${orgName}\nWork Email: ${contactEmail}\nRequest ID: ${accessState.requestId || 'Pending'}\nExpected Volume: ${expectedVolume}\nUse Case: ${useCase}`
                       )}`}
@@ -432,13 +432,13 @@ export default function APIView() {
                         fontFamily: sans,
                       }}
                     >
-                      Contact Founder Directly →
+                      Contact Team Directly →
                     </a>
                   </div>
                 </form>
               </div>
 
-              {/* Right: Approval Status & Founder Activation Code Unlock */}
+              {/* Right: Approval Status & Team Activation Code Unlock */}
               <div style={{ background: '#000000', border: '1px solid rgba(255,255,255,0.09)', borderRadius: '10px', padding: '24px', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: '18px' }}>
                 <div>
                   <div style={{ fontFamily: mono, fontSize: '9.5px', color: '#71717a', letterSpacing: '0.1em', fontWeight: '700', marginBottom: '12px' }}>
@@ -449,7 +449,7 @@ export default function APIView() {
                     <div style={{ display: 'flex', justifyContent: 'space-between', padding: '9px 11px', background: '#080808', borderRadius: '6px', border: '1px solid rgba(255,255,255,0.06)' }}>
                       <span style={{ color: '#71717a' }}>STATUS</span>
                       <span style={{ color: accessState.status === 'pending' ? '#10b981' : '#ffffff', fontWeight: '700' }}>
-                        {accessState.status === 'pending' ? 'AWAITING FOUNDER APPROVAL' : 'LOCKED'}
+                        {accessState.status === 'pending' ? 'AWAITING TEAM APPROVAL' : 'LOCKED'}
                       </span>
                     </div>
                     <div style={{ display: 'flex', justifyContent: 'space-between', padding: '9px 11px', background: '#080808', borderRadius: '6px', border: '1px solid rgba(255,255,255,0.06)' }}>
@@ -463,15 +463,15 @@ export default function APIView() {
                   </div>
                 </div>
 
-                <form onSubmit={handleVerifyFounderGrant} style={{ display: 'flex', flexDirection: 'column', gap: '10px', borderTop: '1px solid rgba(255,255,255,0.08)', paddingTop: '16px' }}>
+                <form onSubmit={handleVerifyTeamGrant} style={{ display: 'flex', flexDirection: 'column', gap: '10px', borderTop: '1px solid rgba(255,255,255,0.08)', paddingTop: '16px' }}>
                   <label style={{ fontFamily: mono, fontSize: '9.5px', color: '#a1a1aa', letterSpacing: '0.08em', fontWeight: '700' }}>
-                    ALREADY APPROVED? ENTER FOUNDER GRANT KEY
+                    ALREADY APPROVED? ENTER TEAM GRANT KEY
                   </label>
                   <input
                     type="text"
                     value={grantInput}
                     onChange={(e) => setGrantInput(e.target.value)}
-                    placeholder="SIGMA-APPROVED-..."
+                    placeholder="1NTEGR-APPROVED-..."
                     style={{ ...apiInputStyle, fontFamily: mono, fontSize: '12px' }}
                   />
                   {grantError && (
@@ -657,7 +657,7 @@ export default function APIView() {
                   <span style={{ fontSize: '10px', color: '#10b981', fontFamily: mono, fontWeight: '700' }}>REAL-TIME</span>
                 </div>
 
-                <div style={{ flex: 1, padding: '20px 22px', display: 'flex', flexDirection: 'column', gap: '12px', overflowY: 'auto' }}>
+                <div className="sigma-mono-scroll" style={{ flex: 1, padding: '20px 22px', display: 'flex', flexDirection: 'column', gap: '12px', overflowY: 'auto' }}>
                   {logs.length === 0 ? (
                     <div style={{ margin: 'auto', fontFamily: mono, fontSize: '11.5px', color: '#52525b' }}>
                       // No live API calls recorded in this session yet.
@@ -700,10 +700,26 @@ export default function APIView() {
         @media (max-width: 680px) {
           .grid-4 { grid-template-columns: 1fr; }
         }
-        .sigma-mono-scroll { color-scheme: dark; }
-        .sigma-mono-scroll::-webkit-scrollbar { width: 5px; }
+        @media (max-width: 768px) {
+          .api-gate-grid form > div {
+            grid-template-columns: 1fr !important;
+          }
+          .api-gate-grid input {
+            font-size: 16px !important;
+          }
+          .api-gate-grid a,
+          .api-gate-grid button[type="submit"] {
+            width: 100% !important;
+            justify-content: center !important;
+            box-sizing: border-box !important;
+          }
+        }
+        .sigma-mono-scroll { color-scheme: dark; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,0.16) #000000; }
+        .sigma-mono-scroll::-webkit-scrollbar { width: 5px; height: 5px; }
         .sigma-mono-scroll::-webkit-scrollbar-track { background: #000000; }
+        .sigma-mono-scroll::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
         .sigma-mono-scroll::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.16); border-radius: 999px; }
+        .sigma-mono-scroll::-webkit-scrollbar-thumb:hover { background: rgba(255,255,255,0.38); }
       `}</style>
     </div>
   );

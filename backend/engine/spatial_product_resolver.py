@@ -99,8 +99,16 @@ class SpatialProductResolver:
                 poi_evidence.append(f"{wg_title} [Wikimedia Landmark {wg.get('dist_m')}m]")
 
         clean_req = (requested_commodity or "general_merchandise").replace("_", " ").strip()
-        is_ecosystem = clean_req.lower() in (
-            "general merchandise", "general", "all", "all sectors", "everything", "market", "cashflow"
+        req_low = clean_req.lower()
+        is_ecosystem = (
+            req_low in (
+                "general merchandise", "general", "all", "all sectors", "everything", "market", "cashflow"
+            )
+            or any(
+                cue in req_low
+                for cue in ("ecosystem", "retail & consumer", "consumer goods", "street market", " goods hub", " market hub")
+            )
+            or (bool(effective_target) and effective_target.lower() in req_low and len(req_low.split()) >= 2)
         )
 
         sorted_empirical_types = sorted(type_gravity.items(), key=lambda x: x[1], reverse=True)

@@ -1548,7 +1548,7 @@ const LivingCitationDrawer = ({
     apa: formats.apa || citation?.apa || verifyUrl,
     mla: formats.mla || citation?.mla || verifyUrl,
     bibtex: formats.bibtex || citation?.bibtex || verifyUrl,
-    svg: svgEmbedUrl ? `<img src="${svgEmbedUrl}" alt="Sigma Living Citation ${refId}" />` : '',
+    svg: svgEmbedUrl ? `<img src="${svgEmbedUrl}" alt="1ntegr Living Citation ${refId}" />` : '',
   };
 
   const activeText = formatMap[formatTab] || verifyUrl || 'Generating immutable citation...';
@@ -1869,7 +1869,7 @@ export default function DataOverviewTab({ scanData, searchQuery, contextHub, act
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          prompt: searchQuery || contextHub || 'Sigma Corridor Scan',
+          prompt: searchQuery || contextHub || '1ntegr Corridor Scan',
           scan_payload: scanData || {},
           card_id: cardId,
           base_url: window.location.origin,
@@ -2129,6 +2129,17 @@ export default function DataOverviewTab({ scanData, searchQuery, contextHub, act
         .sigma-panel-scroll::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
         .sigma-panel-scroll::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.14); border-radius: 999px; }
         .sigma-panel-scroll::-webkit-scrollbar-thumb:hover { background: rgba(16,185,129,0.55); }
+
+        @media (max-width: 768px) {
+          .sigma-panel-scroll {
+            padding: 10px 12px 24px 12px !important;
+          }
+        }
+        @media (max-width: 480px) {
+          .dot-deep-grid {
+            grid-template-columns: repeat(2, 1fr) !important;
+          }
+        }
       `}</style>
     </div>
   );

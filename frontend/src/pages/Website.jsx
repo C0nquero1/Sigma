@@ -1,17 +1,12 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { ArrowRight, Menu, X, ChevronDown, Check, CornerDownLeft } from 'lucide-react';
+import BrandMark from '../components/BrandMark';
 
 const sans = "'Inter', 'SF Pro Display', -apple-system, BlinkMacSystemFont, sans-serif";
 const mono = "'JetBrains Mono', 'Geist Mono', ui-monospace, SFMono-Regular, monospace";
 
 /* --- Sleek Custom Modernist Architectural SVG Icons --- */
-const SigmaMark = ({ size = 18 }) => (
-  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
-    <path d="M4 5H20L12.5 12L20 19H4" stroke="currentColor" strokeWidth="2.1" strokeLinecap="square" strokeLinejoin="miter" />
-    <rect x="3" y="4" width="2" height="2" fill="#10b981" />
-    <rect x="19" y="18" width="2" height="2" fill="#10b981" />
-  </svg>
-);
+const SigmaMark = ({ size = 18 }) => <BrandMark size={size} />;
 
 const IconSensorGrid = ({ size = 22 }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -140,11 +135,11 @@ const SENSOR_COLUMNS = [
 
 const faqTagStyle = {
   fontFamily: mono,
-  fontSize: '12px',
+  fontSize: '10.5px',
   color: '#e4e4e7',
   background: 'rgba(255,255,255,0.06)',
   border: '1px solid rgba(255,255,255,0.1)',
-  padding: '1px 6px',
+  padding: '1px 5px',
   borderRadius: '4px',
 };
 
@@ -154,7 +149,7 @@ const FAQS = [
     q: 'Do you have people physically counting shoppers on every street?',
     a: (
       <>
-        No—and no company could scale globally if it did. Just like Waze measures traffic without standing on every highway and Zillow values homes without entering every living room, Sigma triangulates{' '}
+        No—and no company could scale globally if it did. Just like Waze measures traffic without standing on every highway and Zillow values homes without entering every living room, 1ntegr triangulates{' '}
         <strong style={{ color: '#ffffff', fontWeight: '600' }}>real-time digital exhaust emitted by physical reality</strong>: live traffic flow and queue sensors, public street cameras, live OTC currency orderbooks, local retail price listings, scanned receipt ledgers, bank/ATM gateway geometry, weather radar, and local clocks.
       </>
     ),
@@ -163,7 +158,7 @@ const FAQS = [
     q: 'How accurate are the numbers really?',
     a: (
       <>
-        Accuracy depends on sensor density—which is why Sigma never hides behind a single mysterious score. Every metric displays its exact{' '}
+        Accuracy depends on sensor density—which is why 1ntegr never hides behind a single mysterious score. Every metric displays its exact{' '}
         <strong style={{ color: '#ffffff', fontWeight: '600' }}>Provenance Tag</strong> (<span style={faqTagStyle}>Live Sensor</span>,{' '}
         <span style={faqTagStyle}>Corpus Benchmark</span>, or <span style={faqTagStyle}>Sensor Modeled</span>) and its{' '}
         <strong style={{ color: '#ffffff', fontWeight: '600' }}>P25–P75 empirical range</strong>. Direct sensor feeds (FX, street speed, weather, clearing prices) reflect real-time ground conditions; modeled footfall on small undocumented streets represents a physically grounded range built from mapped storefronts, transit, crossings, and congestion.
@@ -174,23 +169,23 @@ const FAQS = [
     q: 'Why did a market show 0 live visitors when I checked it?',
     a: (
       <>
-        Because it is physically closed right now in its local timezone. Unlike static tools that display the same averages at 3:00 AM and 2:00 PM, Sigma locks to the exact legal clock of the street—showing{' '}
+        Because it is physically closed right now in its local timezone. Unlike static tools that display the same averages at 3:00 AM and 2:00 PM, 1ntegr locks to the exact legal clock of the street—showing{' '}
         <span style={faqTagStyle}>0</span> live activity after hours while keeping the daytime trading benchmark separate for planning.
       </>
     ),
   },
   {
-    q: 'Why use Sigma instead of ChatGPT, Google, or a Statista report?',
+    q: 'Why use 1ntegr instead of ChatGPT, Google, or a Statista report?',
     a: (
       <>
-        General AI models guess from stale training text, and market-research PDFs are often 1–3 years out of date. Sigma queries live physical sensors, real-time street FX orderbooks, and current local retail listings at the moment you ask—and shows you the exact{' '}
+        General AI models guess from stale training text, and market-research PDFs are often 1–3 years out of date. 1ntegr queries live physical sensors, real-time street FX orderbooks, and current local retail listings at the moment you ask—and shows you the exact{' '}
         <strong style={{ color: '#ffffff', fontWeight: '600' }}>Reality Delta</strong> between outdated static reports and what is happening on the street today.
       </>
     ),
   },
   {
     q: 'How should a business owner actually use this data?',
-    a: 'Treat Sigma as your live field scout before spending money: validate a new shop location before signing a lease, check your replacement-cost price floor every morning when FX moves, schedule staff and local ads around actual peak conversion windows, and route deliveries around live congestion and weather friction.',
+    a: 'Treat 1ntegr as your live field scout before spending money: validate a new shop location before signing a lease, check your replacement-cost price floor every morning when FX moves, schedule staff and local ads around actual peak conversion windows, and route deliveries around live congestion and weather friction.',
   },
 ];
 
@@ -202,7 +197,7 @@ const MatrixGrid = () => (
       top: 0,
       left: 0,
       right: 0,
-      height: '960px',
+      height: '760px',
       zIndex: 0,
       pointerEvents: 'none',
       display: 'flex',
@@ -324,7 +319,7 @@ export default function Website({ onNavigate }) {
     >
       <MatrixGrid />
 
-      {/* --- Navigation --- */}
+      {/* --- Navigation (Unchanged) --- */}
       <nav
         style={{
           position: 'fixed',
@@ -367,7 +362,7 @@ export default function Website({ onNavigate }) {
             >
               <SigmaMark size={16} />
             </div>
-            <span style={{ fontSize: '17px', fontWeight: '700', letterSpacing: '-0.03em' }}>Sigma</span>
+            <span style={{ fontSize: '17px', fontWeight: '700', letterSpacing: '-0.03em' }}>1ntegr</span>
             <span
               style={{
                 fontFamily: mono,
@@ -523,35 +518,35 @@ export default function Website({ onNavigate }) {
         style={{
           position: 'relative',
           zIndex: 1,
-          maxWidth: '1360px',
+          maxWidth: '1080px',
           margin: '0 auto',
-          padding: '148px 5vw 110px 5vw',
+          padding: '88px 5vw 52px 5vw',
         }}
       >
-        <div style={{ maxWidth: '860px', animation: 'fadeInUp 0.7s ease-out backwards' }}>
+        <div style={{ maxWidth: '640px', animation: 'fadeInUp 0.7s ease-out backwards' }}>
           {/* Live Telemetry Eyebrow */}
           <div
             style={{
               display: 'inline-flex',
               alignItems: 'center',
-              gap: '10px',
-              padding: '6px 12px',
+              gap: '8px',
+              padding: '4px 10px',
               borderRadius: '6px',
               border: '1px solid rgba(255,255,255,0.1)',
               background: 'rgba(10, 12, 11, 0.85)',
-              marginBottom: '32px',
+              marginBottom: '14px',
             }}
           >
             <span
               style={{
-                width: '7px',
-                height: '7px',
+                width: '6px',
+                height: '6px',
                 borderRadius: '50%',
                 background: '#10b981',
                 boxShadow: '0 0 10px rgba(16, 185, 129, 0.8)',
               }}
             />
-            <span style={{ fontFamily: mono, fontSize: '11px', color: '#d4d4d8', letterSpacing: '0.07em' }}>
+            <span style={{ fontFamily: mono, fontSize: '9.5px', color: '#d4d4d8', letterSpacing: '0.07em' }}>
               PHYSICAL REALITY ENGINE // LIVE STREET TELEMETRY
             </span>
           </div>
@@ -559,32 +554,32 @@ export default function Website({ onNavigate }) {
           {/* Reconstructed Pain-Point Headline */}
           <h1
             style={{
-              fontSize: 'clamp(40px, 5.6vw, 68px)',
+              fontSize: 'clamp(26px, 2.8vw, 38px)',
               fontWeight: '700',
-              lineHeight: '1.05',
-              letterSpacing: '-0.04em',
-              margin: '0 0 24px 0',
+              lineHeight: '1.12',
+              letterSpacing: '-0.035em',
+              margin: '0 0 12px 0',
               color: '#ffffff',
             }}
           >
             Stop basing your next move on word-of-mouth and yesterday&apos;s news.
-            <span style={{ display: 'block', color: '#a1a1aa', marginTop: '6px' }}>
+            <span style={{ display: 'block', color: '#a1a1aa', marginTop: '4px' }}>
               See live money moving on any street.
             </span>
           </h1>
 
           <p
             style={{
-              fontSize: 'clamp(16px, 1.8vw, 18.5px)',
+              fontSize: '13.5px',
               color: '#a1a1aa',
-              lineHeight: '1.65',
-              margin: '0 0 42px 0',
-              maxWidth: '680px',
+              lineHeight: '1.55',
+              margin: '0 0 22px 0',
+              maxWidth: '540px',
               fontWeight: '400',
             }}
           >
             Most commercial decisions still rely on second-hand recommendations, yesterday&apos;s articles,
-            or months-old research reports. Sigma reads live ground reality—showing active buyers,
+            or months-old research reports. 1ntegr reads live ground reality—showing active buyers,
             real clearing prices, and hourly cash velocity anywhere on earth.
           </p>
 
@@ -593,7 +588,7 @@ export default function Website({ onNavigate }) {
             onSubmit={handleHeroSubmit}
             onMouseEnter={() => setPromptHovered(true)}
             onMouseLeave={() => setPromptHovered(false)}
-            style={{ maxWidth: '760px', marginBottom: '26px' }}
+            style={{ maxWidth: '580px', marginBottom: '16px' }}
           >
             <div
               style={{
@@ -602,23 +597,23 @@ export default function Website({ onNavigate }) {
                 border: inputFocused
                   ? '1px solid rgba(16, 185, 129, 0.55)'
                   : '1px solid rgba(255, 255, 255, 0.14)',
-                borderRadius: '10px',
-                padding: '8px 8px 8px 18px',
+                borderRadius: '8px',
+                padding: '5px 5px 5px 13px',
                 display: 'flex',
                 alignItems: 'center',
-                gap: '12px',
+                gap: '9px',
                 boxShadow: inputFocused
-                  ? '0 0 0 1px rgba(16, 185, 129, 0.15), 0 24px 70px rgba(0,0,0,0.85)'
-                  : '0 24px 70px rgba(0,0,0,0.75)',
+                  ? '0 0 0 1px rgba(16, 185, 129, 0.15), 0 14px 40px rgba(0,0,0,0.85)'
+                  : '0 14px 40px rgba(0,0,0,0.75)',
                 transition: 'border-color 0.2s ease, box-shadow 0.2s ease',
               }}
             >
-              <CornerReticles color={inputFocused ? '#10b981' : 'rgba(16, 185, 129, 0.45)'} size={9} />
+              <CornerReticles color={inputFocused ? '#10b981' : 'rgba(16, 185, 129, 0.45)'} size={7} />
 
-              <span style={{ fontFamily: mono, fontSize: '13px', color: '#10b981', flexShrink: 0 }}>&gt;_</span>
+              <span style={{ fontFamily: mono, fontSize: '11.5px', color: '#10b981', flexShrink: 0 }}>&gt;_</span>
 
               {/* Input + Swiping Prompt Overlay */}
-              <div style={{ position: 'relative', flex: 1, minHeight: '42px', display: 'flex', alignItems: 'center' }}>
+              <div style={{ position: 'relative', flex: 1, minHeight: '32px', display: 'flex', alignItems: 'center' }}>
                 <input
                   ref={inputRef}
                   type="text"
@@ -626,15 +621,15 @@ export default function Website({ onNavigate }) {
                   onChange={(e) => setUserPrompt(e.target.value)}
                   onFocus={() => setInputFocused(true)}
                   onBlur={() => setInputFocused(false)}
-                  placeholder={inputFocused ? 'Ask Sigma about any street, corridor, or product...' : ''}
-                  aria-label="Ask Sigma a live commercial intelligence prompt"
+                  placeholder={inputFocused ? 'Ask 1ntegr about any street, corridor, or product...' : ''}
+                  aria-label="Ask 1ntegr a live commercial intelligence prompt"
                   style={{
                     width: '100%',
                     background: 'transparent',
                     border: 'none',
                     outline: 'none',
                     color: '#ffffff',
-                    fontSize: '15px',
+                    fontSize: '12.5px',
                     fontFamily: sans,
                     fontWeight: '450',
                     position: 'relative',
@@ -655,7 +650,7 @@ export default function Website({ onNavigate }) {
                   >
                     <span
                       style={{
-                        fontSize: '15px',
+                        fontSize: '12.5px',
                         color: '#d4d4d8',
                         whiteSpace: 'nowrap',
                         overflow: 'hidden',
@@ -677,20 +672,20 @@ export default function Website({ onNavigate }) {
                   background: '#ffffff',
                   color: '#000000',
                   border: 'none',
-                  padding: '12px 20px',
-                  borderRadius: '7px',
-                  fontSize: '13.5px',
+                  padding: '8px 14px',
+                  borderRadius: '6px',
+                  fontSize: '12px',
                   fontWeight: '700',
                   cursor: 'pointer',
                   display: 'flex',
                   alignItems: 'center',
-                  gap: '7px',
+                  gap: '6px',
                   flexShrink: 0,
                   transition: 'transform 0.18s ease',
                 }}
                 className="btn-scale"
               >
-                Run Scan <CornerDownLeft size={14} />
+                Run Scan <CornerDownLeft size={12} />
               </button>
             </div>
 
@@ -701,8 +696,8 @@ export default function Website({ onNavigate }) {
                 justifyContent: 'space-between',
                 alignItems: 'center',
                 flexWrap: 'wrap',
-                gap: '12px',
-                marginTop: '14px',
+                gap: '8px',
+                marginTop: '9px',
                 padding: '0 4px',
               }}
             >
@@ -710,7 +705,7 @@ export default function Website({ onNavigate }) {
                 style={{
                   display: 'flex',
                   alignItems: 'center',
-                  gap: '10px',
+                  gap: '8px',
                   transition: 'opacity 0.24s ease',
                   opacity: isSwiping ? 0.35 : 1,
                 }}
@@ -718,23 +713,23 @@ export default function Website({ onNavigate }) {
                 <span
                   style={{
                     fontFamily: mono,
-                    fontSize: '10.5px',
+                    fontSize: '9px',
                     fontWeight: '700',
                     color: '#10b981',
                     background: 'rgba(2, 44, 22, 0.7)',
                     border: '1px solid rgba(16, 185, 129, 0.35)',
-                    padding: '3px 9px',
+                    padding: '2px 7px',
                     borderRadius: '4px',
                     letterSpacing: '0.07em',
                   }}
                 >
                   [{activeExample.code}] {activeExample.category}
                 </span>
-                <span style={{ fontSize: '12.5px', color: '#71717a' }}>{activeExample.tag}</span>
+                <span style={{ fontSize: '11px', color: '#71717a' }}>{activeExample.tag}</span>
               </div>
 
               {/* Interactive Category Swipe Indicators */}
-              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
                 {HERO_PROMPTS.map((item, idx) => (
                   <button
                     key={item.category}
@@ -742,8 +737,8 @@ export default function Website({ onNavigate }) {
                     onClick={() => selectCategory(idx)}
                     title={item.category}
                     style={{
-                      width: idx === promptIndex ? '22px' : '6px',
-                      height: '6px',
+                      width: idx === promptIndex ? '16px' : '5px',
+                      height: '5px',
                       borderRadius: '100px',
                       border: 'none',
                       padding: 0,
@@ -758,39 +753,39 @@ export default function Website({ onNavigate }) {
           </form>
 
           {/* Secondary Action Strip */}
-          <div style={{ display: 'flex', gap: '16px', alignItems: 'center', flexWrap: 'wrap', paddingTop: '8px' }}>
+          <div style={{ display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap', paddingTop: '2px' }}>
             <button
               onClick={() => enterPlatform('signup')}
               style={{
                 background: 'rgba(2, 44, 22, 0.45)',
                 color: '#ecfdf5',
                 border: '1px solid rgba(16, 185, 129, 0.4)',
-                padding: '11px 22px',
+                padding: '8px 16px',
                 borderRadius: '100px',
-                fontSize: '13.5px',
+                fontSize: '12px',
                 fontWeight: '600',
                 cursor: 'pointer',
                 display: 'flex',
                 alignItems: 'center',
-                gap: '8px',
+                gap: '6px',
                 transition: 'all 0.2s',
               }}
               className="btn-scale"
             >
-              Launch Sigma Platform <ArrowRight size={14} />
+              Launch 1ntegr Platform <ArrowRight size={13} />
             </button>
             <a
               href="#sensors"
               style={{
                 color: '#a1a1aa',
                 textDecoration: 'none',
-                fontSize: '13.5px',
+                fontSize: '12px',
                 fontWeight: '500',
-                padding: '11px 8px',
+                padding: '8px 6px',
               }}
               className="nav-link-hover"
             >
-              See how Sigma verifies ground truth
+              See how 1ntegr verifies ground truth
             </a>
           </div>
         </div>
@@ -804,21 +799,21 @@ export default function Website({ onNavigate }) {
           zIndex: 1,
           background: '#030404',
           borderTop: '1px solid rgba(255,255,255,0.08)',
-          padding: '110px 5vw',
+          padding: '56px 5vw',
         }}
       >
-        <div style={{ maxWidth: '1240px', margin: '0 auto' }}>
-          <div style={{ maxWidth: '720px', marginBottom: '64px' }}>
-            <div style={{ fontFamily: mono, fontSize: '11px', color: '#10b981', letterSpacing: '0.1em', marginBottom: '16px' }}>
+        <div style={{ maxWidth: '1080px', margin: '0 auto' }}>
+          <div style={{ maxWidth: '580px', marginBottom: '28px' }}>
+            <div style={{ fontFamily: mono, fontSize: '9.5px', color: '#10b981', letterSpacing: '0.1em', marginBottom: '9px' }}>
               ■ WHY IT WORKS [01]
             </div>
             <h2
               style={{
-                fontSize: 'clamp(32px, 4vw, 46px)',
+                fontSize: 'clamp(22px, 2.2vw, 28px)',
                 fontWeight: '700',
-                letterSpacing: '-0.035em',
-                lineHeight: '1.1',
-                margin: '0 0 18px 0',
+                letterSpacing: '-0.03em',
+                lineHeight: '1.15',
+                margin: '0 0 10px 0',
                 color: '#ffffff',
               }}
             >
@@ -826,8 +821,8 @@ export default function Website({ onNavigate }) {
               <br />
               <span style={{ color: '#a1a1aa' }}>Everyone believes their own eyes.</span>
             </h2>
-            <p style={{ fontSize: '16px', color: '#a1a1aa', lineHeight: '1.65', margin: 0 }}>
-              Test Sigma on the street you already know best. It shows you live cash moving on the
+            <p style={{ fontSize: '13px', color: '#a1a1aa', lineHeight: '1.55', margin: 0 }}>
+              Test 1ntegr on the street you already know best. It shows you live cash moving on the
               ground, how many buyers are active right now, what transactions are actually clearing for, and
               whether demand is ramping, peaking, or draining.
             </p>
@@ -836,8 +831,8 @@ export default function Website({ onNavigate }) {
           <div
             style={{
               display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))',
-              gap: '20px',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))',
+              gap: '14px',
             }}
           >
             {[
@@ -867,12 +862,12 @@ export default function Website({ onNavigate }) {
               },
             ].map((item) => (
               <div key={item.num} className="architect-card">
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '22px' }}>
-                  <span style={{ fontFamily: mono, fontSize: '11px', color: '#71717a' }}>{item.num}</span>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+                  <span style={{ fontFamily: mono, fontSize: '9.5px', color: '#71717a' }}>{item.num}</span>
                   <span
                     style={{
                       fontFamily: mono,
-                      fontSize: '10px',
+                      fontSize: '8.5px',
                       color: '#10b981',
                       letterSpacing: '0.06em',
                     }}
@@ -880,17 +875,17 @@ export default function Website({ onNavigate }) {
                     {item.metric}
                   </span>
                 </div>
-                <h3 style={{ fontSize: '18px', fontWeight: '650', color: '#fff', margin: '0 0 10px 0', letterSpacing: '-0.02em' }}>
+                <h3 style={{ fontSize: '14.5px', fontWeight: '650', color: '#fff', margin: '0 0 6px 0', letterSpacing: '-0.02em' }}>
                   {item.title}
                 </h3>
-                <p style={{ fontSize: '14px', color: '#a1a1aa', lineHeight: '1.6', margin: 0 }}>{item.desc}</p>
+                <p style={{ fontSize: '12px', color: '#a1a1aa', lineHeight: '1.52', margin: 0 }}>{item.desc}</p>
               </div>
             ))}
           </div>
         </div>
       </section>
 
-      {/* --- SECTION 3: "How does Sigma know without standing there?" --- */}
+      {/* --- SECTION 3: "How does 1ntegr know without standing there?" --- */}
       <section
         id="sensors"
         style={{
@@ -898,37 +893,37 @@ export default function Website({ onNavigate }) {
           zIndex: 1,
           background: '#000000',
           borderTop: '1px solid rgba(255,255,255,0.08)',
-          padding: '110px 5vw',
+          padding: '56px 5vw',
         }}
       >
-        <div style={{ maxWidth: '1240px', margin: '0 auto' }}>
+        <div style={{ maxWidth: '1080px', margin: '0 auto' }}>
           <div
             style={{
               display: 'flex',
               justifyContent: 'space-between',
               alignItems: 'flex-end',
               flexWrap: 'wrap',
-              gap: '24px',
-              marginBottom: '64px',
+              gap: '18px',
+              marginBottom: '28px',
             }}
           >
-            <div style={{ maxWidth: '640px' }}>
-              <div style={{ fontFamily: mono, fontSize: '11px', color: '#10b981', letterSpacing: '0.1em', marginBottom: '16px' }}>
+            <div style={{ maxWidth: '470px' }}>
+              <div style={{ fontFamily: mono, fontSize: '9.5px', color: '#10b981', letterSpacing: '0.1em', marginBottom: '9px' }}>
                 ■ MULTI-SENSOR ARCHITECTURE [02]
               </div>
               <h2
                 style={{
-                  fontSize: 'clamp(32px, 4vw, 44px)',
+                  fontSize: 'clamp(22px, 2.2vw, 28px)',
                   fontWeight: '700',
-                  letterSpacing: '-0.035em',
-                  lineHeight: '1.1',
+                  letterSpacing: '-0.03em',
+                  lineHeight: '1.15',
                   margin: 0,
                 }}
               >
-                How does Sigma know without even standing there?
+                How does 1ntegr know without even standing there?
               </h2>
             </div>
-            <p style={{ fontSize: '14.5px', color: '#a1a1aa', maxWidth: '420px', lineHeight: '1.6', margin: 0 }}>
+            <p style={{ fontSize: '12.5px', color: '#a1a1aa', maxWidth: '360px', lineHeight: '1.52', margin: 0 }}>
               Every figure is triangulated live across independent physical, commercial, and spatial signal
               layers—never guessed from static training data.
             </p>
@@ -937,21 +932,21 @@ export default function Website({ onNavigate }) {
           <div
             style={{
               display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))',
-              gap: '24px',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))',
+              gap: '16px',
             }}
           >
             {SENSOR_COLUMNS.map((col) => {
               const IconComp = col.icon;
               return (
                 <div key={col.index} className="architect-card" style={{ position: 'relative' }}>
-                  <CornerReticles color="rgba(255,255,255,0.18)" size={8} />
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '24px' }}>
+                  <CornerReticles color="rgba(255,255,255,0.18)" size={6} />
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
                     <div
                       style={{
-                        width: '44px',
-                        height: '44px',
-                        borderRadius: '8px',
+                        width: '32px',
+                        height: '32px',
+                        borderRadius: '6px',
                         background: '#080b0a',
                         border: '1px solid rgba(255,255,255,0.12)',
                         display: 'flex',
@@ -960,29 +955,29 @@ export default function Website({ onNavigate }) {
                         color: '#ffffff',
                       }}
                     >
-                      <IconComp size={22} />
+                      <IconComp size={16} />
                     </div>
-                    <span style={{ fontFamily: mono, fontSize: '11px', color: '#71717a', letterSpacing: '0.08em' }}>
+                    <span style={{ fontFamily: mono, fontSize: '9.5px', color: '#71717a', letterSpacing: '0.08em' }}>
                       LAYER // {col.index}
                     </span>
                   </div>
 
-                  <h3 style={{ fontSize: '20px', fontWeight: '650', color: '#fff', margin: '0 0 10px 0', letterSpacing: '-0.02em' }}>
+                  <h3 style={{ fontSize: '15px', fontWeight: '650', color: '#fff', margin: '0 0 6px 0', letterSpacing: '-0.02em' }}>
                     {col.title}
                   </h3>
-                  <p style={{ fontSize: '14px', color: '#a1a1aa', lineHeight: '1.6', margin: '0 0 24px 0' }}>
+                  <p style={{ fontSize: '12px', color: '#a1a1aa', lineHeight: '1.5', margin: '0 0 12px 0' }}>
                     {col.summary}
                   </p>
 
                   <ul
                     style={{
                       listStyle: 'none',
-                      padding: '20px 0 0 0',
+                      padding: '12px 0 0 0',
                       margin: 0,
                       borderTop: '1px solid rgba(255,255,255,0.07)',
                       display: 'flex',
                       flexDirection: 'column',
-                      gap: '12px',
+                      gap: '7px',
                     }}
                   >
                     {col.signals.map((sig) => (
@@ -991,19 +986,19 @@ export default function Website({ onNavigate }) {
                         style={{
                           display: 'flex',
                           alignItems: 'flex-start',
-                          gap: '10px',
-                          fontSize: '13.5px',
+                          gap: '8px',
+                          fontSize: '11.5px',
                           color: '#d4d4d8',
-                          lineHeight: '1.45',
+                          lineHeight: '1.4',
                         }}
                       >
                         <span
                           style={{
-                            width: '5px',
-                            height: '5px',
+                            width: '4px',
+                            height: '4px',
                             borderRadius: '1px',
                             background: '#10b981',
-                            marginTop: '7px',
+                            marginTop: '5px',
                             flexShrink: 0,
                           }}
                         />
@@ -1024,45 +1019,45 @@ export default function Website({ onNavigate }) {
         style={{
           position: 'relative',
           zIndex: 1,
-          padding: '110px 5vw',
+          padding: '56px 5vw',
           background: '#030404',
           borderTop: '1px solid rgba(255,255,255,0.08)',
         }}
       >
         <div
           style={{
-            maxWidth: '1240px',
+            maxWidth: '1080px',
             margin: '0 auto',
             display: 'grid',
-            gridTemplateColumns: '1fr 1.15fr',
-            gap: '56px',
+            gridTemplateColumns: '1fr 1.08fr',
+            gap: '34px',
             alignItems: 'center',
           }}
           className="grid-split"
         >
           <div>
-            <div style={{ fontFamily: mono, fontSize: '11px', color: '#10b981', letterSpacing: '0.1em', marginBottom: '16px' }}>
+            <div style={{ fontFamily: mono, fontSize: '9.5px', color: '#10b981', letterSpacing: '0.1em', marginBottom: '9px' }}>
               ■ GENERATIVE INTELLIGENCE BRIEF [03]
             </div>
             <h2
               style={{
-                fontSize: 'clamp(30px, 3.8vw, 42px)',
+                fontSize: 'clamp(22px, 2.2vw, 28px)',
                 fontWeight: '700',
                 color: '#fff',
-                letterSpacing: '-0.035em',
-                margin: '0 0 20px 0',
-                lineHeight: '1.1',
+                letterSpacing: '-0.03em',
+                margin: '0 0 11px 0',
+                lineHeight: '1.15',
               }}
             >
               Six adaptive cards built live for every question.
             </h2>
-            <p style={{ fontSize: '15.5px', color: '#a1a1aa', lineHeight: '1.65', marginBottom: '30px' }}>
-              Sigma never forces every decision into the same static dashboard. Each prompt compiles a dynamic
+            <p style={{ fontSize: '13px', color: '#a1a1aa', lineHeight: '1.55', marginBottom: '18px' }}>
+              1ntegr never forces every decision into the same static dashboard. Each prompt compiles a dynamic
               6-card executive brief—surfacing Reality Deltas, executable commercial actions, and verifiable
               Living Citations you can drop directly into investor decks or board memos.
             </p>
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', marginBottom: '34px' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '9px', marginBottom: '20px' }}>
               {[
                 {
                   icon: IconDeltaVerify,
@@ -1081,22 +1076,22 @@ export default function Website({ onNavigate }) {
                     key={feat.title}
                     style={{
                       display: 'flex',
-                      gap: '14px',
+                      gap: '11px',
                       alignItems: 'flex-start',
-                      padding: '14px 16px',
+                      padding: '10px 12px',
                       background: '#070908',
                       border: '1px solid rgba(255,255,255,0.08)',
-                      borderRadius: '10px',
+                      borderRadius: '8px',
                     }}
                   >
-                    <div style={{ color: '#fff', paddingTop: '2px' }}>
-                      <FIcon size={19} />
+                    <div style={{ color: '#fff', paddingTop: '1px' }}>
+                      <FIcon size={15} />
                     </div>
                     <div>
-                      <div style={{ fontSize: '14.5px', fontWeight: '650', color: '#fff', marginBottom: '4px' }}>
+                      <div style={{ fontSize: '12.5px', fontWeight: '650', color: '#fff', marginBottom: '2px' }}>
                         {feat.title}
                       </div>
-                      <div style={{ fontSize: '13px', color: '#a1a1aa', lineHeight: '1.5' }}>{feat.text}</div>
+                      <div style={{ fontSize: '11.5px', color: '#a1a1aa', lineHeight: '1.45' }}>{feat.text}</div>
                     </div>
                   </div>
                 );
@@ -1109,33 +1104,33 @@ export default function Website({ onNavigate }) {
                 background: '#fff',
                 color: '#000',
                 border: 'none',
-                padding: '12px 24px',
+                padding: '8px 16px',
                 borderRadius: '100px',
-                fontSize: '14px',
+                fontSize: '12px',
                 fontWeight: '700',
                 cursor: 'pointer',
                 display: 'inline-flex',
                 alignItems: 'center',
-                gap: '8px',
+                gap: '6px',
               }}
               className="btn-scale"
             >
-              Open Live Workspace <ArrowRight size={15} />
+              Open Live Workspace <ArrowRight size={13} />
             </button>
           </div>
 
-          {/* Sleek Monochrome + Emerald Preview of Sigma's 6-Card Brief */}
+          {/* Sleek Monochrome + Emerald Preview of 1ntegr's 6-Card Brief */}
           <div
             style={{
               position: 'relative',
               background: '#050706',
-              borderRadius: '14px',
+              borderRadius: '11px',
               border: '1px solid rgba(255,255,255,0.12)',
-              padding: '24px',
-              boxShadow: '0 40px 100px rgba(0,0,0,0.85)',
+              padding: '16px',
+              boxShadow: '0 24px 64px rgba(0,0,0,0.85)',
             }}
           >
-            <CornerReticles color="rgba(16, 185, 129, 0.55)" size={11} />
+            <CornerReticles color="rgba(16, 185, 129, 0.55)" size={8} />
 
             {/* Preview Header */}
             <div
@@ -1143,27 +1138,27 @@ export default function Website({ onNavigate }) {
                 display: 'flex',
                 justifyContent: 'space-between',
                 alignItems: 'center',
-                paddingBottom: '16px',
-                marginBottom: '18px',
+                paddingBottom: '10px',
+                marginBottom: '11px',
                 borderBottom: '1px solid rgba(255,255,255,0.08)',
               }}
             >
               <div>
-                <div style={{ fontFamily: mono, fontSize: '10px', color: '#71717a', letterSpacing: '0.08em' }}>
+                <div style={{ fontFamily: mono, fontSize: '8.5px', color: '#71717a', letterSpacing: '0.08em' }}>
                   CORE_CASH_VELOCITY_BRIEF // H3: 893983B489B
                 </div>
-                <div style={{ fontSize: '15px', fontWeight: '650', color: '#fff', marginTop: '3px' }}>
+                <div style={{ fontSize: '13px', fontWeight: '650', color: '#fff', marginTop: '2px' }}>
                   Active Corridor Telemetry
                 </div>
               </div>
               <span
                 style={{
                   fontFamily: mono,
-                  fontSize: '10px',
+                  fontSize: '8.5px',
                   color: '#10b981',
                   background: 'rgba(2, 44, 22, 0.75)',
                   border: '1px solid rgba(16, 185, 129, 0.4)',
-                  padding: '4px 9px',
+                  padding: '3px 7px',
                   borderRadius: '4px',
                 }}
               >
@@ -1177,23 +1172,23 @@ export default function Website({ onNavigate }) {
                 display: 'flex',
                 justifyContent: 'space-between',
                 alignItems: 'center',
-                padding: '10px 14px',
-                borderRadius: '8px',
+                padding: '7px 10px',
+                borderRadius: '6px',
                 background: 'rgba(2, 44, 22, 0.35)',
                 border: '1px solid rgba(16, 185, 129, 0.28)',
-                marginBottom: '16px',
+                marginBottom: '10px',
               }}
             >
-              <span style={{ fontFamily: mono, fontSize: '11px', color: '#a7f3d0' }}>
+              <span style={{ fontFamily: mono, fontSize: '9.5px', color: '#a7f3d0' }}>
                 REALITY DELTA // STREET VS. BASELINE
               </span>
-              <span style={{ fontFamily: mono, fontSize: '12px', fontWeight: '700', color: '#10b981' }}>
+              <span style={{ fontFamily: mono, fontSize: '10.5px', fontWeight: '700', color: '#10b981' }}>
                 +38.4% VERIFIED
               </span>
             </div>
 
             {/* 4 Mini Cards Representing the Dynamic 6-Card Grid */}
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '16px' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '9px', marginBottom: '10px' }}>
               {[
                 { k: 'HOURLY CASH VELOCITY', v: '$184.2K', sub: 'Daily: $2.02M' },
                 { k: 'LIVE ACTIVE BUYERS', v: '1,420', sub: 'Dwell: 34m · 41% conv' },
@@ -1205,17 +1200,17 @@ export default function Website({ onNavigate }) {
                   style={{
                     background: '#090b0a',
                     border: '1px solid rgba(255,255,255,0.07)',
-                    borderRadius: '8px',
-                    padding: '14px',
+                    borderRadius: '7px',
+                    padding: '9px 11px',
                   }}
                 >
-                  <div style={{ fontFamily: mono, fontSize: '9.5px', color: '#71717a', letterSpacing: '0.06em' }}>
+                  <div style={{ fontFamily: mono, fontSize: '8px', color: '#71717a', letterSpacing: '0.06em' }}>
                     {cell.k}
                   </div>
-                  <div style={{ fontFamily: mono, fontSize: '20px', fontWeight: '700', color: '#fff', margin: '6px 0 3px' }}>
+                  <div style={{ fontFamily: mono, fontSize: '15px', fontWeight: '700', color: '#fff', margin: '3px 0 2px' }}>
                     {cell.v}
                   </div>
-                  <div style={{ fontSize: '11.5px', color: '#a1a1aa' }}>{cell.sub}</div>
+                  <div style={{ fontSize: '10.5px', color: '#a1a1aa' }}>{cell.sub}</div>
                 </div>
               ))}
             </div>
@@ -1226,10 +1221,10 @@ export default function Website({ onNavigate }) {
                 display: 'flex',
                 justifyContent: 'space-between',
                 alignItems: 'center',
-                paddingTop: '14px',
+                paddingTop: '9px',
                 borderTop: '1px solid rgba(255,255,255,0.07)',
                 fontFamily: mono,
-                fontSize: '10.5px',
+                fontSize: '9px',
                 color: '#71717a',
               }}
             >
@@ -1248,17 +1243,17 @@ export default function Website({ onNavigate }) {
           zIndex: 1,
           background: '#000000',
           borderTop: '1px solid rgba(255,255,255,0.08)',
-          padding: '110px 5vw',
+          padding: '56px 5vw',
         }}
       >
-        <div style={{ maxWidth: '960px', margin: '0 auto', textAlign: 'center' }}>
-          <div style={{ fontFamily: mono, fontSize: '11px', color: '#10b981', letterSpacing: '0.1em', marginBottom: '16px' }}>
+        <div style={{ maxWidth: '780px', margin: '0 auto', textAlign: 'center' }}>
+          <div style={{ fontFamily: mono, fontSize: '9.5px', color: '#10b981', letterSpacing: '0.1em', marginBottom: '9px' }}>
             ■ DEVELOPER INFRASTRUCTURE [04]
           </div>
-          <h2 style={{ fontSize: 'clamp(30px, 3.8vw, 42px)', fontWeight: '700', color: '#fff', letterSpacing: '-0.035em', margin: '0 0 18px 0' }}>
+          <h2 style={{ fontSize: 'clamp(22px, 2.2vw, 28px)', fontWeight: '700', color: '#fff', letterSpacing: '-0.03em', margin: '0 0 10px 0' }}>
             Pipe ground truth directly into your stack.
           </h2>
-          <p style={{ fontSize: '15.5px', color: '#a1a1aa', lineHeight: '1.65', maxWidth: '600px', margin: '0 auto 44px auto' }}>
+          <p style={{ fontSize: '13px', color: '#a1a1aa', lineHeight: '1.55', maxWidth: '500px', margin: '0 auto 24px auto' }}>
             Query live corridor cashflow, subscribe to WebSocket telemetry streams, or mint verifiable Living
             Citations through one clean REST contract.
           </p>
@@ -1268,18 +1263,18 @@ export default function Website({ onNavigate }) {
               position: 'relative',
               background: '#060807',
               border: '1px solid rgba(255,255,255,0.1)',
-              borderRadius: '12px',
-              padding: '28px 32px',
+              borderRadius: '9px',
+              padding: '18px 20px',
               fontFamily: mono,
-              fontSize: '13.5px',
-              lineHeight: '1.85',
+              fontSize: '11.5px',
+              lineHeight: '1.7',
               textAlign: 'left',
-              maxWidth: '720px',
+              maxWidth: '560px',
               margin: '0 auto',
             }}
           >
-            <CornerReticles color="rgba(16, 185, 129, 0.45)" size={8} />
-            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '18px', fontSize: '11px', color: '#71717a' }}>
+            <CornerReticles color="rgba(16, 185, 129, 0.45)" size={6} />
+            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '10px', fontSize: '9.5px', color: '#71717a' }}>
               <span>POST /api/v1/intelligence/scan</span>
               <span style={{ color: '#10b981' }}>200 TARGET_LOCKED</span>
             </div>
@@ -1287,11 +1282,11 @@ export default function Website({ onNavigate }) {
             <div style={{ color: '#e4e4e7' }}>
               <span style={{ color: '#10b981' }}>const</span> brief = <span style={{ color: '#10b981' }}>await</span> sigma.scan({'{'}
             </div>
-            <div style={{ color: '#d4d4d8', paddingLeft: '20px' }}>
+            <div style={{ color: '#d4d4d8', paddingLeft: '16px' }}>
               prompt: <span style={{ color: '#ffffff' }}>&quot;Live cash velocity on Nørrebrogade, Copenhagen&quot;</span>
             </div>
             <div style={{ color: '#e4e4e7' }}>{'});'}</div>
-            <div style={{ color: '#71717a', marginTop: '8px' }}>// Returns 6 adaptive cards, Reality Delta &amp; Living Citation hash</div>
+            <div style={{ color: '#71717a', marginTop: '5px' }}>// Returns 6 adaptive cards, Reality Delta &amp; Living Citation hash</div>
             <div style={{ color: '#e4e4e7' }}>
               console.log(brief.dynamic_cards, brief.reality_delta);
             </div>
@@ -1305,25 +1300,25 @@ export default function Website({ onNavigate }) {
         style={{
           position: 'relative',
           zIndex: 1,
-          padding: '110px 5vw',
+          padding: '56px 5vw',
           background: '#030404',
           borderTop: '1px solid rgba(255,255,255,0.08)',
         }}
       >
-        <div style={{ maxWidth: '820px', margin: '0 auto' }}>
-          <div style={{ textAlign: 'center', marginBottom: '56px' }}>
-            <div style={{ fontFamily: mono, fontSize: '11px', color: '#10b981', letterSpacing: '0.1em', marginBottom: '14px' }}>
+        <div style={{ maxWidth: '680px', margin: '0 auto' }}>
+          <div style={{ textAlign: 'center', marginBottom: '28px' }}>
+            <div style={{ fontFamily: mono, fontSize: '9.5px', color: '#10b981', letterSpacing: '0.1em', marginBottom: '8px' }}>
               ■ SUPPORT &amp; CLARITY [05]
             </div>
-            <h2 style={{ fontSize: 'clamp(30px, 3.8vw, 40px)', fontWeight: '700', color: '#fff', letterSpacing: '-0.035em', margin: '0 0 12px 0' }}>
+            <h2 style={{ fontSize: 'clamp(22px, 2.2vw, 27px)', fontWeight: '700', color: '#fff', letterSpacing: '-0.03em', margin: '0 0 6px 0' }}>
               Frequently Asked Questions
             </h2>
-            <p style={{ fontSize: '15px', color: '#a1a1aa', margin: 0 }}>
-              Straight answers on how Sigma captures and verifies physical reality.
+            <p style={{ fontSize: '12.5px', color: '#a1a1aa', margin: 0 }}>
+              Straight answers on how 1ntegr captures and verifies physical reality.
             </p>
           </div>
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '9px' }}>
             {FAQS.map((faq, i) => (
               <div
                 key={faq.q}
@@ -1331,17 +1326,17 @@ export default function Website({ onNavigate }) {
                 style={{
                   background: '#070908',
                   border: openFaq === i ? '1px solid rgba(16, 185, 129, 0.35)' : '1px solid rgba(255,255,255,0.08)',
-                  borderRadius: '10px',
-                  padding: '22px 24px',
+                  borderRadius: '8px',
+                  padding: '13px 16px',
                   cursor: 'pointer',
                   transition: 'all 0.25s ease',
                 }}
                 className="faq-block"
               >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '16px' }}>
-                  <h3 style={{ fontSize: '15.5px', fontWeight: '600', color: '#fff', margin: 0 }}>{faq.q}</h3>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px' }}>
+                  <h3 style={{ fontSize: '13px', fontWeight: '600', color: '#fff', margin: 0 }}>{faq.q}</h3>
                   <ChevronDown
-                    size={18}
+                    size={15}
                     color={openFaq === i ? '#10b981' : '#71717a'}
                     style={{
                       flexShrink: 0,
@@ -1353,12 +1348,12 @@ export default function Website({ onNavigate }) {
                 {openFaq === i && (
                   <div
                     style={{
-                      marginTop: '14px',
-                      paddingTop: '14px',
+                      marginTop: '9px',
+                      paddingTop: '9px',
                       borderTop: '1px solid rgba(255,255,255,0.06)',
-                      fontSize: '14.5px',
+                      fontSize: '12px',
                       color: '#a1a1aa',
-                      lineHeight: '1.65',
+                      lineHeight: '1.58',
                     }}
                   >
                     {faq.a}
@@ -1375,27 +1370,27 @@ export default function Website({ onNavigate }) {
         style={{
           borderTop: '1px solid rgba(255,255,255,0.08)',
           background: '#000000',
-          padding: '64px 5vw',
+          padding: '40px 5vw',
           position: 'relative',
           zIndex: 1,
         }}
       >
         <div
           style={{
-            maxWidth: '1360px',
+            maxWidth: '1080px',
             margin: '0 auto',
             display: 'flex',
             justifyContent: 'space-between',
             flexWrap: 'wrap',
-            gap: '48px',
+            gap: '32px',
           }}
         >
           <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '18px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '9px', marginBottom: '12px' }}>
               <div
                 style={{
-                  width: '26px',
-                  height: '26px',
+                  width: '24px',
+                  height: '24px',
                   border: '1px solid rgba(255,255,255,0.22)',
                   borderRadius: '6px',
                   display: 'flex',
@@ -1403,18 +1398,18 @@ export default function Website({ onNavigate }) {
                   alignItems: 'center',
                 }}
               >
-                <SigmaMark size={14} />
+                <SigmaMark size={13} />
               </div>
-              <span style={{ fontSize: '16px', fontWeight: '700', letterSpacing: '-0.03em' }}>Sigma</span>
+              <span style={{ fontSize: '15px', fontWeight: '700', letterSpacing: '-0.03em' }}>1ntegr</span>
             </div>
-            <p style={{ fontSize: '13.5px', color: '#71717a', maxWidth: '300px', lineHeight: '1.6', margin: 0 }}>
+            <p style={{ fontSize: '12px', color: '#71717a', maxWidth: '270px', lineHeight: '1.55', margin: 0 }}>
               Real-time physical commercial intelligence. Verified cash velocity, live buyers, and Living Citations.
             </p>
           </div>
 
-          <div style={{ display: 'flex', gap: '64px', flexWrap: 'wrap' }}>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-              <span style={{ fontFamily: mono, fontSize: '11px', color: '#fff', fontWeight: '700', letterSpacing: '0.08em' }}>
+          <div style={{ display: 'flex', gap: '44px', flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+              <span style={{ fontFamily: mono, fontSize: '9.5px', color: '#fff', fontWeight: '700', letterSpacing: '0.08em' }}>
                 PLATFORM
               </span>
               {['Workspace', 'Living Citations', 'API Keys', 'Status'].map((link) => (
@@ -1426,7 +1421,7 @@ export default function Website({ onNavigate }) {
                     border: 'none',
                     padding: 0,
                     textAlign: 'left',
-                    fontSize: '13.5px',
+                    fontSize: '12px',
                     color: '#a1a1aa',
                     cursor: 'pointer',
                   }}
@@ -1437,8 +1432,8 @@ export default function Website({ onNavigate }) {
               ))}
             </div>
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-              <span style={{ fontFamily: mono, fontSize: '11px', color: '#fff', fontWeight: '700', letterSpacing: '0.08em' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+              <span style={{ fontFamily: mono, fontSize: '9.5px', color: '#fff', fontWeight: '700', letterSpacing: '0.08em' }}>
                 RESOURCES
               </span>
               {[
@@ -1449,7 +1444,7 @@ export default function Website({ onNavigate }) {
                 <a
                   key={link.label}
                   href={link.href}
-                  style={{ fontSize: '13.5px', color: '#a1a1aa', textDecoration: 'none' }}
+                  style={{ fontSize: '12px', color: '#a1a1aa', textDecoration: 'none' }}
                   className="nav-link-hover"
                 >
                   {link.label}
@@ -1511,8 +1506,8 @@ export default function Website({ onNavigate }) {
         .btn-scale:hover { transform: translateY(-1px); }
 
         .architect-card {
-          padding: 28px;
-          border-radius: 10px;
+          padding: 18px 20px;
+          border-radius: 9px;
           background: #060807;
           border: 1px solid rgba(255,255,255,0.08);
           transition: border-color 0.25s ease, transform 0.25s ease;
@@ -1529,8 +1524,22 @@ export default function Website({ onNavigate }) {
           .grid-split { grid-template-columns: 1fr !important; }
         }
         @media (max-width: 768px) {
-          .desktop-nav { display: none !important; }
-          .mobile-nav-toggle { display: block; }
+          .sigma-scroll {
+            height: 100dvh !important;
+          }
+          .hero-prompt-input {
+            font-size: 16px !important;
+          }
+        }
+        @media (max-width: 520px) {
+          .hero-prompt-row {
+            flex-wrap: wrap !important;
+            padding: 10px 12px !important;
+          }
+          .hero-prompt-row button[type="submit"] {
+            width: 100% !important;
+            justify-content: center !important;
+          }
         }
       `}</style>
     </div>

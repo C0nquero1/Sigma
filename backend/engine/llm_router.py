@@ -26,7 +26,7 @@ def _ddgs_text_sync(query: str, max_results: int = 10, backend: str = "yahoo") -
             from duckduckgo_search import DDGS
 
         out: List[Dict[str, str]] = []
-        with DDGS(timeout=7) as ddgs:
+        with DDGS(timeout=4) as ddgs:
             rows = ddgs.text(query, max_results=max_results, backend=backend) or []
             for r in rows:
                 if isinstance(r, dict):
@@ -41,7 +41,7 @@ def _ddgs_text_sync(query: str, max_results: int = 10, backend: str = "yahoo") -
         return []
 
 
-def _ddgs_news_sync(query: str, max_results: int = 8, timelimit: str = "m", backend: str = "bing,yahoo") -> List[Dict[str, str]]:
+def _ddgs_news_sync(query: str, max_results: int = 8, timelimit: str = "m", backend: str = "yahoo") -> List[Dict[str, str]]:
     """Timeout-hardened DDGS news search."""
     try:
         try:
@@ -50,7 +50,7 @@ def _ddgs_news_sync(query: str, max_results: int = 8, timelimit: str = "m", back
             from duckduckgo_search import DDGS
 
         out: List[Dict[str, str]] = []
-        with DDGS(timeout=7) as ddgs:
+        with DDGS(timeout=4) as ddgs:
             rows = ddgs.news(query, timelimit=timelimit, max_results=max_results, backend=backend) or []
             for r in rows:
                 if isinstance(r, dict):
@@ -126,7 +126,7 @@ class ResilientFreeLLMRouter:
 
     def _get_ddgs_semaphore(self) -> asyncio.Semaphore:
         if self._ddgs_sem is None:
-            self._ddgs_sem = asyncio.Semaphore(2)
+            self._ddgs_sem = asyncio.Semaphore(5)
         return self._ddgs_sem
 
     def get_overpass_semaphore(self) -> asyncio.Semaphore:
@@ -230,7 +230,7 @@ class ResilientFreeLLMRouter:
     async def fast_ddgs_text(
         self, query: str, max_results: int = 10, cache_ttl_seconds: int = 21600
     ) -> List[Dict[str, str]]:
-        """Bounded, circuit-breaker-hardened web search (OpenSERP -> yahoo -> bing -> duckduckgo -> mojeek)."""
+        """Bounded, circuit-breaker-hardened web search (OpenSERP -> yahoo -> mojeek -> duckduckgo)."""
         clean_q = (query or "").strip()
         if not clean_q:
             return []
@@ -243,14 +243,18 @@ class ResilientFreeLLMRouter:
         rows = await self._query_openserp(clean_q, max_results=max_results)
         if not rows:
             now_s = time.monotonic()
+            deadline = now_s + 5.0
             async with self._get_ddgs_semaphore():
-                for backend_pair in ("yahoo", "bing", "duckduckgo", "mojeek"):
-                    if self._search_backend_cooldowns.get(backend_pair, 0.0) > now_s:
+                for backend_pair in ("yahoo", "mojeek", "duckduckgo"):
+                    rem = deadline - time.monotonic()
+                    if rem <= 0.6:
+                        break
+                    if self._search_backend_cooldowns.get(backend_pair, 0.0) > time.monotonic():
                         continue
                     try:
                         rows = await asyncio.wait_for(
                             asyncio.to_thread(_ddgs_text_sync, clean_q, max_results, backend_pair),
-                            timeout=6.5,
+                            timeout=min(3.5, rem),
                         )
                     except asyncio.TimeoutError:
                         rows = []
@@ -258,9 +262,11 @@ class ResilientFreeLLMRouter:
                             self._search_backend_cooldowns[backend_pair] = time.monotonic() + 600.0
                     if rows:
                         break
-                    if backend_pair in ("duckduckgo", "mojeek"):
+                    if backend_pair == "duckduckgo":
+                        self._search_backend_cooldowns[backend_pair] = time.monotonic() + 1800.0
+                    elif backend_pair == "mojeek":
                         self._search_backend_cooldowns[backend_pair] = time.monotonic() + 600.0
-                    await asyncio.sleep(0.15)
+                    await asyncio.sleep(0.08)
 
         if rows and cache_ttl_seconds > 0:
             self.set_cached(ck, rows, ttl_seconds=cache_ttl_seconds)
@@ -269,7 +275,7 @@ class ResilientFreeLLMRouter:
     async def fast_ddgs_news(
         self, query: str, max_results: int = 8, timelimit: str = "m", cache_ttl_seconds: int = 3600
     ) -> List[Dict[str, str]]:
-        """Bounded, failover-hardened news search (`bing,yahoo` -> `duckduckgo`) with 1h SQLite cache."""
+        """Bounded, failover-hardened news search (`yahoo` -> `duckduckgo`) with 1h SQLite cache."""
         clean_q = (query or "").strip()
         if not clean_q:
             return []
@@ -281,17 +287,17 @@ class ResilientFreeLLMRouter:
 
         rows: List[Dict[str, str]] = []
         async with self._get_ddgs_semaphore():
-            for backend_pair in ("bing,yahoo", "duckduckgo"):
+            for backend_pair in ("yahoo", "duckduckgo"):
                 try:
                     rows = await asyncio.wait_for(
                         asyncio.to_thread(_ddgs_news_sync, clean_q, max_results, timelimit, backend_pair),
-                        timeout=9.0,
+                        timeout=4.0,
                     )
                 except asyncio.TimeoutError:
                     rows = []
                 if rows:
                     break
-                await asyncio.sleep(0.25)
+                await asyncio.sleep(0.15)
 
         if rows and cache_ttl_seconds > 0:
             self.set_cached(ck, rows, ttl_seconds=cache_ttl_seconds)

@@ -13,12 +13,16 @@ from typing import Dict, Any, Tuple, Optional, List
 import redis.asyncio as redis
 from engine.overture_engine import LiveInfrastructureEngine
 from engine.llm_router import llm_router, wigle_pool, mapbox_pool
+from engine.onnx_crowd_cv import (
+    is_webcam_cv_enabled,
+    get_webcam_max_distance_m,
+    get_webcam_timeout_s,
+    count_persons_in_frame,
+)
 
 logger = logging.getLogger("StreetAI.Mobility")
 
 _CV2_MISSING_WARNED: bool = False
-_YOLO_MODEL_INSTANCE: Any = None
-_YOLO_LOAD_ATTEMPTED: bool = False
 _WIGLE_UNREACHABLE_UNTIL: float = 0.0
 
 
@@ -60,8 +64,8 @@ def _get_yolo_model() -> Any:
 
 def _detect_people_in_frame(frame) -> Optional[int]:
     """
-    Runs singleton Ultralytics YOLOv8n (person class 0, conf>=0.25) on decoded BGR frames,
-    falling back to OpenCV HOG+SVM if ultralytics is unavailable.
+    Runs lightweight ONNX YOLOv8n (`yolov8n.onnx`, person class 0, conf>=0.25) on decoded BGR frames,
+    falling back to OpenCV HOG+SVM if ONNX weights/runtime are unavailable.
     Upscales compact Windy preview frames (e.g. 200x112) so tiny street pedestrians resolve cleanly.
     """
     global _CV2_MISSING_WARNED
@@ -84,12 +88,11 @@ def _detect_people_in_frame(frame) -> Optional[int]:
             scale = 960.0 / w
             frame = cv2.resize(frame, (int(w * scale), int(h * scale)))
 
-        yolo_model = _get_yolo_model()
-        if yolo_model is not None:
-            results = yolo_model.predict(frame, classes=[0], conf=0.25, imgsz=640, verbose=False)
-            if results and results[0].boxes is not None:
-                return int(len(results[0].boxes))
-            return 0
+        onnx_path = os.getenv("YOLO_ONNX_PATH", "yolov8n.onnx")
+        try:
+            return count_persons_in_frame(frame, model_path=onnx_path, conf_thresh=0.25)
+        except Exception as e:
+            logger.debug(f"ONNX YOLOv8n unavailable ({e}); using OpenCV HOG fallback.")
 
         hog = cv2.HOGDescriptor()
         hog.setSVMDetector(cv2.HOGDescriptor_getDefaultPeopleDetector())
@@ -654,6 +657,18 @@ class LiveMobilityTelemetry:
         venue_hint: str = "",
         city_hint: str = "",
     ) -> Dict[str, Any]:
+        empty = {
+            "public_webcam_person_count": None,
+            "public_webcam_url": None,
+            "public_webcam_distance_m": None,
+            "public_webcam_source": None,
+        }
+        if not is_webcam_cv_enabled():
+            return empty
+
+        max_dist_m = get_webcam_max_distance_m()
+        cv_timeout_s = get_webcam_timeout_s()
+
         candidate_cams: List[Tuple[str, Optional[float], str]] = [
             (u, 0.0, "OSM_WEBCAM")
             for u in osm_webcam_urls[:3]
@@ -662,11 +677,14 @@ class LiveMobilityTelemetry:
 
         if self.windy_key:
             try:
-                r_w = await client.get(
-                    "https://api.windy.com/webcams/api/v3/webcams",
-                    params={"nearby": f"{lat:.5f},{lon:.5f},5", "include": "images,location", "limit": 5},
-                    headers={"x-windy-api-key": self.windy_key},
-                    timeout=4.5,
+                r_w = await asyncio.wait_for(
+                    client.get(
+                        "https://api.windy.com/webcams/api/v3/webcams",
+                        params={"nearby": f"{lat:.5f},{lon:.5f},2", "include": "images,location", "limit": 5},
+                        headers={"x-windy-api-key": self.windy_key},
+                        timeout=3.0,
+                    ),
+                    timeout=3.5,
                 )
                 if r_w.status_code == 200:
                     for cam in r_w.json().get("webcams", []) or []:
@@ -675,19 +693,33 @@ class LiveMobilityTelemetry:
                         img_url = cam.get("images", {}).get("current", {}).get("preview")
                         loc = cam.get("location", {})
                         c_lat, c_lon = loc.get("latitude"), loc.get("longitude")
-                        dist_m = round(_haversine_m(lat, lon, float(c_lat), float(c_lon)), 1) if (c_lat is not None and c_lon is not None) else None
+                        dist_m = (
+                            round(_haversine_m(lat, lon, float(c_lat), float(c_lon)), 1)
+                            if (c_lat is not None and c_lon is not None)
+                            else None
+                        )
+                        if dist_m is not None and dist_m > max_dist_m:
+                            continue
                         if img_url:
                             candidate_cams.append((str(img_url), dist_m, f"WINDY_V3 ({cam.get('title', 'cam')[:38]})"))
                     candidate_cams.sort(key=lambda x: x[1] if x[1] is not None else 99999.0)
             except Exception as e:
                 logger.debug(f"Windy Webcams v3 pivot: {e}")
 
-        for img_url, dist_m, cam_src in candidate_cams[:3]:
+        for img_url, dist_m, cam_src in candidate_cams[:2]:
+            if dist_m is not None and dist_m > max_dist_m:
+                continue
             try:
-                r_img = await client.get(img_url, timeout=4.5, headers=self.browser_headers)
+                r_img = await asyncio.wait_for(
+                    client.get(img_url, timeout=cv_timeout_s, headers=self.browser_headers),
+                    timeout=cv_timeout_s,
+                )
                 ctype = (r_img.headers.get("content-type") or "").lower()
                 if r_img.status_code == 200 and ("image" in ctype or img_url.lower().endswith((".jpg", ".jpeg", ".png"))):
-                    detected = await asyncio.to_thread(_count_people_in_image_bytes, r_img.content)
+                    detected = await asyncio.wait_for(
+                        asyncio.to_thread(_count_people_in_image_bytes, r_img.content),
+                        timeout=cv_timeout_s,
+                    )
                     if detected is not None:
                         logger.info(f"📷 Public Webcam CV Locked [{cam_src} @ {dist_m}m]: {detected} persons detected.")
                         return {
@@ -699,11 +731,11 @@ class LiveMobilityTelemetry:
             except Exception:
                 pass
 
-        if os.getenv("ENABLE_YTDLP_WEBCAM_CV", "true").lower() == "true" and (venue_hint or city_hint):
+        if os.getenv("ENABLE_YTDLP_WEBCAM_CV", "false").lower() == "true" and (venue_hint or city_hint):
             try:
                 detected, cam_url = await asyncio.wait_for(
                     asyncio.to_thread(_capture_live_ytdlp_stream_person_count, f"{venue_hint} {city_hint}".strip()),
-                    timeout=7.0,
+                    timeout=min(5.0, cv_timeout_s),
                 )
                 if detected is not None:
                     return {
@@ -715,7 +747,7 @@ class LiveMobilityTelemetry:
             except Exception:
                 pass
 
-        return {"public_webcam_person_count": None, "public_webcam_url": None, "public_webcam_distance_m": None, "public_webcam_source": None}
+        return empty
 
     async def _intercept_real_rf_and_edge_probes(
         self, lat: float, lon: float, client: httpx.AsyncClient, cell_id: Optional[str] = None
@@ -752,7 +784,7 @@ class LiveMobilityTelemetry:
             ipv4_transport = httpx.AsyncHTTPTransport(local_address="0.0.0.0")
             async with httpx.AsyncClient(
                 transport=ipv4_transport,
-                timeout=httpx.Timeout(12.0, connect=4.5),
+                timeout=httpx.Timeout(3.5, connect=2.5),
             ) as wigle_client:
                 for _ in range(wigle_pool.count):
                     raw_token = (wigle_pool.next_key() or "").strip().strip('"').strip("'")
@@ -784,10 +816,10 @@ class LiveMobilityTelemetry:
                                 break
                             logger.warning(f"⚠️ WiGLE returned success=False: {data.get('message')}")
                             break
-                    except (httpx.ConnectTimeout, httpx.ConnectError) as e:
+                    except (httpx.TimeoutException, httpx.ConnectError) as e:
                         _WIGLE_UNREACHABLE_UNTIL = time.monotonic() + 300.0
                         logger.warning(
-                            f"⚠️ WiGLE host unreachable ({type(e).__name__}); pausing WiGLE probes for 5m."
+                            f"⚠️ WiGLE host unreachable/timeout ({type(e).__name__}); pausing WiGLE probes for 5m."
                         )
                         break
                     except Exception as e:

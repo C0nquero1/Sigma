@@ -277,7 +277,7 @@ ${sheets.join('\n')}
       </tbody></table>`;
 
     const html = `<!DOCTYPE html>
-<html><head><meta charset="utf-8" /><title>Sigma Telemetry Brief — ${xmlEscape(activeTarget)}</title>
+<html><head><meta charset="utf-8" /><title>1ntegr Telemetry Brief — ${xmlEscape(activeTarget)}</title>
 <style>
   body { font-family: Inter, -apple-system, sans-serif; color: #111; background: #fff; margin: 36px; line-height: 1.5; }
   h1 { font-size: 24px; margin: 0 0 6px 0; letter-spacing: -0.03em; }
@@ -287,7 +287,7 @@ ${sheets.join('\n')}
   th, td { border-bottom: 1px solid #ececec; text-align: left; padding: 7px 6px; vertical-align: top; }
   th { font-family: monospace; font-size: 10px; color: #555; text-transform: uppercase; }
 </style></head><body>
-  <h1>Sigma Intelligence Report — ${xmlEscape(activeTarget)}</h1>
+  <h1>1ntegr Intelligence Report — ${xmlEscape(activeTarget)}</h1>
   <div class="meta">Horizon: ${range} | H3 Cell: ${xmlEscape(buildStructuredExport.h3Cell)} | Currency: ${xmlEscape(buildStructuredExport.currency)} | Exported: ${new Date().toLocaleString()}</div>
   ${modules.includes('velocity') ? buildTableHtml('01 // Cash Velocity & Liquidity', buildStructuredExport.velocityRows) : ''}
   ${modules.includes('demand') ? buildTableHtml('02 // Demand & Footfall Telemetry', buildStructuredExport.demandRows) : ''}
@@ -320,7 +320,7 @@ ${sheets.join('\n')}
   const handleExport = () => {
     if (exportState !== 'idle' || selectedModules.length === 0) return;
     if (!hasLiveScan) {
-      setNotice('Run a corridor scan on the Command Deck first so Sigma has live backend telemetry to export.');
+      setNotice('Run a corridor scan on the Command Deck first so 1ntegr has live backend telemetry to export.');
       return;
     }
 
@@ -358,13 +358,13 @@ ${sheets.join('\n')}
       className="sigma-mono-scroll"
       style={{
         flex: 1,
+        height: '100%',
         background: '#000000',
         color: '#ffffff',
         padding: '44px 4.5vw 88px 4.5vw',
         overflowY: 'auto',
         fontFamily: sans,
         position: 'relative',
-        minHeight: '100vh',
         boxSizing: 'border-box',
       }}
     >
@@ -822,7 +822,7 @@ ${sheets.join('\n')}
           .grid-4-compact { grid-template-columns: repeat(2, 1fr); }
         }
 
-        .sigma-mono-scroll { color-scheme: dark; }
+        .sigma-mono-scroll { color-scheme: dark; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,0.16) #000000; }
         .sigma-mono-scroll::-webkit-scrollbar { width: 5px; height: 5px; }
         .sigma-mono-scroll::-webkit-scrollbar-track { background: #000000; }
         .sigma-mono-scroll::-webkit-scrollbar-button { display: none; width: 0; height: 0; }

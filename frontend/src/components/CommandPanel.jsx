@@ -16,39 +16,95 @@ const extractTargetLabel = (rawQuery) => {
   return target.length > 40 ? `${target.slice(0, 37)}...` : target;
 };
 
-/** Builds the real-time sensor journey steps specific to the user's active prompt */
-const buildSensorJourney = (rawQuery) => {
+/** Builds the 6-stage sensor journey with nested transparent sub-pipelines + realistic backend phase weights */
+const buildSensorJourney = (rawQuery, scanData = null) => {
   const target = extractTargetLabel(rawQuery);
+  const fin = scanData?.financial_metrics || {};
+  const det = fin.live_deterministic || {};
+  const pricing = fin.pricing_matrix || {};
+  const forex = fin.forex_telemetry || {};
+  const planet = scanData?.temporal_context?.planetary_physics || {};
+  const rawCrowd = scanData?.physical_funnel?.raw_physical_telemetry || {};
+  const empScope = scanData?.structural_ground_truth?.empirical_scope || {};
+  const ov = scanData?.city_overview || {};
+
+  const h3 = ov.h3_cell_id ? ` (${ov.h3_cell_id})` : '';
+  const phase = det.realtime_market_phase ? ` · ${String(det.realtime_market_phase).replace(/_/g, ' ')}` : '';
+  const stalls = Number(empScope.scoped_active_stalls ?? scanData?.structural_ground_truth?.verified_merchants_total ?? 0);
+  const visitors = Number(det.trading_benchmark_hourly_visitors ?? det.hourly_visitors_footfall ?? 0);
+  const dwell = Number(rawCrowd.device_dwell_time_minutes ?? 0);
+  const listings = Number(pricing.verified_data_points ?? 0);
+  const curr = String(fin.local_currency || pricing.currency || '').toUpperCase();
+  const fx = Number(forex.effective_rate ?? forex.street_rate ?? 0);
+
   return [
     {
+      id: 'spatial',
       stage: 'SPATIAL LOCK',
       active: `Targeting spatial perimeter of ${target}...`,
-      done: `Spatial perimeter locked around ${target}`,
+      done: `Spatial perimeter locked around ${ov.city_name || target}${h3}`,
+      substeps: [
+        { label: `Resolving geographic coordinates & corridor anchor for ${target}`, ms: 1000 },
+        { label: 'Indexing hexagonal spatial grid cell & corridor bounds', ms: 1150 },
+        { label: 'Calibrating active commercial perimeter geometry', ms: 1200 },
+      ],
     },
     {
+      id: 'clock',
       stage: 'CLOCK & PHASE',
-      active: `Syncing local legal clock and active trading phase in ${target}...`,
-      done: `Local timezone & trading window verified for ${target}`,
+      active: `Syncing local legal clock & atmospheric conditions in ${target}...`,
+      done: `Local timezone & trading window verified${planet.local_hour != null ? ` (${String(planet.local_hour).padStart(2, '0')}:00 local${phase})` : ''}`,
+      substeps: [
+        { label: `Locking local legal timezone & trading schedule in ${target}`, ms: 1000 },
+        { label: 'Determining live operating phase (open, ramping, peak, closed)', ms: 1200 },
+        { label: 'Reading ambient weather & rainfall demand elasticity', ms: 1250 },
+      ],
     },
     {
+      id: 'merchants',
       stage: 'MERCHANT GRID',
-      active: `Mapping active storefronts, stalls, and commercial density across ${target}...`,
-      done: `Merchant footprints & active stall cluster mapped`,
+      active: `Mapping active storefronts, stalls & commercial density in ${target}...`,
+      done: stalls > 0 ? `${stalls.toLocaleString()} active storefronts & stalls mapped across corridor` : 'Storefront geometry & active stall cluster mapped',
+      substeps: [
+        { label: `Scanning building footprints & retail frontage across ${target}`, ms: 1650 },
+        { label: 'Counting active stalls, shops, and commercial clusters', ms: 1850 },
+        { label: 'Mapping primary trade arteries & feeder lanes', ms: 1750 },
+      ],
     },
     {
+      id: 'mobility',
       stage: 'GROUND MOBILITY',
-      active: `Reading live crowd occupancy, footfall flow, and dwell kinematics...`,
-      done: `Live visitor flow, dwell time & congestion calibrated`,
+      active: 'Reading live crowd occupancy, footfall flow & dwell kinematics...',
+      done: visitors > 0 ? `${Math.round(visitors).toLocaleString()} hourly visitors calibrated${dwell > 0 ? ` · ${Math.round(dwell)}m avg dwell` : ''}` : 'Live visitor flow, dwell time & congestion calibrated',
+      substeps: [
+        { label: 'Sampling observed hourly occupancy & crowd distribution', ms: 1900 },
+        { label: 'Measuring perimeter road speed & pedestrian congestion', ms: 2050 },
+        { label: 'Separating passersby from active converting buyer cohorts', ms: 1950 },
+      ],
     },
     {
+      id: 'clearing',
       stage: 'STREET CLEARING',
-      active: `Sampling live street clearing prices, FX spreads, and settlement rails...`,
-      done: `Clearing basket, street FX & payment channels verified`,
+      active: 'Sampling live street clearing prices, FX spreads & settlement rails...',
+      done: listings > 0 || fx > 0
+        ? `Verified ${listings > 0 ? `${listings} local price points` : 'street clearing'}${fx > 0 && curr ? ` · FX ${fx.toLocaleString(undefined, { maximumFractionDigits: 2 })} ${curr}/USD` : ''}`
+        : 'Clearing basket, street FX & payment channels verified',
+      substeps: [
+        { label: 'Sampling live local retail & wholesale clearing prices', ms: 1950 },
+        { label: 'Checking effective street FX rate vs. official spot spread', ms: 1900 },
+        { label: 'Mapping nearby cash/digital settlement nodes & latency', ms: 2000 },
+      ],
     },
     {
+      id: 'synthesis',
       stage: 'SYNTHESIS',
-      active: `Triangulating Reality Delta and compiling live corridor brief...`,
-      done: `6-card intelligence brief & spatial heatmap ready`,
+      active: 'Triangulating Reality Delta & compiling live corridor brief...',
+      done: '6-card intelligence brief & spatial heatmap ready',
+      substeps: [
+        { label: 'Measuring Reality Delta against stale static baselines', ms: 2100 },
+        { label: 'Computing hourly cash velocity & 24h / 7-day forecast', ms: 2300 },
+        { label: 'Assembling adaptive 6-card brief & executable actions', ms: 2500 },
+      ],
     },
   ];
 };
@@ -68,13 +124,16 @@ export default function CommandPanel({
   activeTourNode,
   commandTab,
   setCommandTab,
+  livePipeline = null, // Optional real-time backend stream state: { stageIdx, substepIdx, message }
 }) {
   const [inputValue, setInputValue] = useState('');
   const [chatHistory, setChatHistory] = useState([]);
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
   const [hoveredPill, setHoveredPill] = useState(null);
   const [activePromptQuery, setActivePromptQuery] = useState('');
-  const [sensorStepIdx, setSensorStepIdx] = useState(0);
+  const [pacedStageIdx, setPacedStageIdx] = useState(0);
+  const [pacedSubIdx, setPacedSubIdx] = useState(0);
+  const [elapsedSec, setElapsedSec] = useState(0);
   const [journeyExpanded, setJourneyExpanded] = useState(false);
 
   const [recentHistory, setRecentHistory] = useState([
@@ -84,31 +143,71 @@ export default function CommandPanel({
     { id: 4, query: 'Peak trading windows in Balogun Market, Lagos', time: 'Dec 3' },
   ]);
 
+  const activeJourneyQuery = activePromptQuery || searchQuery || contextHub;
+  const sensorSteps = useMemo(
+    () => buildSensorJourney(activeJourneyQuery, isDataGenerated ? scanData : null),
+    [activeJourneyQuery, isDataGenerated, scanData]
+  );
+
+  // Use real backend stream stage/substep when available; otherwise use weighted sub-pipeline progression
+  const isBackendSynced = Boolean(livePipeline && typeof livePipeline.stageIdx === 'number');
+  const activeStageIdx = isBackendSynced
+    ? Math.max(0, Math.min(sensorSteps.length - 1, livePipeline.stageIdx))
+    : pacedStageIdx;
+  const activeSubIdx = isBackendSynced
+    ? Math.max(0, Math.min((sensorSteps[activeStageIdx]?.substeps?.length || 1) - 1, livePipeline.substepIdx ?? 0))
+    : pacedSubIdx;
+
   const chatEndRef = React.useRef(null);
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [chatHistory, isSearching, sensorStepIdx, isDataGenerated]);
+  }, [chatHistory, isSearching, activeStageIdx, activeSubIdx, isDataGenerated]);
 
-  // Clear prompt box and start live sensor trace when a scan begins
+  // Clear prompt box and reset sensor pipeline state when a scan starts
   useEffect(() => {
     if (isSearching) {
       setInputValue('');
-      setSensorStepIdx(0);
+      setPacedStageIdx(0);
+      setPacedSubIdx(0);
+      setElapsedSec(0);
       setJourneyExpanded(false);
     }
   }, [isSearching]);
 
-  const activeJourneyQuery = activePromptQuery || searchQuery || contextHub;
-  const sensorSteps = useMemo(() => buildSensorJourney(activeJourneyQuery), [activeJourneyQuery]);
-
-  // Advance progressively through the real-time sensor journey while backend is scanning
+  // Live elapsed seconds clock while scanning
   useEffect(() => {
     if (!isSearching) return;
-    const timer = setInterval(() => {
-      setSensorStepIdx((prev) => (prev < sensorSteps.length - 1 ? prev + 1 : prev));
-    }, 1450);
-    return () => clearInterval(timer);
-  }, [isSearching, sensorSteps.length]);
+    const startedAt = Date.now();
+    const id = setInterval(() => {
+      setElapsedSec((Date.now() - startedAt) / 1000);
+    }, 200);
+    return () => clearInterval(id);
+  }, [isSearching]);
+
+  // Weighted sub-pipeline progression (only runs if backend SSE `livePipeline` is not streaming yet)
+  useEffect(() => {
+    if (!isSearching || isBackendSynced) return;
+
+    const currentStage = sensorSteps[pacedStageIdx];
+    const substeps = currentStage?.substeps || [];
+    const isLastStage = pacedStageIdx >= sensorSteps.length - 1;
+    const isLastSubstep = pacedSubIdx >= substeps.length - 1;
+
+    // Hold on the very final sub-step until the backend response resolves
+    if (isLastStage && isLastSubstep) return;
+
+    const waitMs = substeps[pacedSubIdx]?.ms || 1600;
+    const timeout = setTimeout(() => {
+      if (!isLastSubstep) {
+        setPacedSubIdx((prev) => prev + 1);
+      } else if (!isLastStage) {
+        setPacedStageIdx((prev) => prev + 1);
+        setPacedSubIdx(0);
+      }
+    }, waitMs);
+
+    return () => clearTimeout(timeout);
+  }, [isSearching, isBackendSynced, pacedStageIdx, pacedSubIdx, sensorSteps]);
 
   const triggerPromptScan = (queryText) => {
     const clean = queryText.trim();
@@ -136,11 +235,12 @@ export default function CommandPanel({
     setCommandTab('chat');
   };
 
+  // 1 African (Nigeria), 1 European (UK), 1 Asian (South Korea), 1 Americas (Mexico)
   const presetPrompts = [
     { title: 'Map live cashflow in Wuse Market, Abuja', desc: 'Hourly velocity & daily clearing' },
     { title: 'Active buyers on Oxford Street, London', desc: 'Footfall, dwell & conversion' },
-    { title: 'Street clearing prices in Aba', desc: 'Live FX spread & Reality Delta' },
-    { title: 'Peak trading hours in Balogun Market', desc: 'Occupancy curve & surge timing' },
+    { title: 'Street clearing prices in Myeongdong, Seoul', desc: 'Live FX spread & Reality Delta' },
+    { title: 'Peak trading hours in Polanco, Mexico City', desc: 'Occupancy curve & surge timing' },
   ];
 
   const hasPrompted = chatHistory.length > 0 || isSearching || isDataGenerated;
@@ -393,7 +493,7 @@ export default function CommandPanel({
           className="cmd-scroll"
           style={{ flex: 1, overflowY: 'auto', padding: '0 22px 16px 22px', display: 'flex', flexDirection: 'column', zIndex: 10 }}
         >
-          {/* EMPTY STATE GREETING & UPDATED SUGGESTION PROMPTS */}
+          {/* EMPTY STATE GREETING & UPDATED GLOBAL SUGGESTION PROMPTS */}
           {chatHistory.length === 0 && !isSearching && (
             <div
               style={{
@@ -417,7 +517,7 @@ export default function CommandPanel({
                   textTransform: 'uppercase',
                 }}
               >
-                SIGMA // PHYSICAL REALITY TERMINAL
+                1NTEGR // PHYSICAL REALITY TERMINAL
               </div>
               <h1
                 style={{
@@ -536,22 +636,22 @@ export default function CommandPanel({
               </div>
             ))}
 
-            {/* REAL-TIME PROMPT-SPECIFIC SENSOR JOURNEY (LIVE WHILE SCANNING) */}
+            {/* REAL-TIME HIERARCHICAL SENSOR PIPELINE + SUB-PIPELINE */}
             {isSearching && (
               <div
                 style={{
                   background: '#050807',
                   border: '1px solid rgba(16, 185, 129, 0.28)',
                   borderRadius: '10px',
-                  padding: '14px 16px',
+                  padding: '15px 16px',
                   display: 'flex',
                   flexDirection: 'column',
-                  gap: '11px',
+                  gap: '12px',
                   animation: 'fadeIn 0.25s ease-out',
                 }}
               >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '9px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '9px', minWidth: 0 }}>
                     <div
                       style={{
                         width: '14px',
@@ -570,78 +670,161 @@ export default function CommandPanel({
                         fontWeight: '700',
                         fontFamily: mono,
                         letterSpacing: '0.09em',
+                        whiteSpace: 'nowrap',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
                       }}
                     >
                       SENSOR PIPELINE // {extractTargetLabel(activeJourneyQuery).toUpperCase()}
                     </span>
                   </div>
-                  <span style={{ fontFamily: mono, fontSize: '9.5px', color: '#71717a' }}>
-                    {sensorStepIdx + 1}/{sensorSteps.length}
-                  </span>
+                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', flexShrink: 0, fontFamily: mono, fontSize: '9.5px' }}>
+                    <span style={{ color: '#71717a', fontVariantNumeric: 'tabular-nums' }}>{elapsedSec.toFixed(1)}s</span>
+                    <span style={{ color: '#a1a1aa', fontWeight: '700' }}>
+                      {activeStageIdx + 1}/{sensorSteps.length}
+                    </span>
+                  </div>
                 </div>
 
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', paddingLeft: '2px' }}>
-                  {sensorSteps.slice(0, sensorStepIdx + 1).map((step, idx) => {
-                    const isCurrent = idx === sensorStepIdx;
+                {/* Primary Stages + Nested Active Sub-Pipeline */}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', paddingLeft: '2px' }}>
+                  {sensorSteps.slice(0, activeStageIdx + 1).map((step, idx) => {
+                    const isCurrent = idx === activeStageIdx;
+                    const visibleSubsteps = isCurrent
+                      ? step.substeps.slice(0, activeSubIdx + 1)
+                      : [];
+
                     return (
                       <div
                         key={step.stage}
                         style={{
                           display: 'flex',
-                          alignItems: 'flex-start',
-                          gap: '9px',
+                          flexDirection: 'column',
+                          gap: '6px',
                           animation: 'fadeIn 0.22s ease-out',
                         }}
                       >
-                        {isCurrent ? (
-                          <span
-                            style={{
-                              width: '6px',
-                              height: '6px',
-                              borderRadius: '50%',
-                              background: '#10b981',
-                              boxShadow: '0 0 8px rgba(16, 185, 129, 0.85)',
-                              marginTop: '5px',
-                              flexShrink: 0,
-                              animation: 'pulseDot 1.3s infinite',
-                            }}
-                          />
-                        ) : (
-                          <svg
-                            width="11"
-                            height="11"
-                            viewBox="0 0 24 24"
-                            fill="none"
-                            stroke="#10b981"
-                            strokeWidth="2.8"
-                            style={{ marginTop: '3px', flexShrink: 0 }}
-                          >
-                            <polyline points="20 6 9 17 4 12" />
-                          </svg>
-                        )}
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '2px', minWidth: 0 }}>
-                          <span
-                            style={{
-                              fontFamily: mono,
-                              fontSize: '8.5px',
-                              color: isCurrent ? '#10b981' : '#71717a',
-                              letterSpacing: '0.08em',
-                              fontWeight: '700',
-                            }}
-                          >
-                            {step.stage}
-                          </span>
-                          <span
-                            style={{
-                              fontSize: '12.5px',
-                              color: isCurrent ? '#ffffff' : '#a1a1aa',
-                              fontWeight: isCurrent ? '500' : '400',
-                              lineHeight: 1.45,
-                            }}
-                          >
-                            {isCurrent ? step.active : step.done}
-                          </span>
+                        <div style={{ display: 'flex', alignItems: 'flex-start', gap: '9px' }}>
+                          {isCurrent ? (
+                            <span
+                              style={{
+                                width: '6px',
+                                height: '6px',
+                                borderRadius: '50%',
+                                background: '#10b981',
+                                boxShadow: '0 0 8px rgba(16, 185, 129, 0.85)',
+                                marginTop: '5px',
+                                flexShrink: 0,
+                                animation: 'pulseDot 1.3s infinite',
+                              }}
+                            />
+                          ) : (
+                            <svg
+                              width="11"
+                              height="11"
+                              viewBox="0 0 24 24"
+                              fill="none"
+                              stroke="#10b981"
+                              strokeWidth="2.8"
+                              style={{ marginTop: '3px', flexShrink: 0 }}
+                            >
+                              <polyline points="20 6 9 17 4 12" />
+                            </svg>
+                          )}
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '2px', minWidth: 0 }}>
+                            <span
+                              style={{
+                                fontFamily: mono,
+                                fontSize: '8.5px',
+                                color: isCurrent ? '#10b981' : '#71717a',
+                                letterSpacing: '0.08em',
+                                fontWeight: '700',
+                              }}
+                            >
+                              {step.stage}
+                            </span>
+                            <span
+                              style={{
+                                fontSize: '12.5px',
+                                color: isCurrent ? '#ffffff' : '#a1a1aa',
+                                fontWeight: isCurrent ? '500' : '400',
+                                lineHeight: 1.45,
+                              }}
+                            >
+                              {isCurrent && livePipeline?.message
+                                ? livePipeline.message
+                                : isCurrent
+                                ? step.active
+                                : step.done}
+                            </span>
+                          </div>
                         </div>
+
+                        {/* Sub-Pipeline Under Active Stage */}
+                        {isCurrent && visibleSubsteps.length > 0 && (
+                          <div
+                            style={{
+                              marginLeft: '14px',
+                              paddingLeft: '12px',
+                              borderLeft: '1px solid rgba(16, 185, 129, 0.28)',
+                              display: 'flex',
+                              flexDirection: 'column',
+                              gap: '5px',
+                              paddingTop: '2px',
+                              paddingBottom: '2px',
+                            }}
+                          >
+                            {visibleSubsteps.map((sub, sIdx) => {
+                              const isSubCurrent = sIdx === activeSubIdx;
+                              return (
+                                <div
+                                  key={sub.label}
+                                  style={{
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    gap: '7px',
+                                    animation: 'fadeIn 0.2s ease-out',
+                                  }}
+                                >
+                                  {isSubCurrent ? (
+                                    <span
+                                      style={{
+                                        width: '4px',
+                                        height: '4px',
+                                        borderRadius: '50%',
+                                        background: '#34d399',
+                                        flexShrink: 0,
+                                        animation: 'pulseDot 1s infinite',
+                                      }}
+                                    />
+                                  ) : (
+                                    <svg
+                                      width="9"
+                                      height="9"
+                                      viewBox="0 0 24 24"
+                                      fill="none"
+                                      stroke="#10b981"
+                                      strokeWidth="3"
+                                      style={{ flexShrink: 0, opacity: 0.75 }}
+                                    >
+                                      <polyline points="20 6 9 17 4 12" />
+                                    </svg>
+                                  )}
+                                  <span
+                                    style={{
+                                      fontSize: '11px',
+                                      fontFamily: mono,
+                                      color: isSubCurrent ? '#d4d4d8' : '#71717a',
+                                      lineHeight: 1.4,
+                                    }}
+                                  >
+                                    {sub.label}
+                                  </span>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
                       </div>
                     );
                   })}
@@ -668,7 +851,7 @@ export default function CommandPanel({
 
             {isDataGenerated && !isSearching && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', marginTop: '4px' }}>
-                {/* Collapsible Verified Sensor Trace (Builds Trust Like Gemini Thinking Steps) */}
+                {/* Collapsible Verified Sensor Trace With Real Backend Results */}
                 <div
                   style={{
                     background: '#050807',
@@ -700,7 +883,7 @@ export default function CommandPanel({
                       <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="#10b981" strokeWidth="2.8">
                         <polyline points="20 6 9 17 4 12" />
                       </svg>
-                      <span>HOW DATA WAS DERIVED · {sensorSteps.length} SENSOR STEPS VERIFIED</span>
+                      <span>HOW DATA WAS DERIVED · {sensorSteps.length} SENSOR STAGES VERIFIED</span>
                     </span>
                     <svg
                       width="11"
@@ -722,19 +905,28 @@ export default function CommandPanel({
                         padding: '10px 13px 12px 13px',
                         display: 'flex',
                         flexDirection: 'column',
-                        gap: '7px',
+                        gap: '9px',
                       }}
                     >
                       {sensorSteps.map((step) => (
-                        <div key={step.stage} style={{ display: 'flex', alignItems: 'flex-start', gap: '8px' }}>
-                          <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="#10b981" strokeWidth="2.8" style={{ marginTop: '4px', flexShrink: 0 }}>
-                            <polyline points="20 6 9 17 4 12" />
-                          </svg>
-                          <div style={{ fontSize: '12px', color: '#a1a1aa', lineHeight: 1.45 }}>
-                            <span style={{ fontFamily: mono, fontSize: '9px', color: '#71717a', marginRight: '6px' }}>
-                              [{step.stage}]
-                            </span>
-                            {step.done}
+                        <div key={step.stage} style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                          <div style={{ display: 'flex', alignItems: 'flex-start', gap: '8px' }}>
+                            <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="#10b981" strokeWidth="2.8" style={{ marginTop: '4px', flexShrink: 0 }}>
+                              <polyline points="20 6 9 17 4 12" />
+                            </svg>
+                            <div style={{ fontSize: '12px', color: '#e4e4e7', lineHeight: 1.45 }}>
+                              <span style={{ fontFamily: mono, fontSize: '9px', color: '#10b981', marginRight: '6px', fontWeight: '700' }}>
+                                [{step.stage}]
+                              </span>
+                              {step.done}
+                            </div>
+                          </div>
+                          <div style={{ marginLeft: '18px', paddingLeft: '10px', borderLeft: '1px solid rgba(255,255,255,0.07)', display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                            {step.substeps.map((sub) => (
+                              <span key={sub.label} style={{ fontFamily: mono, fontSize: '10px', color: '#71717a', lineHeight: 1.4 }}>
+                                · {sub.label}
+                              </span>
+                            ))}
                           </div>
                         </div>
                       ))}
@@ -822,7 +1014,7 @@ export default function CommandPanel({
               type="text"
               value={inputValue}
               onChange={(e) => setInputValue(e.target.value)}
-              placeholder="Ask Sigma about any street, corridor, or market..."
+              placeholder="Ask 1ntegr about any street, corridor, or market..."
               disabled={isSearching}
               style={{
                 width: '100%',
@@ -881,7 +1073,7 @@ export default function CommandPanel({
             </button>
           </form>
           <div style={{ textAlign: 'center', marginTop: '10px', fontSize: '10.5px', color: '#71717a', fontWeight: '500', fontFamily: mono }}>
-            Sigma verifies live physical sensors. Cross-check critical field decisions.
+            1ntegr verifies live physical sensors. Cross-check critical field decisions.
           </div>
         </div>
       )}
@@ -899,6 +1091,25 @@ export default function CommandPanel({
         .cmd-scroll::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
         .cmd-scroll::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.14); border-radius: 999px; }
         .cmd-scroll::-webkit-scrollbar-thumb:hover { background: rgba(16,185,129,0.55); }
+
+        @media (max-width: 768px) {
+          .cmd-history-menu {
+            left: 14px !important;
+            width: calc(100vw - 28px) !important;
+            max-width: 320px !important;
+          }
+          .cmd-presets-grid {
+            max-width: 100% !important;
+          }
+          .cmd-prompt-input {
+            font-size: 16px !important;
+          }
+        }
+        @media (max-width: 480px) {
+          .cmd-presets-grid {
+            grid-template-columns: 1fr !important;
+          }
+        }
       `}</style>
     </div>
   );
