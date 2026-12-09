@@ -105,16 +105,20 @@ export default function AuthPage({ initialMode = 'login', onNavigate, onAuthenti
     setAuthError('');
     setAuthNotice('');
     if (!supabase) {
-      completeAuth();
+      setAuthError('Authentication service is not configured. Check VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY in Vercel and redeploy.');
       return;
     }
     setSubmitting(true);
     const { error } = await supabase.auth.signInWithOAuth({
       provider,
-      options: { redirectTo: window.location.origin },
+      options: {
+        redirectTo: `${window.location.origin}/`,
+      },
     });
-    setSubmitting(false);
-    if (error) setAuthError(error.message);
+    if (error) {
+      setSubmitting(false);
+      setAuthError(error.message);
+    }
   };
 
   const handleEmailSubmit = async (e) => {
@@ -122,11 +126,11 @@ export default function AuthPage({ initialMode = 'login', onNavigate, onAuthenti
     setAuthError('');
     setAuthNotice('');
     if (!supabase) {
-      completeAuth();
+      setAuthError('Authentication service is not configured. Check VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY in Vercel and redeploy.');
       return;
     }
     if (!email.trim() || !password) {
-      setAuthError('Enter your work email and password.');
+      setAuthError('Enter your email address and password.');
       return;
     }
     setSubmitting(true);
@@ -144,7 +148,7 @@ export default function AuthPage({ initialMode = 'login', onNavigate, onAuthenti
           password,
           options: {
             data: { workspace_name: workspaceName.trim() },
-            emailRedirectTo: window.location.origin,
+            emailRedirectTo: `${window.location.origin}/`,
           },
         });
         if (error) throw error;
@@ -378,7 +382,7 @@ export default function AuthPage({ initialMode = 'login', onNavigate, onAuthenti
           )}
 
           <div>
-            <label className="auth-label">Work Email</label>
+            <label className="auth-label">Email Address</label>
             <div className="input-group">
               <span className="input-icon">
                 <IconMail size={15} />
@@ -387,7 +391,7 @@ export default function AuthPage({ initialMode = 'login', onNavigate, onAuthenti
                 type="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="name@company.com"
+                placeholder="you@example.com"
                 className="auth-input"
                 required
               />

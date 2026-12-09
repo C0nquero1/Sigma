@@ -9,32 +9,47 @@ export default function App() {
   // 'landing' | 'login' | 'signup' | 'platform'
   const [currentPage, setCurrentPage] = useState('landing');
   const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [authLoading, setAuthLoading] = useState(Boolean(supabase));
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [authModalMode, setAuthModalMode] = useState('signup');
 
-  // Subscribe to live Supabase Auth session + handle Paystack checkout redirect return
+  // Subscribe to live Supabase Auth session + handle OAuth & Paystack redirects
   useEffect(() => {
-    if (!supabase) return;
+    if (!supabase) {
+      setAuthLoading(false);
+      return;
+    }
     let mounted = true;
 
     const handleSession = async (session) => {
       if (!mounted) return;
       const loggedIn = Boolean(session?.user);
       setIsAuthenticated(loggedIn);
+      setAuthLoading(false);
 
       if (loggedIn) {
         setShowAuthModal(false);
+        try {
+          sessionStorage.removeItem('sigma_auth_gate');
+        } catch {
+          // ignore storage restrictions
+        }
+
         const params = new URLSearchParams(window.location.search);
         const ref = params.get('reference') || params.get('trxref');
+        const hasOAuthCode = params.has('code') || window.location.hash.includes('access_token');
+
         if (ref) {
           await verifyPaystackReturn(ref);
           window.history.replaceState({}, document.title, window.location.pathname);
           setCurrentPage('platform');
         } else {
-          await syncBillingFromBackend();
-          if (window.location.hash.includes('access_token')) {
-            setCurrentPage('platform');
+          if (hasOAuthCode) {
+            window.history.replaceState({}, document.title, window.location.pathname);
           }
+          // Keep signed-in users inside the platform across refreshes and OAuth returns
+          setCurrentPage((prev) => (prev === 'landing' || prev === 'login' || prev === 'signup' ? 'platform' : prev));
+          await syncBillingFromBackend();
         }
       }
     };
@@ -51,6 +66,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    if (authLoading) return;
     if (currentPage === 'platform' && !isAuthenticated) {
       let mode = 'signup';
       try {
@@ -65,7 +81,7 @@ export default function App() {
       return () => clearTimeout(timer);
     }
     setShowAuthModal(false);
-  }, [currentPage, isAuthenticated]);
+  }, [currentPage, isAuthenticated, authLoading]);
 
   const handleNavigate = async (page) => {
     if (page === 'landing') {
@@ -95,26 +111,25 @@ export default function App() {
 
   return (
     <div className="sigma-app-root" style={{ width: '100vw', height: '100vh', overflow: 'hidden', background: '#000' }}>
-      
       {/* 1. The Operated Website */}
       {currentPage === 'landing' && <Website onNavigate={handleNavigate} />}
-      
+
       {/* 2. The Auth Flow */}
       {(currentPage === 'login' || currentPage === 'signup') && (
-        <AuthPage 
-          initialMode={currentPage} 
+        <AuthPage
+          initialMode={currentPage}
           onNavigate={handleNavigate}
           onAuthenticated={handleAuthenticated}
         />
       )}
-      
+
       {/* 3. The Master Intelligence Platform */}
       {currentPage === 'platform' && (
         <div style={{ width: '100%', height: '100%', position: 'relative' }}>
           <div style={{ width: '100%', height: '100%', pointerEvents: isAuthenticated ? 'auto' : 'none', userSelect: isAuthenticated ? 'auto' : 'none' }}>
             <Dashboard onNavigate={handleNavigate} isAuthenticated={isAuthenticated} />
           </div>
-          {showAuthModal && !isAuthenticated && (
+          {showAuthModal && !isAuthenticated && !authLoading && (
             <AuthPage
               initialMode={authModalMode}
               onNavigate={handleNavigate}
