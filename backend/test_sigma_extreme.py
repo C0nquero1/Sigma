@@ -6,7 +6,7 @@ API_URL = "http://127.0.0.1:8000/api/v1/intelligence/scan"
 
 # 10 New Global Locations Across All 6 Strategic Intent Categories
 # Fresh locations not in the original 30-prompt benchmark
-NEW_PROMPTS = [
+PROMPTS = [
     # === CATEGORY 1: cashflow_location (Macro Liquidity) ===
     ("cashflow_location", "Major Hub", "Map the total daily cashflow and active merchant density across Souk Semmarine and Jemaa el-Fnaa in Marrakech, Morocco."),
     ("cashflow_location", "Random Street", "Measure street-level commercial cashflow and daily pedestrian trade velocity along Nørrebrogade in Copenhagen, Denmark."),

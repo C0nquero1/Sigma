@@ -11,6 +11,7 @@ from urllib.parse import urlparse, parse_qs
 from typing import Dict, Any, List, Tuple, Optional
 from groq import Groq
 from engine.overture_engine import LiveInfrastructureEngine
+from engine.llm_router import llm_router, wigle_pool
 
 logger = logging.getLogger("StreetAI.TelcoTelemetry")
 
@@ -207,33 +208,55 @@ class TripartiteGlobalGateway:
         Reports strictly REAL observed wireless/digital payment endpoints (WiGLE BSSIDs if authenticated,
         else literal count of distinct verified payment rails & bank switch domains). Zero fake `cico * 4`.
         """
-        if self.wigle_api_token and not getattr(LiveInfrastructureEngine, "_wigle_exhausted", False):
-            delta = 0.002
+        wigle_ck = f"wigle_rf_v3:{round(lat, 4)}:{round(lon, 4)}"
+        cached_w = llm_router.get_cached(wigle_ck)
+        if isinstance(cached_w, (int, float)) and int(cached_w) > 0:
+            return int(cached_w), True
+
+        if wigle_pool.count > 0 and not getattr(LiveInfrastructureEngine, "_wigle_exhausted", False):
+            delta = 0.0022
             params = {
-                "latrange1": lat - delta,
-                "latrange2": lat + delta,
-                "longrange1": lon - delta,
-                "longrange2": lon + delta,
+                "latrange1": round(lat - delta, 6),
+                "latrange2": round(lat + delta, 6),
+                "longrange1": round(lon - delta, 6),
+                "longrange2": round(lon + delta, 6),
                 "lastupdt": "20240101000000",
+                "freenet": "false",
+                "paynet": "false",
+                "resultsPerPage": 1,
             }
-            headers = {"Authorization": f"Basic {self.wigle_api_token}", "Accept": "application/json"}
-            try:
-                async with httpx.AsyncClient(
-                    transport=httpx.AsyncHTTPTransport(local_address="0.0.0.0"),
-                    timeout=httpx.Timeout(2.5, connect=2.0),
-                    headers=headers,
-                ) as client:
-                    res = await client.get("https://api.wigle.net/api/v2/network/search", params=params)
-                    if res.status_code in (401, 402, 429):
-                        LiveInfrastructureEngine._wigle_exhausted = True
-                    elif res.status_code == 200:
-                        data = res.json()
-                        if data.get("success") is True:
-                            raw_total = int(data.get("totalResults", 0) or 0)
-                            if raw_total > 0:
-                                return raw_total, True
-            except Exception as e:
-                logger.debug(f"WiGLE digital hardware intercept degraded: {e}")
+            async with httpx.AsyncClient(
+                transport=httpx.AsyncHTTPTransport(local_address="0.0.0.0"),
+                timeout=httpx.Timeout(2.5, connect=2.0),
+            ) as client:
+                for _ in range(wigle_pool.count):
+                    raw_token = (wigle_pool.next_key() or "").strip().strip('"').strip("'")
+                    if not raw_token:
+                        break
+                    tok_body = raw_token[6:].strip() if raw_token.lower().startswith("basic ") else raw_token
+                    if ":" in tok_body:
+                        tok_body = base64.b64encode(tok_body.encode("utf-8")).decode("ascii")
+                    headers = {"Authorization": f"Basic {tok_body}", "Accept": "application/json"}
+                    try:
+                        res = await client.get(
+                            "https://api.wigle.net/api/v2/network/search",
+                            params=params,
+                            headers=headers,
+                        )
+                        if res.status_code in (401, 402, 429):
+                            wigle_pool.mark_cooldown(raw_token, 3600.0)
+                            continue
+                        if res.status_code == 200:
+                            data = res.json()
+                            if data.get("success") is True:
+                                raw_total = int(data.get("totalResults", 0) or 0)
+                                if raw_total > 0:
+                                    llm_router.set_cached(wigle_ck, raw_total, ttl_seconds=86400)
+                                    return raw_total, True
+                            break
+                    except Exception as e:
+                        logger.debug(f"WiGLE digital hardware intercept degraded: {e}")
+                        break
 
         # Zero synthetic multiplier: return literal distinct verified rails + live bank domains
         return len(set(discovered_rails)) + len(set(local_domains)), False

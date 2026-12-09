@@ -2,6 +2,7 @@ import os
 import re
 import math
 import html
+import base64
 import httpx
 import logging
 import asyncio
@@ -9,7 +10,7 @@ from typing import Dict, Any, List, Tuple, Set, Optional
 import redis.asyncio as redis
 from engine.overture_engine import LiveInfrastructureEngine, GOOGLE_CONSENT_COOKIES
 from engine.temporal_engine import DynamicTemporalEngine
-from engine.llm_router import llm_router
+from engine.llm_router import llm_router, wigle_pool
 from engine.live_occupancy_browser import live_occupancy_browser
 
 logger = logging.getLogger("StreetAI.PhysicalConversion")
@@ -93,9 +94,10 @@ class LivePhysicalConversionEngine:
     5. Literal Observed Financial/CICO Terminals + WiGLE Commercial BSSIDs + Redis Edge POS.
     """
 
-    def __init__(self, redis_url: str = "redis://127.0.0.1:6379"):
+    def __init__(self, redis_url: Optional[str] = None):
         self.wigle_api_token = os.getenv("WIGLE_API_TOKEN", "").strip()
-        clean_redis_url = redis_url.replace("localhost", "127.0.0.1")
+        raw_redis = (redis_url or os.getenv("REDIS_URL") or "redis://127.0.0.1:6379").strip()
+        clean_redis_url = raw_redis.replace("localhost", "127.0.0.1")
         self.cache = redis.from_url(
             clean_redis_url,
             socket_connect_timeout=2.0,
@@ -295,46 +297,60 @@ class LivePhysicalConversionEngine:
         observed_cico = int(snapshot.get("osm_cico_count", 0) or 0)
         wigle_commercial_bssids = 0
 
-        if self.wigle_api_token and not getattr(LiveInfrastructureEngine, "_wigle_exhausted", False):
+        wigle_pay_ck = f"wigle_pay_v1:{round(lat, 4)}:{round(lon, 4)}"
+        cached_pay = llm_router.get_cached(wigle_pay_ck)
+        if isinstance(cached_pay, (int, float)) and int(cached_pay) > 0:
+            wigle_commercial_bssids = int(cached_pay)
+        elif wigle_pool.count > 0 and not getattr(LiveInfrastructureEngine, "_wigle_exhausted", False):
             delta = 0.002
-            headers = {
-                "Authorization": f"Basic {self.wigle_api_token}",
-                "Accept": "application/json",
+            params = {
+                "latrange1": round(lat - delta, 6),
+                "latrange2": round(lat + delta, 6),
+                "longrange1": round(lon - delta, 6),
+                "longrange2": round(lon + delta, 6),
+                "lastupdt": "20240101000000",
+                "freenet": "false",
+                "paynet": "false",
             }
             high_qos_bssids: Set[str] = set()
             all_recent_coords: List[Tuple[str, float, float]] = []
+
             async with httpx.AsyncClient(
                 transport=httpx.AsyncHTTPTransport(local_address="0.0.0.0"),
                 timeout=httpx.Timeout(3.0, connect=2.0),
-                headers=headers,
             ) as client:
-                try:
-                    params = {
-                        "latrange1": lat - delta,
-                        "latrange2": lat + delta,
-                        "longrange1": lon - delta,
-                        "longrange2": lon + delta,
-                        "lastupdt": "20240101000000",
-                        "freenet": "false",
-                        "paynet": "false",
-                    }
-                    res = await client.get("https://api.wigle.net/api/v2/network/search", params=params)
-                    if res.status_code in (401, 402, 429):
-                        LiveInfrastructureEngine._wigle_exhausted = True
-                    elif res.status_code == 200:
-                        data = res.json()
-                        if data.get("success") is True:
-                            for net in data.get("results", []):
-                                netid = str(net.get("netid") or "")
-                                qos = int(net.get("qos", 0) or 0)
-                                n_lat = float(net.get("trilat", 0.0) or 0.0)
-                                n_lon = float(net.get("trilong", 0.0) or 0.0)
-                                if netid and abs(n_lat - lat) <= delta and abs(n_lon - lon) <= delta:
-                                    all_recent_coords.append((netid, n_lat, n_lon))
-                                    if qos >= 2:
-                                        high_qos_bssids.add(netid)
-                except Exception:
-                    pass
+                for _ in range(wigle_pool.count):
+                    raw_token = (wigle_pool.next_key() or "").strip().strip('"').strip("'")
+                    if not raw_token:
+                        break
+                    tok_body = raw_token[6:].strip() if raw_token.lower().startswith("basic ") else raw_token
+                    if ":" in tok_body:
+                        tok_body = base64.b64encode(tok_body.encode("utf-8")).decode("ascii")
+                    headers = {"Authorization": f"Basic {tok_body}", "Accept": "application/json"}
+                    try:
+                        res = await client.get(
+                            "https://api.wigle.net/api/v2/network/search",
+                            params=params,
+                            headers=headers,
+                        )
+                        if res.status_code in (401, 402, 429):
+                            wigle_pool.mark_cooldown(raw_token, 3600.0)
+                            continue
+                        if res.status_code == 200:
+                            data = res.json()
+                            if data.get("success") is True:
+                                for net in data.get("results", []):
+                                    netid = str(net.get("netid") or "")
+                                    qos = int(net.get("qos", 0) or 0)
+                                    n_lat = float(net.get("trilat", 0.0) or 0.0)
+                                    n_lon = float(net.get("trilong", 0.0) or 0.0)
+                                    if netid and abs(n_lat - lat) <= delta and abs(n_lon - lon) <= delta:
+                                        all_recent_coords.append((netid, n_lat, n_lon))
+                                        if qos >= 2:
+                                            high_qos_bssids.add(netid)
+                                break
+                    except Exception:
+                        break
 
             for i, (id_a, lat_a, lon_a) in enumerate(all_recent_coords):
                 for j in range(i + 1, len(all_recent_coords)):
@@ -343,6 +359,8 @@ class LivePhysicalConversionEngine:
                         high_qos_bssids.add(id_a)
                         high_qos_bssids.add(id_b)
             wigle_commercial_bssids = len(high_qos_bssids)
+            if wigle_commercial_bssids > 0:
+                llm_router.set_cached(wigle_pay_ck, wigle_commercial_bssids, ttl_seconds=86400)
 
         return {
             "observed_cico_terminals": observed_cico,

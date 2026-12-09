@@ -1,0 +1,9 @@
+venv/
+.venv/
+__pycache__/
+*.pyc
+.env
+*.pt
+secrets/
+street_ledger.db*
+*.log

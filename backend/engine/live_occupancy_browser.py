@@ -1,8 +1,11 @@
 import os
 import re
+import sys
 import json
 import time
+import base64
 import random
+import tempfile
 import httpx
 import logging
 import asyncio
@@ -17,18 +20,46 @@ logger = logging.getLogger("StreetAI.LiveOccupancyBrowser")
 
 _CORE_GOOGLE_AUTH_COOKIES = {"SID", "HSID", "SSID", "APISID", "SAPISID", "__Secure-1PSID", "__Secure-3PSID"}
 _STATE_FILE_CACHE: Tuple[float, Dict[str, str]] = (0.0, {})
+_B64_STATE_MATERIALIZED: Optional[Path] = None
+
+
+def _resolve_storage_state_path() -> Optional[Path]:
+    """
+    Locates Playwright `storage_state` JSON either from `GMAPS_STORAGE_STATE_PATH`
+    or by decoding `GMAPS_AUTH_STATE_B64` (base64 env var for Railway/Docker containers).
+    """
+    global _B64_STATE_MATERIALIZED
+    raw_path = os.getenv("GMAPS_STORAGE_STATE_PATH", "").strip()
+    if raw_path:
+        p = Path(raw_path)
+        if not p.is_absolute():
+            p = Path(__file__).resolve().parent.parent / p
+        if p.exists():
+            return p
+
+    raw_b64 = os.getenv("GMAPS_AUTH_STATE_B64", "").strip()
+    if raw_b64:
+        if _B64_STATE_MATERIALIZED is not None and _B64_STATE_MATERIALIZED.exists():
+            return _B64_STATE_MATERIALIZED
+        try:
+            decoded = base64.b64decode(raw_b64).decode("utf-8")
+            json.loads(decoded)  # validate JSON before writing
+            tmp_path = Path(tempfile.gettempdir()) / "gmaps_state.json"
+            tmp_path.write_text(decoded, encoding="utf-8")
+            _B64_STATE_MATERIALIZED = tmp_path
+            return tmp_path
+        except Exception as e:
+            logger.warning(f"⚠️ Failed to decode GMAPS_AUTH_STATE_B64: {e}")
+
+    default_local = Path(__file__).resolve().parent.parent / "secrets" / "gmaps_state.json"
+    return default_local if default_local.exists() else None
 
 
 def _load_storage_state_cookies() -> Dict[str, str]:
     """Loads `.google.com` cookies from Playwright `storage_state` JSON (hot-reloads on file mtime change)."""
     global _STATE_FILE_CACHE
-    raw_path = os.getenv("GMAPS_STORAGE_STATE_PATH", "").strip()
-    if not raw_path:
-        return {}
-    p = Path(raw_path)
-    if not p.is_absolute():
-        p = Path(__file__).resolve().parent.parent / p
-    if not p.exists():
+    p = _resolve_storage_state_path()
+    if p is None or not p.exists():
         return {}
     try:
         mtime = p.stat().st_mtime
@@ -51,7 +82,7 @@ def _load_storage_state_cookies() -> Dict[str, str]:
 
 def _load_gmaps_cookies() -> Tuple[Dict[str, str], bool]:
     """
-    Merges Google consent cookies with optional `GMAPS_STORAGE_STATE_PATH` (dedicated Playwright state)
+    Merges Google consent cookies with optional `GMAPS_STORAGE_STATE_PATH` / `GMAPS_AUTH_STATE_B64`
     or `GMAPS_COOKIE_HEADER` to bypass 2026 signed-out Limited View.
     Returns `(cookies_dict, has_authenticated_session)`.
     """
@@ -466,9 +497,10 @@ class LiveOccupancyBrowser:
     """
     Sub-Second, Zero-Chromium Google Maps Live Telemetry Engine:
       1. Raw `tbm=map&tch=1` + `/maps/preview/place` with index-independent structural Popular Times scanner.
-      2. Supports authenticated session cookies via `GMAPS_STORAGE_STATE_PATH` (`secrets/gmaps_state.json`)
+      2. Supports authenticated session cookies via `GMAPS_STORAGE_STATE_PATH` / `GMAPS_AUTH_STATE_B64`
          or `GMAPS_COOKIE_HEADER` to bypass 2026 Limited View with paced jitter & split 14d/20m caching.
-      3. Explicitly flags `limited_view_detected=True` and warns if auth cookies expire (never fabricates %).
+      3. Launches bundled headless Chromium cleanly on Linux/Railway (with Docker sandbox flags)
+         and Windows Chrome/Edge locally.
     """
     _locks: Dict[str, asyncio.Lock] = {}
     _auth_sem: Optional[asyncio.Semaphore] = None
@@ -495,19 +527,25 @@ class LiveOccupancyBrowser:
         local_wd: int,
     ) -> Dict[str, Any]:
         """
-        Real-browser signed-in Playwright fallback using `secrets/gmaps_profile` to bypass 2026 Limited View.
-        Strips `HeadlessChrome` UA and extracts Popular Times via XHR + APP_INITIALIZATION_STATE + DOM aria-labels.
+        Real-browser signed-in Playwright fallback using `secrets/gmaps_profile` (local)
+        or `/tmp/gmaps_profile` hydrated from `GMAPS_AUTH_STATE_B64` (Railway/Linux).
         """
         if os.getenv("ENABLE_GMAPS_PLAYWRIGHT", "false").strip().lower() != "true":
             return {}
 
+        state_path = _resolve_storage_state_path()
         raw_profile = os.getenv("GMAPS_PROFILE_DIR", "secrets/gmaps_profile").strip()
         profile_path = Path(raw_profile)
         if not profile_path.is_absolute():
             profile_path = Path(__file__).resolve().parent.parent / profile_path
+
         if not profile_path.exists():
-            logger.warning(f"⚠️ GMaps Playwright skipped: profile folder not found at {profile_path}")
-            return {}
+            if state_path is not None and state_path.exists():
+                profile_path = Path(tempfile.gettempdir()) / "gmaps_profile"
+                profile_path.mkdir(parents=True, exist_ok=True)
+            else:
+                logger.warning(f"⚠️ GMaps Playwright skipped: profile folder not found at {profile_path}")
+                return {}
 
         daily_budget = int(os.getenv("GMAPS_PLAYWRIGHT_DAILY_BUDGET", "80") or 80)
         today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
@@ -538,7 +576,8 @@ class LiveOccupancyBrowser:
                 return {}
 
             cls._pw_daily_count += 1
-            channel_pref = os.getenv("GMAPS_PLAYWRIGHT_CHANNEL", "chrome").strip() or "chrome"
+            is_linux = sys.platform.startswith("linux")
+            channel_pref = os.getenv("GMAPS_PLAYWRIGHT_CHANNEL", "chromium" if is_linux else "chrome").strip()
             captured_payloads: List[str] = []
             parsed_xhr: Dict[str, Any] = {}
             parsed_dom: Dict[str, Any] = {}
@@ -568,12 +607,20 @@ class LiveOccupancyBrowser:
                 except Exception:
                     pass
 
-            headless_mode = os.getenv("GMAPS_PLAYWRIGHT_HEADLESS", "false").strip().lower() == "true"
+            default_headless = "true" if is_linux else "false"
+            headless_mode = os.getenv("GMAPS_PLAYWRIGHT_HEADLESS", default_headless).strip().lower() == "true"
             chrome_args = [
                 "--disable-blink-features=AutomationControlled",
                 "--no-first-run",
                 "--no-default-browser-check",
             ]
+            if is_linux:
+                chrome_args.extend([
+                    "--no-sandbox",
+                    "--disable-setuid-sandbox",
+                    "--disable-dev-shm-usage",
+                    "--disable-gpu",
+                ])
             if not headless_mode:
                 chrome_args.append("--window-position=-2400,-2400")
 
@@ -588,10 +635,22 @@ class LiveOccupancyBrowser:
                         "args": chrome_args,
                         "viewport": {"width": 1280, "height": 900},
                     }
-                    try:
-                        ctx = await p.chromium.launch_persistent_context(channel=channel_pref, **launch_kwargs)
-                    except Exception:
-                        ctx = await p.chromium.launch_persistent_context(channel="msedge", **launch_kwargs)
+                    if headless_mode:
+                        launch_kwargs["user_agent"] = (
+                            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+                            "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+                        )
+
+                    if is_linux or channel_pref.lower() in ("", "chromium", "bundled"):
+                        ctx = await p.chromium.launch_persistent_context(**launch_kwargs)
+                    else:
+                        try:
+                            ctx = await p.chromium.launch_persistent_context(channel=channel_pref, **launch_kwargs)
+                        except Exception:
+                            try:
+                                ctx = await p.chromium.launch_persistent_context(**launch_kwargs)
+                            except Exception:
+                                ctx = await p.chromium.launch_persistent_context(channel="msedge", **launch_kwargs)
 
                     # Verify persistent profile has Google auth cookies; if empty, hydrate from storage_state JSON
                     async def _get_auth_cookie_names() -> List[str]:
@@ -599,40 +658,35 @@ class LiveOccupancyBrowser:
                         return sorted({c["name"] for c in ck_list if c.get("name") in _CORE_GOOGLE_AUTH_COOKIES})
 
                     auth_names = await _get_auth_cookie_names()
-                    if not auth_names:
-                        raw_state = os.getenv("GMAPS_STORAGE_STATE_PATH", "secrets/gmaps_state.json").strip()
-                        state_path = Path(raw_state)
-                        if not state_path.is_absolute():
-                            state_path = Path(__file__).resolve().parent.parent / state_path
-                        if state_path.exists():
-                            try:
-                                raw_data = json.loads(state_path.read_text(encoding="utf-8"))
-                                google_cks = []
-                                for c in raw_data.get("cookies", []) or []:
-                                    if "google.com" in str(c.get("domain") or "").lower() and c.get("name") and c.get("value"):
-                                        item: Dict[str, Any] = {
-                                            "name": str(c["name"]),
-                                            "value": str(c["value"]),
-                                            "domain": str(c["domain"]),
-                                            "path": str(c.get("path") or "/"),
-                                            "httpOnly": bool(c.get("httpOnly", False)),
-                                            "secure": bool(c.get("secure", True)),
-                                        }
-                                        if isinstance(c.get("expires"), (int, float)) and c["expires"] > 0:
-                                            item["expires"] = float(c["expires"])
-                                        if c.get("sameSite") in ("Strict", "Lax", "None"):
-                                            item["sameSite"] = c["sameSite"]
-                                        google_cks.append(item)
-                                if google_cks:
-                                    await ctx.add_cookies(google_cks)
-                                    auth_names = await _get_auth_cookie_names()
-                            except Exception as e:
-                                logger.debug(f"GMaps state cookie hydration error: {e}")
+                    if not auth_names and state_path is not None and state_path.exists():
+                        try:
+                            raw_data = json.loads(state_path.read_text(encoding="utf-8"))
+                            google_cks = []
+                            for c in raw_data.get("cookies", []) or []:
+                                if "google.com" in str(c.get("domain") or "").lower() and c.get("name") and c.get("value"):
+                                    item: Dict[str, Any] = {
+                                        "name": str(c["name"]),
+                                        "value": str(c["value"]),
+                                        "domain": str(c["domain"]),
+                                        "path": str(c.get("path") or "/"),
+                                        "httpOnly": bool(c.get("httpOnly", False)),
+                                        "secure": bool(c.get("secure", True)),
+                                    }
+                                    if isinstance(c.get("expires"), (int, float)) and c["expires"] > 0:
+                                        item["expires"] = float(c["expires"])
+                                    if c.get("sameSite") in ("Strict", "Lax", "None"):
+                                        item["sameSite"] = c["sameSite"]
+                                    google_cks.append(item)
+                            if google_cks:
+                                await ctx.add_cookies(google_cks)
+                                auth_names = await _get_auth_cookie_names()
+                        except Exception as e:
+                            logger.debug(f"GMaps state cookie hydration error: {e}")
 
                     if not auth_names:
                         logger.warning(
-                            "⚠️ GMaps Playwright aborted: 0 Google auth cookies in secrets/gmaps_profile "
-                            "or secrets/gmaps_state.json — run `python capture_gmaps_auth.py`."
+                            "⚠️ GMaps Playwright aborted: 0 Google auth cookies in profile "
+                            "or GMAPS_AUTH_STATE_B64 — run `python capture_gmaps_auth.py`."
                         )
                         await ctx.close()
                         ctx = None

@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import BrandMark from './BrandMark';
+import { supabase } from '../lib/supabaseClient';
 
 const sans = "'Inter', 'SF Pro Display', -apple-system, BlinkMacSystemFont, sans-serif";
 const mono = "'JetBrains Mono', 'Geist Mono', ui-monospace, SFMono-Regular, monospace";
@@ -79,9 +80,17 @@ const AuthMatrixGrid = () => (
 
 export default function AuthPage({ initialMode = 'login', onNavigate, onAuthenticated, isModal = false }) {
   const [isLogin, setIsLogin] = useState(initialMode === 'login');
+  const [workspaceName, setWorkspaceName] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [authError, setAuthError] = useState('');
+  const [authNotice, setAuthNotice] = useState('');
 
   useEffect(() => {
     setIsLogin(initialMode === 'login');
+    setAuthError('');
+    setAuthNotice('');
   }, [initialMode]);
 
   const completeAuth = () => {
@@ -89,6 +98,66 @@ export default function AuthPage({ initialMode = 'login', onNavigate, onAuthenti
       onAuthenticated();
     } else {
       onNavigate('platform');
+    }
+  };
+
+  const handleOAuth = async (provider) => {
+    setAuthError('');
+    setAuthNotice('');
+    if (!supabase) {
+      completeAuth();
+      return;
+    }
+    setSubmitting(true);
+    const { error } = await supabase.auth.signInWithOAuth({
+      provider,
+      options: { redirectTo: window.location.origin },
+    });
+    setSubmitting(false);
+    if (error) setAuthError(error.message);
+  };
+
+  const handleEmailSubmit = async (e) => {
+    e.preventDefault();
+    setAuthError('');
+    setAuthNotice('');
+    if (!supabase) {
+      completeAuth();
+      return;
+    }
+    if (!email.trim() || !password) {
+      setAuthError('Enter your work email and password.');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      if (isLogin) {
+        const { error } = await supabase.auth.signInWithPassword({
+          email: email.trim(),
+          password,
+        });
+        if (error) throw error;
+        completeAuth();
+      } else {
+        const { data, error } = await supabase.auth.signUp({
+          email: email.trim(),
+          password,
+          options: {
+            data: { workspace_name: workspaceName.trim() },
+            emailRedirectTo: window.location.origin,
+          },
+        });
+        if (error) throw error;
+        if (data?.session) {
+          completeAuth();
+        } else {
+          setAuthNotice('Account created — check your email inbox to confirm your address, then sign in.');
+        }
+      }
+    } catch (err) {
+      setAuthError(err?.message || 'Authentication failed.');
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -261,7 +330,7 @@ export default function AuthPage({ initialMode = 'login', onNavigate, onAuthenti
 
         {/* SSO Buttons */}
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', marginBottom: '22px' }}>
-          <button type="button" onClick={completeAuth} className="auth-btn-secondary">
+          <button type="button" disabled={submitting} onClick={() => handleOAuth('google')} className="auth-btn-secondary">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
               <path d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" fill="#4285F4" />
               <path d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" fill="#34A853" />
@@ -271,7 +340,7 @@ export default function AuthPage({ initialMode = 'login', onNavigate, onAuthenti
             Google
           </button>
 
-          <button type="button" onClick={completeAuth} className="auth-btn-secondary">
+          <button type="button" disabled={submitting} onClick={() => handleOAuth('github')} className="auth-btn-secondary">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
               <path d="M12 2C6.477 2 2 6.477 2 12c0 4.42 2.865 8.166 6.839 9.489.5.092.682-.217.682-.482 0-.237-.008-.866-.013-1.7-2.782.603-3.369-1.34-3.369-1.34-.454-1.156-1.11-1.462-1.11-1.462-.908-.62.069-.608.069-.608 1.003.07 1.531 1.03 1.531 1.03.892 1.529 2.341 1.087 2.91.831.092-.646.35-1.086.636-1.336-2.22-.253-4.555-1.11-4.555-4.943 0-1.091.39-1.984 1.029-2.683-.103-.253-.446-1.27.098-2.647 0 0 .84-.269 2.75 1.025A9.578 9.578 0 0112 6.836c.85.004 1.705.114 2.504.336 1.909-1.294 2.747-1.025 2.747-1.025.546 1.379.203 2.394.1 2.647.64.699 1.028 1.592 1.028 2.683 0 3.842-2.339 4.687-4.566 4.935.359.309.678.919.678 1.852 0 1.336-.012 2.415-.012 2.743 0 .267.18.578.688.48C19.138 20.161 22 16.416 22 12c0-5.523-4.477-10-10-10z" />
             </svg>
@@ -289,13 +358,7 @@ export default function AuthPage({ initialMode = 'login', onNavigate, onAuthenti
         </div>
 
         {/* Auth Form */}
-        <form
-          style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}
-          onSubmit={(e) => {
-            e.preventDefault();
-            completeAuth();
-          }}
-        >
+        <form style={{ display: 'flex', flexDirection: 'column', gap: '14px' }} onSubmit={handleEmailSubmit}>
           {!isLogin && (
             <div>
               <label className="auth-label">Workspace Name</label>
@@ -303,7 +366,13 @@ export default function AuthPage({ initialMode = 'login', onNavigate, onAuthenti
                 <span className="input-icon">
                   <IconWorkspace size={15} />
                 </span>
-                <input type="text" placeholder="Acme Operations" className="auth-input" />
+                <input
+                  type="text"
+                  value={workspaceName}
+                  onChange={(e) => setWorkspaceName(e.target.value)}
+                  placeholder="Acme Operations"
+                  className="auth-input"
+                />
               </div>
             </div>
           )}
@@ -314,7 +383,14 @@ export default function AuthPage({ initialMode = 'login', onNavigate, onAuthenti
               <span className="input-icon">
                 <IconMail size={15} />
               </span>
-              <input type="email" placeholder="name@company.com" className="auth-input" />
+              <input
+                type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="name@company.com"
+                className="auth-input"
+                required
+              />
             </div>
           </div>
 
@@ -324,12 +400,32 @@ export default function AuthPage({ initialMode = 'login', onNavigate, onAuthenti
               <span className="input-icon">
                 <IconLock size={15} />
               </span>
-              <input type="password" placeholder="••••••••••••" className="auth-input" />
+              <input
+                type="password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="••••••••••••"
+                className="auth-input"
+                required
+                minLength={6}
+              />
             </div>
           </div>
 
-          <button type="submit" className="auth-btn-primary" style={{ marginTop: '10px' }}>
-            {isLogin ? 'Enter 1ntegr Platform' : 'Create Account'}
+          {authError && (
+            <div style={{ fontFamily: mono, fontSize: '10.5px', color: '#fca5a5', background: 'rgba(127,29,29,0.22)', border: '1px solid rgba(248,113,113,0.35)', borderRadius: '6px', padding: '8px 10px' }}>
+              // {authError}
+            </div>
+          )}
+
+          {authNotice && (
+            <div style={{ fontFamily: mono, fontSize: '10.5px', color: '#a7f3d0', background: 'rgba(2,44,22,0.45)', border: '1px solid rgba(16,185,129,0.4)', borderRadius: '6px', padding: '8px 10px' }}>
+              // {authNotice}
+            </div>
+          )}
+
+          <button type="submit" disabled={submitting} className="auth-btn-primary" style={{ marginTop: '10px', opacity: submitting ? 0.7 : 1 }}>
+            {submitting ? 'Authenticating...' : isLogin ? 'Enter 1ntegr Platform' : 'Create Account'}
             <IconArrowRight size={15} />
           </button>
         </form>

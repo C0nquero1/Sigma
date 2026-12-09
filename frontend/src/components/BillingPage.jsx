@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { getAccessToken } from '../lib/supabaseClient';
 
 const sans = "'Inter', 'SF Pro Display', -apple-system, BlinkMacSystemFont, sans-serif";
 const mono = "'JetBrains Mono', 'Geist Mono', ui-monospace, SFMono-Regular, monospace";
@@ -6,8 +7,6 @@ const API_BASE = (import.meta?.env?.VITE_API_BASE_URL || 'http://127.0.0.1:8000'
 
 export const BILLING_STORAGE_KEY = 'sigma_billing_state_v1';
 export const API_ACCESS_STORAGE_KEY = 'sigma_api_access_v1';
-
-const EARLY_ADOPTER_COUPONS = ['SIGMA30', 'EARLY30', 'LAUNCH30', 'FIRST100', 'FIRST200'];
 
 const getCurrentMonthKey = () => {
   const d = new Date();
@@ -22,7 +21,7 @@ export const getBillingState = () => {
     monthKey: currentMonth,
     scansUsed: 0,
     scanLimit: 2,
-    coupon: null, // { code, discountPct }
+    coupon: null, // { code, discountPct, remainingSlots }
     transactions: [],
   };
   try {
@@ -31,7 +30,6 @@ export const getBillingState = () => {
     const parsed = JSON.parse(raw);
     const plan = ['free', 'pro', 'premium'].includes(parsed.plan) ? parsed.plan : 'free';
     const scanLimit = plan === 'free' ? 2 : plan === 'pro' ? 60 : 999999;
-    // Automatic monthly reset on the 1st of every month
     const isNewMonth = parsed.monthKey !== currentMonth;
     return {
       ...fallback,
@@ -72,6 +70,69 @@ export const hasRemainingScans = () => {
   return cur.scansUsed < cur.scanLimit;
 };
 
+export const syncBillingFromBackend = async () => {
+  const token = await getAccessToken();
+  if (!token) return getBillingState();
+
+  try {
+    const res = await fetch(`${API_BASE}/api/v1/billing/me`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!res.ok) return getBillingState();
+    const data = await res.json();
+    const cur = getBillingState();
+    const next = saveBillingState({
+      ...cur,
+      plan: data.plan || cur.plan,
+      scansUsed: Number(data.scans_used ?? cur.scansUsed),
+      scanLimit: Number(data.scan_limit ?? cur.scanLimit),
+      monthKey: data.month_key || cur.monthKey,
+    });
+    if (data.api_access) {
+      try {
+        localStorage.setItem(API_ACCESS_STORAGE_KEY, JSON.stringify(data.api_access));
+      } catch {}
+    }
+    return next;
+  } catch {
+    return getBillingState();
+  }
+};
+
+export const verifyPaystackReturn = async (reference) => {
+  const token = await getAccessToken();
+  if (!token || !reference) return null;
+
+  try {
+    const res = await fetch(
+      `${API_BASE}/api/v1/billing/paystack/verify?reference=${encodeURIComponent(reference)}`,
+      { headers: { Authorization: `Bearer ${token}` } }
+    );
+    if (!res.ok) return null;
+    const data = await res.json();
+    const cur = getBillingState();
+    const tx = {
+      id: data.reference || reference,
+      date: new Date().toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' }),
+      desc: `${String(data.plan || 'pro').toUpperCase()} Plan (${data.billing_cycle === 'yearly' ? 'Annual' : 'Monthly'})${data.coupon_code ? ` · Coupon ${data.coupon_code}` : ''}`,
+      amount: data.usd_amount != null ? `$${Number(data.usd_amount).toFixed(2)}` : 'Paid',
+      allowance: data.plan === 'premium' ? 'Unlimited corridor scans' : '60 corridor scans / month',
+      status: 'Paid',
+    };
+    const exists = cur.transactions.some((t) => t.id === tx.id);
+    return saveBillingState({
+      ...cur,
+      plan: data.plan || cur.plan,
+      billingCycle: data.billing_cycle || cur.billingCycle,
+      scanLimit: Number(data.scan_limit ?? cur.scanLimit),
+      scansUsed: Number(data.scans_used ?? cur.scansUsed),
+      transactions: exists ? cur.transactions : [tx, ...cur.transactions],
+    });
+  } catch {
+    return null;
+  }
+};
+
 const verifyCouponWithBackend = async (rawCode) => {
   const code = String(rawCode || '').trim().toUpperCase();
   if (!code) return { valid: false, error: 'Enter a coupon code first.' };
@@ -82,34 +143,48 @@ const verifyCouponWithBackend = async (rawCode) => {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ code }),
     });
-    if (res.ok) {
-      const data = await res.json().catch(() => ({}));
-      if (data?.valid) {
-        return {
-          valid: true,
-          coupon: {
-            code: data.code || code,
-            discountPct: Number(data.discount_pct ?? 30),
-            remainingSlots: data.remaining_slots ?? null,
-          },
-        };
-      }
-      if (data?.detail || data?.message) {
-        return { valid: false, error: data.detail || data.message };
-      }
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data?.valid) {
+      return {
+        valid: true,
+        coupon: {
+          code: data.code || code,
+          discountPct: Number(data.discount_pct ?? 30),
+          remainingSlots: data.remaining_slots ?? null,
+        },
+      };
     }
+    return { valid: false, error: data?.detail || data?.message || 'Invalid or expired coupon code.' };
   } catch {
-    // Fallback while backend coupon endpoint is being wired
+    return { valid: false, error: 'Unable to reach coupon verification server.' };
+  }
+};
+
+const startPaystackCheckout = async ({ planId, billingCycle, couponCode }) => {
+  const token = await getAccessToken();
+  if (!token) {
+    throw new Error('Sign in to your account before starting checkout.');
   }
 
-  if (EARLY_ADOPTER_COUPONS.includes(code) || code.startsWith('SIGMA30-')) {
-    return {
-      valid: true,
-      coupon: { code, discountPct: 30, remainingSlots: null },
-    };
-  }
+  const res = await fetch(`${API_BASE}/api/v1/billing/paystack/initialize`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({
+      plan: planId,
+      billing_cycle: billingCycle,
+      coupon_code: couponCode || null,
+      callback_url: window.location.origin,
+    }),
+  });
 
-  return { valid: false, error: 'Invalid or expired coupon code.' };
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data?.authorization_url) {
+    throw new Error(data?.detail || data?.message || `Checkout initialization failed (HTTP ${res.status}).`);
+  }
+  window.location.href = data.authorization_url;
 };
 
 const computeDiscountedPrice = (basePrice, planId, coupon) => {
@@ -231,7 +306,7 @@ const CouponBar = ({ appliedCoupon, onApply, onRemove }) => {
         </span>
         <span style={{ fontSize: '12px', color: '#a1a1aa' }}>
           {appliedCoupon
-            ? `${appliedCoupon.discountPct}% discount is applied automatically to Pro and Premium plans.`
+            ? `${appliedCoupon.discountPct}% discount is applied automatically to Pro and Premium plans${appliedCoupon.remainingSlots != null ? ` (${appliedCoupon.remainingSlots} early slots left).` : '.'}`
             : 'Have an early-adopter coupon? Apply it to unlock 30% off Pro and Premium.'}
         </span>
       </div>
@@ -312,10 +387,12 @@ export function PlanPaywallModal({ isOpen, reason = 'onboarding', onClose, onPla
   const [cycle, setCycle] = useState('monthly');
   const [billing, setBilling] = useState(() => getBillingState());
   const [processingPlan, setProcessingPlan] = useState(null);
+  const [checkoutError, setCheckoutError] = useState('');
 
   useEffect(() => {
     if (isOpen) {
-      setBilling(getBillingState());
+      setCheckoutError('');
+      syncBillingFromBackend().then((synced) => setBilling(synced));
     }
   }, [isOpen]);
 
@@ -334,7 +411,8 @@ export function PlanPaywallModal({ isOpen, reason = 'onboarding', onClose, onPla
     setBilling(next);
   };
 
-  const handleSelectPlan = (planObj) => {
+  const handleSelectPlan = async (planObj) => {
+    setCheckoutError('');
     if (planObj.id === 'free') {
       if (isExhausted && billing.plan === 'free') return;
       const next = saveBillingState({
@@ -349,30 +427,16 @@ export function PlanPaywallModal({ isOpen, reason = 'onboarding', onClose, onPla
     }
 
     setProcessingPlan(planObj.id);
-    setTimeout(() => {
-      const basePerMo = cycle === 'yearly' ? planObj.yearlyMonthlyPrice : planObj.monthlyPrice;
-      const discountedPerMo = computeDiscountedPrice(basePerMo, planObj.id, activeCoupon);
-      const unitPrice = cycle === 'yearly' ? discountedPerMo * 12 : discountedPerMo;
-      const tx = {
-        id: `INV-${new Date().getFullYear()}-${String(Date.now()).slice(-4)}`,
-        date: new Date().toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' }),
-        desc: `${planObj.name} Plan (${cycle === 'yearly' ? 'Annual' : 'Monthly'})${activeCoupon ? ` · Coupon ${activeCoupon.code} (-${activeCoupon.discountPct}%)` : ''}`,
-        amount: `$${unitPrice.toFixed(2)}`,
-        allowance: planObj.quotaLabel,
-        status: 'Active',
-      };
-      const next = saveBillingState({
-        ...billing,
-        plan: planObj.id,
+    try {
+      await startPaystackCheckout({
+        planId: planObj.id,
         billingCycle: cycle,
-        scanLimit: planObj.id === 'pro' ? 60 : 999999,
-        transactions: [tx, ...billing.transactions],
+        couponCode: activeCoupon?.code || null,
       });
-      setBilling(next);
+    } catch (err) {
+      setCheckoutError(err?.message || 'Could not start Paystack checkout.');
       setProcessingPlan(null);
-      if (onPlanUpdated) onPlanUpdated(next);
-      onClose();
-    }, 700);
+    }
   };
 
   return (
@@ -424,7 +488,7 @@ export function PlanPaywallModal({ isOpen, reason = 'onboarding', onClose, onPla
             </h2>
             <p style={{ fontSize: '13.5px', color: '#a1a1aa', margin: 0 }}>
               {isExhausted
-                ? 'Upgrade to Pro or Premium to continue running real-time corridor scans immediately, or wait for your monthly reset.'
+                ? 'Upgrade to Pro or Premium via Paystack to continue running real-time corridor scans immediately, or wait for your monthly reset.'
                 : 'Start with 2 free scans every month, or unlock daily Business Intel and unlimited scans. API access is licensed separately.'}
             </p>
           </div>
@@ -474,6 +538,12 @@ export function PlanPaywallModal({ isOpen, reason = 'onboarding', onClose, onPla
         </div>
 
         <CouponBar appliedCoupon={activeCoupon} onApply={handleApplyCoupon} onRemove={handleRemoveCoupon} />
+
+        {checkoutError && (
+          <div style={{ marginBottom: '16px', background: 'rgba(127, 29, 29, 0.25)', border: '1px solid rgba(248, 113, 113, 0.4)', borderRadius: '8px', padding: '10px 14px', fontFamily: mono, fontSize: '11px', color: '#fca5a5' }}>
+            // {checkoutError}
+          </div>
+        )}
 
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(270px, 1fr))', gap: '16px' }}>
           {PLANS.map((plan) => {
@@ -563,12 +633,12 @@ export function PlanPaywallModal({ isOpen, reason = 'onboarding', onClose, onPla
                   }}
                 >
                   {processingPlan === plan.id
-                    ? 'Activating Plan...'
+                    ? 'Opening Paystack Checkout...'
                     : freeLocked
                     ? 'Monthly Free Limit Reached'
                     : plan.id === 'free'
                     ? 'Continue with Free (2 Scans/Mo)'
-                    : `Activate ${plan.name}`}
+                    : `Pay with Paystack — ${plan.name}`}
                 </button>
               </div>
             );
@@ -596,8 +666,9 @@ export default function BillingPage({ onNavigateToApi }) {
   const [billingCycle, setBillingCycle] = useState(billing.billingCycle || 'monthly');
   const [activatingPlan, setActivatingPlan] = useState(null);
   const [statusBanner, setStatusBanner] = useState('');
+  const [errorBanner, setErrorBanner] = useState('');
 
-  const [apiAccess] = useState(() => {
+  const [apiAccess, setApiAccess] = useState(() => {
     try {
       const raw = localStorage.getItem(API_ACCESS_STORAGE_KEY);
       return raw ? JSON.parse(raw) : { status: 'locked' };
@@ -606,11 +677,22 @@ export default function BillingPage({ onNavigateToApi }) {
     }
   });
 
+  useEffect(() => {
+    syncBillingFromBackend().then((synced) => {
+      setBilling(synced);
+      try {
+        const raw = localStorage.getItem(API_ACCESS_STORAGE_KEY);
+        if (raw) setApiAccess(JSON.parse(raw));
+      } catch {}
+    });
+  }, []);
+
   const activeCoupon = billing.coupon;
 
   const handleApplyCoupon = (couponObj) => {
     const next = saveBillingState({ ...billing, coupon: couponObj });
     setBilling(next);
+    setErrorBanner('');
     setStatusBanner(`Coupon ${couponObj.code} applied — ${couponObj.discountPct}% off Pro and Premium plans.`);
     setTimeout(() => setStatusBanner(''), 3500);
   };
@@ -620,46 +702,26 @@ export default function BillingPage({ onNavigateToApi }) {
     setBilling(next);
   };
 
-  const handlePlanChange = (planObj) => {
+  const handlePlanChange = async (planObj) => {
     if (planObj.id === billing.plan && billingCycle === billing.billingCycle) return;
+    setErrorBanner('');
+
+    if (planObj.id === 'free') {
+      setStatusBanner('Contact team@1ntegr.com to cancel or downgrade an active Paystack subscription.');
+      return;
+    }
+
     setActivatingPlan(planObj.id);
-    setTimeout(() => {
-      const basePerMo = billingCycle === 'yearly' ? planObj.yearlyMonthlyPrice : planObj.monthlyPrice;
-      const discountedPerMo = computeDiscountedPrice(basePerMo, planObj.id, activeCoupon);
-      const amount =
-        planObj.id === 'free'
-          ? 0
-          : billingCycle === 'yearly'
-          ? discountedPerMo * 12
-          : discountedPerMo;
-
-      const newTx =
-        amount > 0
-          ? [
-              {
-                id: `INV-${new Date().getFullYear()}-${String(Date.now()).slice(-4)}`,
-                date: new Date().toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' }),
-                desc: `${planObj.name} Plan (${billingCycle === 'yearly' ? 'Annual' : 'Monthly'})${activeCoupon ? ` · Coupon ${activeCoupon.code} (-${activeCoupon.discountPct}%)` : ''}`,
-                amount: `$${amount.toFixed(2)}`,
-                allowance: planObj.quotaLabel,
-                status: 'Paid',
-              },
-              ...billing.transactions,
-            ]
-          : billing.transactions;
-
-      const next = saveBillingState({
-        ...billing,
-        plan: planObj.id,
+    try {
+      await startPaystackCheckout({
+        planId: planObj.id,
         billingCycle,
-        scanLimit: planObj.id === 'free' ? 2 : planObj.id === 'pro' ? 60 : 999999,
-        transactions: newTx,
+        couponCode: activeCoupon?.code || null,
       });
-      setBilling(next);
+    } catch (err) {
+      setErrorBanner(err?.message || 'Unable to launch Paystack checkout.');
       setActivatingPlan(null);
-      setStatusBanner(`Subscription updated to ${planObj.name} (${planObj.quotaLabel}).`);
-      setTimeout(() => setStatusBanner(''), 3500);
-    }, 650);
+    }
   };
 
   const remainingScans =
@@ -687,7 +749,6 @@ export default function BillingPage({ onNavigateToApi }) {
         boxSizing: 'border-box',
       }}
     >
-      {/* Subtle Monochrome + Mild 1ntegr Green Dot-Matrix Grid */}
       <div
         style={{
           position: 'fixed',
@@ -700,7 +761,7 @@ export default function BillingPage({ onNavigateToApi }) {
       />
 
       <div style={{ position: 'relative', zIndex: 1, maxWidth: '1360px', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '32px' }}>
-        {/* HEADER — Starts Directly With Billing & Subscriptions */}
+        {/* HEADER */}
         <div
           style={{
             display: 'flex',
@@ -750,10 +811,14 @@ export default function BillingPage({ onNavigateToApi }) {
             &gt; {statusBanner}
           </div>
         )}
+        {errorBanner && (
+          <div style={{ background: 'rgba(127, 29, 29, 0.25)', border: '1px solid rgba(248, 113, 113, 0.4)', borderRadius: '8px', padding: '12px 16px', fontFamily: mono, fontSize: '11.5px', color: '#fca5a5' }}>
+            // {errorBanner}
+          </div>
+        )}
 
         {/* TOP METRICS: LIVE MONTHLY SCAN QUOTA + SEPARATE API LICENSE STATUS */}
         <div className="bil-split" style={{ gap: '20px' }}>
-          {/* Monthly Scan Quota Card */}
           <div style={{ position: 'relative', background: '#060606', border: '1px solid rgba(255,255,255,0.09)', borderRadius: '12px', padding: '26px' }}>
             <CornerReticles />
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
@@ -789,7 +854,6 @@ export default function BillingPage({ onNavigateToApi }) {
             </div>
           </div>
 
-          {/* Separate Enterprise API Access Card */}
           <div style={{ position: 'relative', background: '#060807', border: '1px solid rgba(16, 185, 129, 0.28)', borderRadius: '12px', padding: '26px', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: '16px' }}>
             <div>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
@@ -843,7 +907,7 @@ export default function BillingPage({ onNavigateToApi }) {
                 Workspace Subscription Tiers
               </h2>
               <p style={{ fontSize: '13px', color: '#71717a', margin: 0 }}>
-                Select a monthly or annual plan. Switch or upgrade anytime.
+                Select a monthly or annual plan. Checkout secured by Paystack.
               </p>
             </div>
 
@@ -968,7 +1032,7 @@ export default function BillingPage({ onNavigateToApi }) {
                     }}
                   >
                     {activatingPlan === plan.id
-                      ? 'Updating Subscription...'
+                      ? 'Opening Paystack Checkout...'
                       : isCurrent
                       ? 'Current Plan'
                       : plan.id === 'free'
@@ -981,7 +1045,7 @@ export default function BillingPage({ onNavigateToApi }) {
           </div>
         </div>
 
-        {/* REAL SESSION SUBSCRIPTION LEDGER (NO MOCK INVOICES) */}
+        {/* REAL SESSION SUBSCRIPTION LEDGER */}
         <div style={{ background: '#060606', borderRadius: '12px', padding: '26px', border: '1px solid rgba(255,255,255,0.09)' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '18px' }}>
             <h3 style={{ fontSize: '15px', fontWeight: '650', color: '#ffffff', margin: 0 }}>Subscription Ledger</h3>

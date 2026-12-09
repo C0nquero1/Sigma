@@ -1,4 +1,5 @@
 import os
+import re
 import json
 import time
 import uuid
@@ -13,7 +14,7 @@ logger = logging.getLogger("StreetAI.Database")
 class UnifiedGlobalLedger:
     """
     100% Empirical Tiered Memory Grid, Balanced Double-Entry Ledger & Analytical Store.
-    - Tier 1: Redis (forced IPv4 127.0.0.1 with socket timeout & keepalive) for live state
+    - Tier 1: Redis (local redis:// or cloud Upstash rediss:// TLS) for live state
               caching and optional machine-to-machine edge telemetry (Frigate, ESP32, Odoo).
     - Tier 2: SQLite WAL Immutable Ledger (`street_ledger.db`) storing:
               1. `historical_volume` & `telemetry_observations` (real recorded time-series snapshots)
@@ -25,19 +26,21 @@ class UnifiedGlobalLedger:
     """
     def __init__(self, redis_url: Optional[str] = None, db_path: str = "street_ledger.db"):
         self.db_path = db_path
-        raw_url = redis_url or os.getenv("REDIS_URL", "redis://127.0.0.1:6379/0")
-        clean_url = raw_url.replace("localhost", "127.0.0.1")
+        raw_redis = (redis_url or os.getenv("REDIS_URL") or "redis://127.0.0.1:6379/0").strip()
+        clean_redis_url = raw_redis.replace("localhost", "127.0.0.1")
+        safe_url = re.sub(r"://([^:@/]*):([^@/]+)@", r"://\1:***@", clean_redis_url)
+
         try:
             self.redis_client = redis.from_url(
-                clean_url,
-                decode_responses=True,
-                socket_connect_timeout=2.5,
-                socket_timeout=2.5,
+                clean_redis_url,
+                socket_connect_timeout=3.0,
+                socket_timeout=3.0,
                 retry_on_timeout=True,
+                socket_keepalive=True,
                 health_check_interval=30,
             )
             self.redis_client.ping()
-            logger.info(f"🟢 Redis Tiered Memory Grid operational on {clean_url}.")
+            logger.info(f"🟢 Redis Tiered Memory Grid operational on {safe_url}.")
         except Exception as e:
             logger.warning(f"🟡 Redis cache unavailable. Operating without live state caching: {e}")
             self.redis_client = None

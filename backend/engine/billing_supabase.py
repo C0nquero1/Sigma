@@ -1,0 +1,637 @@
+import os
+import hmac
+import time
+import json
+import hashlib
+import logging
+import asyncio
+from datetime import datetime, timezone
+from typing import Optional, Dict, Any, Tuple
+
+import httpx
+from fastapi import APIRouter, HTTPException, Header, Request
+from pydantic import BaseModel, Field
+
+logger = logging.getLogger("StreetAI.BillingSupabase")
+
+billing_router = APIRouter(prefix="/api/v1/billing", tags=["Billing & Auth"])
+
+PLAN_CATALOG: Dict[str, Dict[str, Any]] = {
+    "free": {"monthly_usd": 0.0, "yearly_monthly_usd": 0.0, "scan_limit": 2},
+    "pro": {"monthly_usd": 39.0, "yearly_monthly_usd": 29.0, "scan_limit": 60},
+    "premium": {"monthly_usd": 139.0, "yearly_monthly_usd": 109.0, "scan_limit": 999999},
+}
+
+_SUPABASE_CLIENT = None
+_NGN_FX_CACHE: Tuple[float, float] = (0.0, 0.0)
+
+
+def _current_month_key() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m")
+
+
+def get_supabase_admin():
+    """Singleton Supabase service-role client (bypasses RLS for server-enforced quotas & webhooks)."""
+    global _SUPABASE_CLIENT
+    if _SUPABASE_CLIENT is not None:
+        return _SUPABASE_CLIENT
+
+    url = os.getenv("SUPABASE_URL", "").strip()
+    key = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
+    if not url or not key:
+        return None
+
+    from supabase import create_client
+    _SUPABASE_CLIENT = create_client(url, key)
+    return _SUPABASE_CLIENT
+
+
+def _extract_bearer_token(authorization: Optional[str]) -> Optional[str]:
+    if not authorization:
+        return None
+    parts = authorization.strip().split(" ", 1)
+    if len(parts) == 2 and parts[0].lower() == "bearer" and parts[1].strip():
+        return parts[1].strip()
+    return None
+
+
+async def verify_supabase_user(authorization: Optional[str], required: bool = True) -> Optional[Dict[str, str]]:
+    """Verifies a Supabase access token via Supabase Auth API (works with both HS256 & asymmetric JWKS)."""
+    token = _extract_bearer_token(authorization)
+    if not token:
+        if required:
+            raise HTTPException(status_code=401, detail="Authentication required. Please sign in.")
+        return None
+
+    sb = get_supabase_admin()
+    if sb is None:
+        if required:
+            raise HTTPException(status_code=503, detail="Supabase is not configured on the backend.")
+        return None
+
+    try:
+        res = await asyncio.to_thread(sb.auth.get_user, token)
+        user = getattr(res, "user", None)
+        if not user or not getattr(user, "id", None):
+            raise HTTPException(status_code=401, detail="Invalid or expired session token.")
+        meta = getattr(user, "user_metadata", None) or {}
+        return {
+            "id": str(user.id),
+            "email": str(getattr(user, "email", "") or ""),
+            "workspace_name": str(meta.get("workspace_name") or ""),
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.debug(f"Supabase token verification failed: {e}")
+        if required:
+            raise HTTPException(status_code=401, detail="Session expired. Please sign in again.")
+        return None
+
+
+def _ensure_and_reset_profile_sync(user_id: str, email: str, workspace_name: str = "") -> Dict[str, Any]:
+    sb = get_supabase_admin()
+    if sb is None:
+        raise RuntimeError("Supabase client unavailable")
+
+    month_key = _current_month_key()
+    res = sb.table("profiles").select("*").eq("id", user_id).limit(1).execute()
+    rows = res.data or []
+
+    if not rows:
+        new_row = {
+            "id": user_id,
+            "email": email,
+            "workspace_name": workspace_name,
+            "plan": "free",
+            "subscription_status": "inactive",
+            "scans_used_month": 0,
+            "quota_month_key": month_key,
+        }
+        sb.table("profiles").upsert(new_row, on_conflict="id").execute()
+        profile = new_row
+    else:
+        profile = dict(rows[0])
+        # Automatic monthly reset on the 1st of every month
+        if profile.get("quota_month_key") != month_key:
+            sb.table("profiles").update({
+                "scans_used_month": 0,
+                "quota_month_key": month_key,
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            }).eq("id", user_id).execute()
+            profile["scans_used_month"] = 0
+            profile["quota_month_key"] = month_key
+
+    plan = profile.get("plan", "free")
+    if plan not in PLAN_CATALOG:
+        plan = "free"
+    profile["plan"] = plan
+    profile["scan_limit"] = PLAN_CATALOG[plan]["scan_limit"]
+    return profile
+
+
+async def enforce_user_scan_quota(authorization: Optional[str]) -> Optional[Dict[str, Any]]:
+    """
+    Called at the top of `/api/v1/intelligence/scan`.
+    - When Supabase is configured and `ENFORCE_AUTH_ON_SCAN=true`, requires a valid JWT and checks monthly quota.
+    - Returns the verified user profile (or None if auth enforcement is explicitly disabled).
+    """
+    sb = get_supabase_admin()
+    enforce = os.getenv("ENFORCE_AUTH_ON_SCAN", "true").strip().lower() in ("1", "true", "yes")
+    if sb is None:
+        return None
+
+    user = await verify_supabase_user(authorization, required=enforce)
+    if not user:
+        return None
+
+    profile = await asyncio.to_thread(
+        _ensure_and_reset_profile_sync, user["id"], user["email"], user.get("workspace_name", "")
+    )
+    plan = profile["plan"]
+    limit = PLAN_CATALOG[plan]["scan_limit"]
+    used = int(profile.get("scans_used_month", 0) or 0)
+
+    if plan != "premium" and used >= limit:
+        raise HTTPException(
+            status_code=402,
+            detail={
+                "code": "QUOTA_EXCEEDED",
+                "message": f"Monthly scan quota reached ({used}/{limit}). Upgrade to Pro or Premium to continue.",
+                "plan": plan,
+                "scans_used": used,
+                "scan_limit": limit,
+            },
+        )
+    return profile
+
+
+async def record_user_scan_usage(
+    profile: Optional[Dict[str, Any]],
+    prompt: str,
+    location_name: str,
+    h3_cell: str,
+) -> Optional[int]:
+    """Increments `profiles.scans_used_month` and inserts an audit row into `scan_logs`."""
+    if not profile or not profile.get("id"):
+        return None
+    sb = get_supabase_admin()
+    if sb is None:
+        return None
+
+    def _write_sync() -> int:
+        uid = profile["id"]
+        cur = _ensure_and_reset_profile_sync(uid, profile.get("email", ""))
+        next_used = int(cur.get("scans_used_month", 0) or 0) + 1
+        sb.table("profiles").update({
+            "scans_used_month": next_used,
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }).eq("id", uid).execute()
+        sb.table("scan_logs").insert({
+            "user_id": uid,
+            "prompt": (prompt or "")[:500],
+            "location_name": (location_name or "")[:200],
+            "h3_cell": (h3_cell or "")[:64],
+        }).execute()
+        return next_used
+
+    try:
+        return await asyncio.to_thread(_write_sync)
+    except Exception as e:
+        logger.warning(f"Failed to record scan usage in Supabase: {e}")
+        return None
+
+
+async def _get_live_usd_ngn_rate() -> float:
+    global _NGN_FX_CACHE
+    now = time.time()
+    if _NGN_FX_CACHE[1] > 0 and (now - _NGN_FX_CACHE[0]) < 1800:
+        return _NGN_FX_CACHE[1]
+
+    fallback_rate = float(os.getenv("PAYSTACK_NGN_RATE", "1500") or 1500)
+    try:
+        async with httpx.AsyncClient(timeout=4.0) as client:
+            r = await client.get("https://open.er-api.com/v6/latest/USD")
+            if r.status_code == 200:
+                rate = float(r.json().get("rates", {}).get("NGN") or 0.0)
+                if rate > 500:
+                    _NGN_FX_CACHE = (now, rate)
+                    return rate
+    except Exception:
+        pass
+    return fallback_rate
+
+
+def _validate_coupon_sync(raw_code: str) -> Dict[str, Any]:
+    code = (raw_code or "").strip().upper()
+    if not code:
+        return {"valid": False, "message": "Enter a coupon code."}
+
+    sb = get_supabase_admin()
+    if sb is None:
+        return {"valid": False, "message": "Coupon validation service unavailable."}
+
+    res = sb.table("coupons").select("*").eq("code", code).limit(1).execute()
+    rows = res.data or []
+    if not rows:
+        return {"valid": False, "message": "Invalid coupon code."}
+
+    row = rows[0]
+    if not row.get("active"):
+        return {"valid": False, "message": "This coupon is no longer active."}
+
+    expires_at = row.get("expires_at")
+    if expires_at:
+        try:
+            exp_dt = datetime.fromisoformat(str(expires_at).replace("Z", "+00:00"))
+            if exp_dt <= datetime.now(timezone.utc):
+                return {"valid": False, "message": "This coupon has expired."}
+        except Exception:
+            pass
+
+    max_r = int(row.get("max_redemptions", 200) or 200)
+    cur_r = int(row.get("current_redemptions", 0) or 0)
+    if cur_r >= max_r:
+        return {"valid": False, "message": "Early-access coupon limit (200 slots) has been reached."}
+
+    return {
+        "valid": True,
+        "code": row["code"],
+        "discount_pct": int(row.get("discount_pct", 30) or 30),
+        "remaining_slots": max(0, max_r - cur_r),
+    }
+
+
+def _fulfill_paystack_charge_sync(
+    user_id: str,
+    email: str,
+    plan: str,
+    reference: str,
+    coupon_code: Optional[str] = None,
+    customer_code: Optional[str] = None,
+    subscription_code: Optional[str] = None,
+) -> Dict[str, Any]:
+    sb = get_supabase_admin()
+    if sb is None:
+        raise RuntimeError("Supabase client unavailable")
+
+    plan_clean = plan if plan in ("pro", "premium") else "pro"
+    _ensure_and_reset_profile_sync(user_id, email)
+
+    if coupon_code:
+        try:
+            sb.rpc("redeem_coupon_atomic", {
+                "p_code": coupon_code.strip().upper(),
+                "p_user_id": user_id,
+                "p_payment_ref": reference,
+            }).execute()
+        except Exception as e:
+            logger.warning(f"Coupon redemption RPC warning ({coupon_code}): {e}")
+
+    update_fields: Dict[str, Any] = {
+        "plan": plan_clean,
+        "subscription_status": "active",
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }
+    if customer_code:
+        update_fields["paystack_customer_code"] = customer_code
+    if subscription_code:
+        update_fields["paystack_subscription_code"] = subscription_code
+
+    sb.table("profiles").update(update_fields).eq("id", user_id).execute()
+    return _ensure_and_reset_profile_sync(user_id, email)
+
+
+# ============================================================================
+# PYDANTIC REQUEST SCHEMAS
+# ============================================================================
+class CouponValidateRequest(BaseModel):
+    code: str = Field(..., min_length=2, max_length=40)
+
+
+class PaystackInitRequest(BaseModel):
+    plan: str = Field(..., description="'pro' or 'premium'")
+    billing_cycle: str = Field(default="monthly", description="'monthly' or 'yearly'")
+    coupon_code: Optional[str] = None
+    callback_url: Optional[str] = None
+
+
+class ApiAccessSubmission(BaseModel):
+    orgName: str = Field(default="")
+    contactEmail: str = Field(..., min_length=4)
+    useCase: str = Field(default="")
+    expectedVolume: str = Field(default="")
+    requestId: Optional[str] = None
+
+
+class ApiActivateRequest(BaseModel):
+    grant_code: str = Field(..., min_length=6)
+    request_id: Optional[str] = None
+
+
+# ============================================================================
+# ROUTES
+# ============================================================================
+@billing_router.get("/me")
+async def get_billing_profile(authorization: Optional[str] = Header(default=None)):
+    """Returns authenticated user's live plan, monthly scan count, and API access approval status."""
+    user = await verify_supabase_user(authorization, required=True)
+    profile = await asyncio.to_thread(
+        _ensure_and_reset_profile_sync, user["id"], user["email"], user.get("workspace_name", "")
+    )
+
+    def _get_api_status_sync() -> Dict[str, Any]:
+        sb = get_supabase_admin()
+        r = (
+            sb.table("api_access_requests")
+            .select("id, status, company, email, use_case, created_at")
+            .eq("user_id", user["id"])
+            .order("created_at", desc=True)
+            .limit(1)
+            .execute()
+        )
+        rows = r.data or []
+        if not rows:
+            return {"status": "locked"}
+        row = rows[0]
+        return {
+            "status": row.get("status", "pending"),
+            "requestId": f"REQ-{row['id']}",
+            "orgName": row.get("company", ""),
+            "contactEmail": row.get("email", ""),
+            "useCase": row.get("use_case", ""),
+        }
+
+    api_access = await asyncio.to_thread(_get_api_status_sync)
+    return {
+        "user_id": profile["id"],
+        "email": profile["email"],
+        "workspace_name": profile.get("workspace_name", ""),
+        "plan": profile["plan"],
+        "subscription_status": profile.get("subscription_status", "inactive"),
+        "scans_used": int(profile.get("scans_used_month", 0) or 0),
+        "scan_limit": int(profile["scan_limit"]),
+        "month_key": profile.get("quota_month_key", _current_month_key()),
+        "api_access": api_access,
+    }
+
+
+@billing_router.post("/validate-coupon")
+async def validate_coupon(payload: CouponValidateRequest):
+    """Validates promo codes (e.g. 1NTEGR30) live against Supabase `coupons` table."""
+    return await asyncio.to_thread(_validate_coupon_sync, payload.code)
+
+
+@billing_router.post("/paystack/initialize")
+async def initialize_paystack_checkout(
+    payload: PaystackInitRequest,
+    authorization: Optional[str] = Header(default=None),
+):
+    """Creates a server-priced Paystack checkout session with validated 30% coupon discount."""
+    user = await verify_supabase_user(authorization, required=True)
+    paystack_secret = os.getenv("PAYSTACK_SECRET_KEY", "").strip()
+    if not paystack_secret:
+        raise HTTPException(status_code=503, detail="PAYSTACK_SECRET_KEY is not configured on the backend.")
+
+    plan_id = payload.plan.strip().lower()
+    if plan_id not in ("pro", "premium"):
+        raise HTTPException(status_code=400, detail="Select 'pro' or 'premium' to start Paystack checkout.")
+
+    cycle = "yearly" if payload.billing_cycle.strip().lower() == "yearly" else "monthly"
+    plan_cfg = PLAN_CATALOG[plan_id]
+    base_usd = (plan_cfg["yearly_monthly_usd"] * 12.0) if cycle == "yearly" else plan_cfg["monthly_usd"]
+
+    applied_coupon_code: Optional[str] = None
+    discount_pct = 0
+    if payload.coupon_code and payload.coupon_code.strip():
+        c_check = await asyncio.to_thread(_validate_coupon_sync, payload.coupon_code)
+        if not c_check.get("valid"):
+            raise HTTPException(status_code=400, detail=c_check.get("message", "Invalid coupon code."))
+        applied_coupon_code = c_check["code"]
+        discount_pct = int(c_check["discount_pct"])
+
+    final_usd = round(base_usd * (1.0 - discount_pct / 100.0), 2)
+    paystack_currency = os.getenv("PAYSTACK_CURRENCY", "NGN").strip().upper()
+    if paystack_currency == "USD":
+        charge_amount = final_usd
+        fx_used = 1.0
+    else:
+        paystack_currency = "NGN"
+        fx_used = await _get_live_usd_ngn_rate()
+        charge_amount = round(final_usd * fx_used, 2)
+
+    amount_subunit = max(100, int(round(charge_amount * 100)))
+    frontend_origin = (payload.callback_url or os.getenv("FRONTEND_APP_URL", "http://localhost:5173")).rstrip("/")
+    callback_url = f"{frontend_origin}/?paystack_callback=1"
+
+    body = {
+        "email": user["email"],
+        "amount": amount_subunit,
+        "currency": paystack_currency,
+        "callback_url": callback_url,
+        "metadata": {
+            "user_id": user["id"],
+            "plan": plan_id,
+            "billing_cycle": cycle,
+            "coupon_code": applied_coupon_code or "",
+            "usd_amount": final_usd,
+            "fx_rate": fx_used,
+        },
+    }
+
+    async with httpx.AsyncClient(timeout=12.0) as client:
+        r = await client.post(
+            "https://api.paystack.co/transaction/initialize",
+            headers={
+                "Authorization": f"Bearer {paystack_secret}",
+                "Content-Type": "application/json",
+            },
+            json=body,
+        )
+        data = r.json() if r.content else {}
+        if r.status_code != 200 or not data.get("status"):
+            err_msg = data.get("message") or f"Paystack initialize failed (HTTP {r.status_code})"
+            logger.error(f"Paystack init error: {err_msg}")
+            raise HTTPException(status_code=502, detail=err_msg)
+
+        tx_data = data.get("data") or {}
+        return {
+            "authorization_url": tx_data.get("authorization_url"),
+            "access_code": tx_data.get("access_code"),
+            "reference": tx_data.get("reference"),
+            "currency": paystack_currency,
+            "amount_display": charge_amount,
+            "usd_amount": final_usd,
+        }
+
+
+@billing_router.get("/paystack/verify")
+async def verify_paystack_transaction(
+    reference: str,
+    authorization: Optional[str] = Header(default=None),
+):
+    """Directly verifies a Paystack transaction reference after redirect and upgrades the user immediately."""
+    user = await verify_supabase_user(authorization, required=True)
+    paystack_secret = os.getenv("PAYSTACK_SECRET_KEY", "").strip()
+    if not paystack_secret:
+        raise HTTPException(status_code=503, detail="PAYSTACK_SECRET_KEY missing.")
+
+    async with httpx.AsyncClient(timeout=12.0) as client:
+        r = await client.get(
+            f"https://api.paystack.co/transaction/verify/{reference.strip()}",
+            headers={"Authorization": f"Bearer {paystack_secret}"},
+        )
+        data = r.json() if r.content else {}
+        if r.status_code != 200 or not data.get("status"):
+            raise HTTPException(status_code=400, detail=data.get("message") or "Unable to verify Paystack payment.")
+
+        tx = data.get("data") or {}
+        if tx.get("status") != "success":
+            raise HTTPException(status_code=400, detail=f"Payment status is '{tx.get('status')}', not success.")
+
+        meta = tx.get("metadata") or {}
+        meta_uid = str(meta.get("user_id") or "")
+        if meta_uid and meta_uid != user["id"]:
+            raise HTTPException(status_code=403, detail="Transaction does not belong to the signed-in account.")
+
+        plan = str(meta.get("plan") or "pro")
+        coupon_code = str(meta.get("coupon_code") or "").strip() or None
+        customer_code = str((tx.get("customer") or {}).get("customer_code") or "") or None
+
+        profile = await asyncio.to_thread(
+            _fulfill_paystack_charge_sync,
+            user["id"],
+            user["email"],
+            plan,
+            reference.strip(),
+            coupon_code,
+            customer_code,
+            None,
+        )
+        return {
+            "verified": True,
+            "reference": reference.strip(),
+            "plan": profile["plan"],
+            "scan_limit": profile["scan_limit"],
+            "scans_used": int(profile.get("scans_used_month", 0) or 0),
+            "usd_amount": meta.get("usd_amount"),
+            "billing_cycle": meta.get("billing_cycle", "monthly"),
+            "coupon_code": coupon_code,
+        }
+
+
+@billing_router.post("/paystack/webhook")
+async def handle_paystack_webhook(request: Request):
+    """Receives Paystack server-to-server events, validates HMAC-SHA512 signature, and syncs Supabase."""
+    paystack_secret = os.getenv("PAYSTACK_SECRET_KEY", "").strip()
+    if not paystack_secret:
+        raise HTTPException(status_code=503, detail="PAYSTACK_SECRET_KEY missing.")
+
+    raw_body = await request.body()
+    sig_header = request.headers.get("x-paystack-signature", "").strip()
+    expected_sig = hmac.new(paystack_secret.encode("utf-8"), raw_body, hashlib.sha512).hexdigest()
+    if not sig_header or not hmac.compare_digest(sig_header, expected_sig):
+        raise HTTPException(status_code=401, detail="Invalid Paystack webhook signature.")
+
+    event_payload = json.loads(raw_body.decode("utf-8") or "{}")
+    event_type = str(event_payload.get("event") or "")
+    tx = event_payload.get("data") or {}
+
+    if event_type == "charge.success":
+        meta = tx.get("metadata") or {}
+        uid = str(meta.get("user_id") or "").strip()
+        email = str((tx.get("customer") or {}).get("email") or "").strip()
+        plan = str(meta.get("plan") or "pro")
+        ref = str(tx.get("reference") or "").strip()
+        coupon_code = str(meta.get("coupon_code") or "").strip() or None
+        customer_code = str((tx.get("customer") or {}).get("customer_code") or "") or None
+        if uid and ref:
+            await asyncio.to_thread(
+                _fulfill_paystack_charge_sync,
+                uid,
+                email,
+                plan,
+                ref,
+                coupon_code,
+                customer_code,
+                None,
+            )
+            logger.info(f"✅ Paystack webhook activated '{plan}' for user {uid} (ref={ref})")
+
+    elif event_type in ("subscription.disable", "subscription.not_renew"):
+        customer_code = str((tx.get("customer") or {}).get("customer_code") or "").strip()
+        sb = get_supabase_admin()
+        if sb and customer_code:
+            def _downgrade():
+                sb.table("profiles").update({
+                    "plan": "free",
+                    "subscription_status": "canceled",
+                    "updated_at": datetime.now(timezone.utc).isoformat(),
+                }).eq("paystack_customer_code", customer_code).execute()
+            await asyncio.to_thread(_downgrade)
+            logger.info(f"🔻 Paystack webhook downgraded customer {customer_code} to free")
+
+    return {"received": True}
+
+
+@billing_router.post("/api-request")
+async def submit_api_access_request(
+    payload: ApiAccessSubmission,
+    authorization: Optional[str] = Header(default=None),
+):
+    """Logs an Enterprise API access request in Supabase `api_access_requests`."""
+    user = await verify_supabase_user(authorization, required=False)
+    sb = get_supabase_admin()
+    if sb is None:
+        raise HTTPException(status_code=503, detail="Supabase unavailable.")
+
+    def _insert_sync():
+        row = {
+            "user_id": user["id"] if user else None,
+            "email": payload.contactEmail.strip(),
+            "company": payload.orgName.strip(),
+            "use_case": f"{payload.useCase.strip()} | Est: {payload.expectedVolume.strip()}".strip(" |"),
+            "status": "pending",
+        }
+        res = sb.table("api_access_requests").insert(row).execute()
+        created = (res.data or [{}])[0]
+        return f"REQ-{created.get('id', int(time.time()))}"
+
+    req_id = await asyncio.to_thread(_insert_sync)
+    return {"status": "pending", "request_id": req_id}
+
+
+@billing_router.post("/api-activate")
+async def activate_api_grant_code(
+    payload: ApiActivateRequest,
+    authorization: Optional[str] = Header(default=None),
+):
+    """Validates a founder-issued `approval_code` strictly against Supabase `api_access_requests`."""
+    user = await verify_supabase_user(authorization, required=True)
+    sb = get_supabase_admin()
+    if sb is None:
+        raise HTTPException(status_code=503, detail="Supabase unavailable.")
+
+    code = payload.grant_code.strip()
+
+    def _verify_sync() -> bool:
+        res = (
+            sb.table("api_access_requests")
+            .select("*")
+            .eq("approval_code", code)
+            .eq("status", "approved")
+            .limit(1)
+            .execute()
+        )
+        rows = res.data or []
+        if not rows:
+            return False
+        row = rows[0]
+        if not row.get("user_id"):
+            sb.table("api_access_requests").update({"user_id": user["id"]}).eq("id", row["id"]).execute()
+        return True
+
+    approved = await asyncio.to_thread(_verify_sync)
+    if not approved:
+        raise HTTPException(status_code=403, detail="Invalid or unapproved activation code.")
+    return {"approved": True}

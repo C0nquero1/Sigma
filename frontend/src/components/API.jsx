@@ -14,16 +14,14 @@ import {
   ShieldAlert,
   Lock,
 } from 'lucide-react';
-import { API_ACCESS_STORAGE_KEY } from './BillingPage';
+import { API_ACCESS_STORAGE_KEY, syncBillingFromBackend } from './BillingPage';
+import { getAccessToken } from '../lib/supabaseClient';
 
 const sans = "'Inter', 'SF Pro Display', -apple-system, BlinkMacSystemFont, sans-serif";
 const mono = "'JetBrains Mono', 'Geist Mono', ui-monospace, SFMono-Regular, monospace";
 const API_BASE = (import.meta?.env?.VITE_API_BASE_URL || 'http://127.0.0.1:8000').replace(/\/$/, '');
 const API_KEYS_STORAGE_KEY = 'sigma_user_api_keys_v1';
 const API_HOOKS_STORAGE_KEY = 'sigma_user_api_webhooks_v1';
-
-// Team approval verification endpoint/prefix (backend validates issued grant codes)
-const TEAM_GRANT_PREFIX = '1NTEGR-APPROVED-';
 
 const CornerReticles = ({ color = 'rgba(16, 185, 129, 0.45)', size = 8 }) => (
   <>
@@ -38,7 +36,7 @@ export default function APIView() {
   const [accessState, setAccessState] = useState(() => {
     try {
       const raw = localStorage.getItem(API_ACCESS_STORAGE_KEY);
-      return raw ? JSON.parse(raw) : { status: 'locked' }; // 'locked' | 'pending' | 'approved'
+      return raw ? JSON.parse(raw) : { status: 'locked' };
     } catch {
       return { status: 'locked' };
     }
@@ -91,6 +89,15 @@ export default function APIView() {
     }
   };
 
+  useEffect(() => {
+    syncBillingFromBackend().then(() => {
+      try {
+        const raw = localStorage.getItem(API_ACCESS_STORAGE_KEY);
+        if (raw) setAccessState(JSON.parse(raw));
+      } catch {}
+    });
+  }, []);
+
   // Real gateway ping when approved
   useEffect(() => {
     if (accessState.status !== 'approved') return;
@@ -98,7 +105,7 @@ export default function APIView() {
     const checkGateway = async () => {
       const t0 = performance.now();
       try {
-        const res = await fetch(`${API_BASE}/health`);
+        const res = await fetch(`${API_BASE}/api/v1/health`);
         const ms = Math.max(1, Math.round(performance.now() - t0));
         if (!cancelled) {
           setGatewayHealth({ online: res.ok, latencyMs: ms });
@@ -106,7 +113,7 @@ export default function APIView() {
             {
               id: Date.now(),
               method: 'GET',
-              endpoint: '/health',
+              endpoint: '/api/v1/health',
               status: res.status,
               ms,
               time: new Date().toLocaleTimeString('en-GB', { hour12: false }),
@@ -132,7 +139,32 @@ export default function APIView() {
       setRequestNotice('Enter your organization name and work email to generate an API review ticket.');
       return;
     }
-    const requestId = accessState.requestId || `REQ-${new Date().getFullYear()}-${String(Date.now()).slice(-4)}`;
+
+    const token = await getAccessToken();
+    const headers = { 'Content-Type': 'application/json' };
+    if (token) headers.Authorization = `Bearer ${token}`;
+
+    let requestId = accessState.requestId || `REQ-${new Date().getFullYear()}-${String(Date.now()).slice(-4)}`;
+    try {
+      const res = await fetch(`${API_BASE}/api/v1/billing/api-request`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          orgName: orgName.trim(),
+          contactEmail: contactEmail.trim(),
+          useCase: useCase.trim(),
+          expectedVolume,
+          requestId,
+        }),
+      });
+      if (res.ok) {
+        const data = await res.json().catch(() => ({}));
+        if (data?.request_id) requestId = data.request_id;
+      }
+    } catch {
+      // handled gracefully below
+    }
+
     const next = {
       status: 'pending',
       requestId,
@@ -142,17 +174,6 @@ export default function APIView() {
       expectedVolume,
       submittedAt: new Date().toISOString(),
     };
-
-    // Notify backend queue if endpoint exists (graceful if backend update is next)
-    try {
-      await fetch(`${API_BASE}/api/v1/billing/api-request`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(next),
-      });
-    } catch {
-      // Backend endpoint will be wired in next phase
-    }
 
     persistAccess(next);
     setRequestNotice(`Request ${requestId} logged. Contact the team with your Request ID to complete invoice settlement & approval.`);
@@ -165,37 +186,35 @@ export default function APIView() {
     setVerifyingGrant(true);
     setGrantError('');
 
-    let approved = false;
     try {
+      const token = await getAccessToken();
+      if (!token) {
+        throw new Error('Sign in to activate an Enterprise API grant code.');
+      }
       const res = await fetch(`${API_BASE}/api/v1/billing/api-activate`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
         body: JSON.stringify({ grant_code: code, request_id: accessState.requestId }),
       });
-      if (res.ok) {
-        const data = await res.json().catch(() => ({}));
-        if (data?.approved) approved = true;
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.approved) {
+        throw new Error(data?.detail || 'Invalid or unapproved activation code. API access remains locked until team approval.');
       }
-    } catch {
-      // Fallback check for team-issued signed grant token format
-    }
 
-    if (!approved && code.startsWith(TEAM_GRANT_PREFIX) && code.length >= 22) {
-      approved = true;
+      persistAccess({
+        ...accessState,
+        status: 'approved',
+        approvedAt: new Date().toISOString(),
+      });
+      setGrantInput('');
+    } catch (err) {
+      setGrantError(err?.message || 'Unable to verify activation code.');
+    } finally {
+      setVerifyingGrant(false);
     }
-
-    setVerifyingGrant(false);
-    if (!approved) {
-      setGrantError('Invalid or unapproved activation code. API access remains locked until team approval.');
-      return;
-    }
-
-    persistAccess({
-      ...accessState,
-      status: 'approved',
-      approvedAt: new Date().toISOString(),
-    });
-    setGrantInput('');
   };
 
   const handleCopy = (id, text) => {
@@ -216,7 +235,7 @@ export default function APIView() {
       const newKey = {
         id: `key_${Date.now()}`,
         name: `Production Node ${keys.length + 1}`,
-        token: `sigma_live_${randomHex}`,
+        token: `1ntegr_live_${randomHex}`,
         created: new Date().toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' }),
         lastUsed: 'Ready',
         type: 'Live',
@@ -414,7 +433,7 @@ export default function APIView() {
                     </button>
 
                     <a
-                      href={`mailto:admin@streetai.io?subject=${encodeURIComponent(
+                      href={`mailto:team@1ntegr.com?subject=${encodeURIComponent(
                         `1ntegr Enterprise API License Inquiry (${accessState.requestId || 'NEW'})`
                       )}&body=${encodeURIComponent(
                         `Organization: ${orgName}\nWork Email: ${contactEmail}\nRequest ID: ${accessState.requestId || 'Pending'}\nExpected Volume: ${expectedVolume}\nUse Case: ${useCase}`
@@ -587,7 +606,7 @@ export default function APIView() {
                       {keys.map((key) => {
                         const isVisible = visibleKey === key.id;
                         const isCopied = copiedId === key.id;
-                        const displayToken = isVisible ? key.token : key.token.replace(/(sigma_live_)(.*)/, '$1••••••••••••••••••••');
+                        const displayToken = isVisible ? key.token : key.token.replace(/(1ntegr_live_|sigma_live_)(.*)/, '$1••••••••••••••••••••');
                         return (
                           <div key={key.id} style={{ padding: '18px', borderRadius: '9px', background: '#0a0a0a', border: '1px solid rgba(255,255,255,0.07)', display: 'flex', flexDirection: 'column', gap: '12px' }}>
                             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -625,7 +644,7 @@ export default function APIView() {
 
                   {showHookForm && (
                     <form onSubmit={handleAddWebhook} style={{ display: 'flex', gap: '8px', marginBottom: '16px' }}>
-                      <input type="url" value={newHookUrl} onChange={(e) => setNewHookUrl(e.target.value)} placeholder="https://your-domain.com/webhooks/sigma" style={{ ...apiInputStyle, flex: 1, fontFamily: mono, fontSize: '12px' }} />
+                      <input type="url" value={newHookUrl} onChange={(e) => setNewHookUrl(e.target.value)} placeholder="https://your-domain.com/webhooks/1ntegr" style={{ ...apiInputStyle, flex: 1, fontFamily: mono, fontSize: '12px' }} />
                       <button type="submit" style={{ background: '#10b981', color: '#000', border: 'none', borderRadius: '7px', padding: '0 16px', fontWeight: '700', fontSize: '12px', cursor: 'pointer' }}>Save</button>
                     </form>
                   )}

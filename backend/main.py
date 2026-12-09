@@ -20,7 +20,7 @@ load_dotenv(override=True)
 if sys.platform == "win32":
     asyncio.set_event_loop_policy(asyncio.WindowsProactorEventLoopPolicy())
 
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect, Header
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
@@ -64,6 +64,11 @@ from engine.live_occupancy_browser import _load_gmaps_cookies
 # Dynamic 12-Card Generative UI, Reality Delta, Commercial Action Engine & Living Citations
 from engine.card_orchestrator import card_orchestrator
 from engine.citation_ledger import citation_ledger
+from engine.billing_supabase import (
+    billing_router,
+    enforce_user_scan_quota,
+    record_user_scan_usage,
+)
 
 logging.basicConfig(level=logging.INFO)
 
@@ -330,13 +335,17 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(lifespan=lifespan)
 
+_raw_origins = os.getenv("ALLOWED_ORIGINS", "*").strip()
+_cors_origins = ["*"] if _raw_origins == "*" else [o.strip() for o in _raw_origins.split(",") if o.strip()]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=_cors_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.include_router(billing_router)
 
 
 class UserPromptRequest(BaseModel):
@@ -422,6 +431,7 @@ async def trigger_manual_pulse(
     lon: float,
     commodity: str = "general_merchandise",
     force_refresh: bool = False,
+    authorization: Optional[str] = Header(default=None),
 ):
     """Fires a full physical telemetry scan directly on explicit coordinates & commodity."""
     comm_clean = (commodity or "general_merchandise").strip()
@@ -437,12 +447,16 @@ async def trigger_manual_pulse(
         explicit_commodity=comm_clean,
         force_refresh=force_refresh,
     )
-    return await process_street_intelligence(req)
+    return await process_street_intelligence(req, authorization=authorization)
 
 
 @app.post("/api/v1/intelligence/scan")
-async def process_street_intelligence(request: UserPromptRequest):
+async def process_street_intelligence(
+    request: UserPromptRequest,
+    authorization: Optional[str] = Header(default=None),
+):
     start_time = time.time()
+    user_profile = await enforce_user_scan_quota(authorization)
     try:
         # STEP 1: Compile Query & Resolve Verified Spatial Coordinates
         plan = await compile_user_prompt(request.prompt, groq_client, ACTIVE_GROQ_MODEL)
@@ -478,6 +492,12 @@ async def process_street_intelligence(request: UserPromptRequest):
         if not request.force_refresh:
             live_memory_state = db_ledger.fetch_live_state(h3_token, commodity)
             if live_memory_state:
+                await record_user_scan_usage(
+                    user_profile,
+                    request.prompt,
+                    str(live_memory_state.get("city_overview", {}).get("city_name") or target_loc),
+                    h3_token,
+                )
                 live_memory_state["execution_time_seconds"] = round(time.time() - start_time, 4)
                 return live_memory_state
 
@@ -797,6 +817,7 @@ async def process_street_intelligence(request: UserPromptRequest):
             "zonal_capacity": capacity_payload,
         }
 
+        await record_user_scan_usage(user_profile, request.prompt, display_location, h3_token)
         if current_velocity > 0:
             db_ledger.commit_live_state(h3_token, commodity, final_payload)
         return final_payload
@@ -825,7 +846,11 @@ async def create_living_citation(request: CreateCitationRequest):
 
 
 @app.get("/api/v1/ref/{ref_id}")
-async def resolve_living_citation(ref_id: str, refresh_live: bool = False):
+async def resolve_living_citation(
+    ref_id: str,
+    refresh_live: bool = False,
+    authorization: Optional[str] = Header(default=None),
+):
     """
     Dual-State Verification Endpoint:
     - Always returns the immutable frozen snapshot + SHA-256 integrity verification.
@@ -845,7 +870,7 @@ async def resolve_living_citation(ref_id: str, refresh_live: bool = False):
                 explicit_commodity=record["commodity"],
                 force_refresh=True,
             )
-            fresh_scan = await process_street_intelligence(req)
+            fresh_scan = await process_street_intelligence(req, authorization=authorization)
             live_delta = citation_ledger.compute_living_delta(record, fresh_scan)
         except Exception as e:
             live_delta = {"error": f"Live refresh unavailable: {str(e)}"}
