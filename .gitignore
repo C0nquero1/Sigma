@@ -20,3 +20,12 @@ __pycache__/
 # Google Maps auth session
 backend/secrets/
 secrets/
+
+# Local runtime DB, test scripts & audit dumps
+backend/street_ledger.db*
+backend/sigma_30_audit_report.json
+backend/diagnose_gmaps.py
+backend/test_gmaps_pw.py
+backend/secrets/
+backend/.env
+frontend/.env
