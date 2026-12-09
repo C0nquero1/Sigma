@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import {
   AreaChart,
   Area,
@@ -1131,6 +1131,8 @@ export default function BusinessDashboard() {
   const [branchScans, setBranchScans] = useState({});
   const [branchCompletedActions, setBranchCompletedActions] = useState({});
   const [errorMsg, setErrorMsg] = useState('');
+  const [errorCode, setErrorCode] = useState(null);
+  const inFlightScanRef = useRef(null);
   const [activeNav, setActiveNav] = useState('velocity');
   const [cashChartRange, setCashChartRange] = useState('7D');
   const [currencyMode, setCurrencyMode] = useState('LOCAL');
@@ -1197,9 +1199,14 @@ export default function BusinessDashboard() {
         return;
       }
 
+      const scanKey = `${targetBranch.id}:${targetBranch.location}`;
+      if (inFlightScanRef.current === scanKey) return;
+      inFlightScanRef.current = scanKey;
+
       if (isBackgroundRefresh) setUpdateStatus('loading');
       else setViewMode('loading');
       setErrorMsg('');
+      setErrorCode(null);
 
       try {
         const token = await getAccessToken();
@@ -1213,13 +1220,24 @@ export default function BusinessDashboard() {
         });
 
         const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data?.detail || `1ntegr backend returned HTTP ${res.status}`);
+        if (!res.ok) {
+          setErrorCode(res.status);
+          const detail =
+            typeof data?.detail === 'string'
+              ? data.detail
+              : data?.detail?.message || `1ntegr backend returned HTTP ${res.status}`;
+          throw new Error(detail);
+        }
         if (data?.status === 'AMBIGUOUS_TARGET') {
-          throw new Error(data?.message || `Location "${targetBranch.location}" is ambiguous. Edit with a more specific street or city.`);
+          throw new Error(
+            data?.message || `Location "${targetBranch.location}" is ambiguous. Edit with a more specific street or city.`
+          );
         }
 
         setBranchScans((prev) => ({ ...prev, [targetBranch.id]: data }));
-        const curr = String(data?.financial_metrics?.local_currency || data?.financial_metrics?.pricing_matrix?.currency || 'USD').toUpperCase();
+        const curr = String(
+          data?.financial_metrics?.local_currency || data?.financial_metrics?.pricing_matrix?.currency || 'USD'
+        ).toUpperCase();
         setCurrencyMode(curr === 'USD' ? 'USD' : 'LOCAL');
         setLastSync(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
         setUnreadAlerts(true);
@@ -1231,17 +1249,21 @@ export default function BusinessDashboard() {
           setTimeout(() => setUpdateStatus('idle'), 2400);
         }
       } catch (err) {
-        const msg = err?.message || 'Unable to reach 1ntegr backend at http://127.0.0.1:8000.';
+        const msg = err?.message || 'Unable to reach 1ntegr live intelligence backend.';
         setErrorMsg(msg);
         if (isBackgroundRefresh) setUpdateStatus('idle');
         else setViewMode('error');
+      } finally {
+        if (inFlightScanRef.current === scanKey) {
+          inFlightScanRef.current = null;
+        }
       }
     },
     [dispatchBrowserNotification]
   );
 
   useEffect(() => {
-    if (profile && activeBranch && !scanData && viewMode === 'loading') {
+    if (profile && activeBranch && !scanData && viewMode === 'loading' && !inFlightScanRef.current) {
       fetchLiveBusinessTelemetry(profile, activeBranch, false);
     }
   }, [profile, activeBranch, scanData, viewMode, fetchLiveBusinessTelemetry]);
@@ -1656,7 +1678,11 @@ export default function BusinessDashboard() {
             {errorMsg}
           </p>
           <div style={{ fontFamily: mono, fontSize: '11px', color: '#71717a', background: '#000000', border: '1px solid rgba(255,255,255,0.07)', borderRadius: '7px', padding: '12px', marginBottom: '22px' }}>
-            Ensure your 1ntegr backend is active at <span style={{ color: '#ffffff' }}>{API_BASE}</span> (python main.py), then retry.
+            {errorCode === 402
+              ? 'Your current plan scan quota has been reached. Upgrade your plan in Billing to continue live corridor scans.'
+              : errorCode === 401
+              ? 'Your session expired or requires authentication. Please sign in again to continue.'
+              : 'Live telemetry is temporarily unavailable. Please retry in a moment.'}
           </div>
           <div style={{ display: 'flex', gap: '10px' }}>
             <button
