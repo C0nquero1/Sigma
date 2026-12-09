@@ -14,6 +14,7 @@ import {
   Tooltip as RechartsTooltip,
 } from 'recharts';
 import BrandMark from './BrandMark';
+import { getAccessToken } from '../lib/supabaseClient';
 
 const sans = "'Inter', 'SF Pro Display', -apple-system, BlinkMacSystemFont, sans-serif";
 const mono = "'JetBrains Mono', 'Geist Mono', ui-monospace, SFMono-Regular, monospace";
@@ -1201,9 +1202,13 @@ export default function BusinessDashboard() {
       setErrorMsg('');
 
       try {
+        const token = await getAccessToken();
+        const headers = { 'Content-Type': 'application/json' };
+        if (token) headers.Authorization = `Bearer ${token}`;
+
         const res = await fetch(`${API_BASE}/api/v1/intelligence/scan`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers,
           body: JSON.stringify({ prompt: buildBusinessPrompt(biz, targetBranch) }),
         });
 

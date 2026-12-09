@@ -11,6 +11,7 @@ import BillingPage, { PlanPaywallModal, hasRemainingScans, recordScanUsage } fro
 import Website from './Website';
 import SettingsPage from '../components/SettingsPage';
 import BrandMark from '../components/BrandMark';
+import { getAccessToken } from '../lib/supabaseClient';
 
 const API_BASE = (import.meta?.env?.VITE_API_BASE_URL || 'http://127.0.0.1:8000').replace(/\/$/, '');
 const sans = "'Inter', 'SF Pro Display', -apple-system, BlinkMacSystemFont, sans-serif";
@@ -95,10 +96,14 @@ export default function Dashboard({ onNavigate, isAuthenticated = true }) {
         payload.explicit_lat = Number(candidateToForce.latitude);
         payload.explicit_lon = Number(candidateToForce.longitude);
       }
+      
+      const token = await getAccessToken();
+      const headers = { 'Content-Type': 'application/json' };
+      if (token) headers.Authorization = `Bearer ${token}`;
 
       const res = await fetch(`${API_BASE}/api/v1/intelligence/scan`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify(payload),
       });
 
