@@ -1,8 +1,152 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import DataOverviewTab from './DataOverviewTab';
+import { supabase } from '../lib/supabaseClient';
 
 const sans = "'Inter', 'SF Pro Display', -apple-system, BlinkMacSystemFont, sans-serif";
 const mono = "'JetBrains Mono', 'Geist Mono', ui-monospace, SFMono-Regular, monospace";
+
+/** Global real-time corridor pools grouped by region (Africa, Europe, Asia, Americas) */
+const REALTIME_CORRIDOR_POOLS = {
+  africa: [
+    { title: 'Map live cashflow in Wuse Market, Abuja', metric: 'Hourly velocity & clearing', tz: 'Africa/Lagos', open: 8, close: 19 },
+    { title: 'Active buyers in Balogun Market, Lagos', metric: 'Footfall, dwell & conversion', tz: 'Africa/Lagos', open: 7, close: 19 },
+    { title: 'Street clearing prices in Computer Village, Ikeja', metric: 'Live FX spread & Reality Delta', tz: 'Africa/Lagos', open: 8, close: 19 },
+    { title: 'Cash-to-digital split in Makola Market, Accra', metric: 'CICO rails & settlement float', tz: 'Africa/Accra', open: 7, close: 19 },
+    { title: 'Wholesale turnover across Eastleigh, Nairobi', metric: 'Inventory velocity & demand', tz: 'Africa/Nairobi', open: 8, close: 20 },
+    { title: 'Live corridor velocity in Souk Semmarine, Marrakech', metric: 'Active buyers & basket clearing', tz: 'Africa/Casablanca', open: 9, close: 21 },
+  ],
+  europe: [
+    { title: 'Active buyers on Oxford Street, London', metric: 'Footfall, dwell & conversion', tz: 'Europe/London', open: 9, close: 21 },
+    { title: 'Peak trading windows on Nørrebrogade, Copenhagen', metric: 'Occupancy curve & surge timing', tz: 'Europe/Copenhagen', open: 9, close: 20 },
+    { title: 'Live hourly cash velocity on Champs-Élysées, Paris', metric: 'Hourly inflow & ticket clearing', tz: 'Europe/Paris', open: 10, close: 21 },
+    { title: 'Street clearing prices on Gran Vía, Madrid', metric: 'Real basket & Reality Delta', tz: 'Europe/Madrid', open: 10, close: 22 },
+    { title: 'Buyer conversion along Kurfürstendamm, Berlin', metric: 'Dwell time & corridor reach', tz: 'Europe/Berlin', open: 9, close: 20 },
+    { title: 'Retail footfall and spend on Via del Corso, Rome', metric: 'Active cohort & daily volume', tz: 'Europe/Rome', open: 10, close: 20 },
+  ],
+  asia: [
+    { title: 'Street clearing prices in Myeongdong, Seoul', metric: 'Live FX spread & Reality Delta', tz: 'Asia/Seoul', open: 10, close: 22 },
+    { title: 'Active buyers at Shibuya Crossing, Tokyo', metric: 'Crowd phase & dwell kinematics', tz: 'Asia/Tokyo', open: 10, close: 23 },
+    { title: 'Live cash velocity in Chandni Chowk, Delhi', metric: 'Cash-vs-UPI split & inflow', tz: 'Asia/Kolkata', open: 10, close: 21 },
+    { title: 'Merchant turnover at Chatuchak Market, Bangkok', metric: 'Stall density & restock pace', tz: 'Asia/Bangkok', open: 9, close: 21 },
+    { title: 'Hourly retail spend on Orchard Road, Singapore', metric: 'Basket clearing & conversion', tz: 'Asia/Singapore', open: 10, close: 22 },
+    { title: 'OTC liquidity & clearing in Gold Souk, Dubai', metric: 'Live FX & settlement velocity', tz: 'Asia/Dubai', open: 10, close: 22 },
+  ],
+  americas: [
+    { title: 'Peak trading hours in Polanco, Mexico City', metric: 'Occupancy curve & surge timing', tz: 'America/Mexico_City', open: 10, close: 21 },
+    { title: 'Live corridor cashflow in SoHo, New York', metric: 'Hourly inflow & buyer dwell', tz: 'America/New_York', open: 10, close: 21 },
+    { title: 'Apparel restock pressure in San Victorino, Bogotá', metric: 'DIO turnover & street pricing', tz: 'America/Bogota', open: 8, close: 19 },
+    { title: 'Wholesale velocity on Rua 25 de Março, São Paulo', metric: 'Active buyers & daily clearing', tz: 'America/Sao_Paulo', open: 8, close: 18 },
+    { title: 'Street clearing & footfall in Brickell, Miami', metric: 'Peak window & ticket average', tz: 'America/New_York', open: 10, close: 22 },
+    { title: 'Cash vs. card split in Palermo Soho, Buenos Aires', metric: 'Street FX & settlement speed', tz: 'America/Argentina/Buenos_Aires', open: 10, close: 21 },
+  ],
+};
+
+const getCorridorLiveStatus = (tz, open, close, nowMs) => {
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: tz,
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    }).formatToParts(new Date(nowMs));
+    const hour = Number(parts.find((p) => p.type === 'hour')?.value ?? 0) % 24;
+    const minute = parts.find((p) => p.type === 'minute')?.value ?? '00';
+    const clock = `${String(hour).padStart(2, '0')}:${minute}`;
+    const isLive = hour >= open && hour < close;
+    return { clock, isLive };
+  } catch {
+    return { clock: '', isLive: true };
+  }
+};
+
+const buildRealtimePresetBatch = (cycleStep, seedOffset, nowMs) => {
+  const regionKeys = ['africa', 'europe', 'asia', 'americas'];
+  return regionKeys.map((region, regionIdx) => {
+    const pool = REALTIME_CORRIDOR_POOLS[region];
+    // Offset each region differently so combinations stay fresh across cycles
+    const pickIdx = (seedOffset + cycleStep + regionIdx * 2) % pool.length;
+    const item = pool[pickIdx];
+    const { clock, isLive } = getCorridorLiveStatus(item.tz, item.open, item.close, nowMs);
+    const livePrefix = clock ? `${isLive ? 'LIVE' : 'BENCHMARK'} ${clock} · ` : '';
+    return {
+      id: `${region}-${pickIdx}`,
+      title: item.title,
+      desc: `${livePrefix}${item.metric}`,
+      isLive,
+    };
+  });
+};
+
+/** Extracts a clean first/display name from the authenticated Supabase user */
+const extractUserDisplayName = (user) => {
+  if (!user) return '';
+  const meta = user.user_metadata || {};
+  const rawName =
+    meta.given_name ||
+    meta.first_name ||
+    meta.full_name ||
+    meta.name ||
+    meta.preferred_username ||
+    meta.user_name ||
+    meta.workspace_name ||
+    '';
+
+  const trimmed = String(rawName).trim();
+  if (trimmed) {
+    const firstWord = trimmed.split(/\s+/)[0];
+    return firstWord.charAt(0).toUpperCase() + firstWord.slice(1);
+  }
+
+  if (user.email) {
+    const localPart = String(user.email).split('@')[0] || '';
+    const cleaned = localPart.split(/[._+-]/)[0] || localPart;
+    if (cleaned) {
+      return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
+    }
+  }
+
+  return '';
+};
+
+const getUserHistoryKey = (userId) => (userId ? `1ntegr_scan_history_${userId}` : null);
+
+const loadUserHistory = (userId) => {
+  const key = getUserHistoryKey(userId);
+  if (!key) return [];
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((item) => item && typeof item.query === 'string' && item.query.trim());
+  } catch {
+    return [];
+  }
+};
+
+const saveUserHistory = (userId, items) => {
+  const key = getUserHistoryKey(userId);
+  if (!key) return;
+  try {
+    localStorage.setItem(key, JSON.stringify(items));
+  } catch {
+    // ignore storage restrictions
+  }
+};
+
+const formatRelativeTime = (timestamp, nowMs) => {
+  if (!timestamp) return 'Just now';
+  const diffSec = Math.max(0, Math.floor((nowMs - Number(timestamp)) / 1000));
+  if (diffSec < 45) return 'Just now';
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr}h ago`;
+  const diffDays = Math.floor(diffHr / 24);
+  if (diffDays === 1) return 'Yesterday';
+  if (diffDays < 7) return `${diffDays}d ago`;
+  return new Date(Number(timestamp)).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+};
 
 /** Extracts the prompted location/corridor cleanly so the live sensor trace speaks to the user's exact query */
 const extractTargetLabel = (rawQuery) => {
@@ -125,9 +269,16 @@ export default function CommandPanel({
   commandTab,
   setCommandTab,
   livePipeline = null, // Optional real-time backend stream state: { stageIdx, substepIdx, message }
+  isAuthenticated = true,
+  chatHistory: externalChatHistory,
+  setChatHistory: externalSetChatHistory,
+  onResetChat,
 }) {
   const [inputValue, setInputValue] = useState('');
-  const [chatHistory, setChatHistory] = useState([]);
+  const [internalChatHistory, setInternalChatHistory] = useState([]);
+  const chatHistory = externalChatHistory !== undefined ? externalChatHistory : internalChatHistory;
+  const setChatHistory = externalSetChatHistory || setInternalChatHistory;
+
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
   const [hoveredPill, setHoveredPill] = useState(null);
   const [activePromptQuery, setActivePromptQuery] = useState('');
@@ -136,12 +287,75 @@ export default function CommandPanel({
   const [elapsedSec, setElapsedSec] = useState(0);
   const [journeyExpanded, setJourneyExpanded] = useState(false);
 
-  const [recentHistory, setRecentHistory] = useState([
-    { id: 1, query: 'Live cash velocity across Oxford Street, London', time: '2h ago' },
-    { id: 2, query: 'Street clearing prices & FX in Wuse Market, Abuja', time: 'Yesterday' },
-    { id: 3, query: 'Active buyers and dwell time at Shibuya Crossing', time: 'Dec 5' },
-    { id: 4, query: 'Peak trading windows in Balogun Market, Lagos', time: 'Dec 3' },
-  ]);
+  // Per-user authenticated identity & isolated real-time scan history
+  const [currentUserId, setCurrentUserId] = useState(null);
+  const [userName, setUserName] = useState('');
+  const [recentHistory, setRecentHistory] = useState([]);
+  const [nowTick, setNowTick] = useState(() => Date.now());
+
+  // Real-time rotating suggestion prompts state
+  const [presetSeed] = useState(() => Math.floor(Math.random() * 6));
+  const [presetCycle, setPresetCycle] = useState(0);
+  const [isCyclingPresets, setIsCyclingPresets] = useState(false);
+
+  // Typewriter greeting state
+  const [typedChars, setTypedChars] = useState(0);
+  const lastTypedKeyRef = useRef('');
+
+  // Subscribe to live Supabase user session for per-user name & isolated scan history
+  useEffect(() => {
+    if (!supabase) {
+      setCurrentUserId('local');
+      setUserName('there');
+      setRecentHistory(loadUserHistory('local'));
+      return;
+    }
+
+    let mounted = true;
+    const syncUser = (user) => {
+      if (!mounted) return;
+      if (user?.id) {
+        setCurrentUserId(user.id);
+        setUserName(extractUserDisplayName(user));
+        setRecentHistory(loadUserHistory(user.id));
+      } else {
+        setCurrentUserId(null);
+        setUserName('');
+        setRecentHistory([]);
+      }
+    };
+
+    supabase.auth.getSession().then(({ data }) => syncUser(data?.session?.user || null));
+    const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => {
+      syncUser(session?.user || null);
+    });
+
+    return () => {
+      mounted = false;
+      sub?.subscription?.unsubscribe();
+    };
+  }, [isAuthenticated]);
+
+  // Keep per-user history synced across tabs in real time
+  useEffect(() => {
+    const key = getUserHistoryKey(currentUserId);
+    if (!key) return;
+    const handleStorage = (e) => {
+      if (e.key === key) {
+        setRecentHistory(loadUserHistory(currentUserId));
+      }
+    };
+    window.addEventListener('storage', handleStorage);
+    return () => window.removeEventListener('storage', handleStorage);
+  }, [currentUserId]);
+
+  // Keep relative timestamps live while the History dropdown is open
+  useEffect(() => {
+    if (!isHistoryOpen) return;
+    setNowTick(Date.now());
+    const id = setInterval(() => setNowTick(Date.now()), 30000);
+    return () => clearInterval(id);
+  }, [isHistoryOpen]);
 
   const activeJourneyQuery = activePromptQuery || searchQuery || contextHub;
   const sensorSteps = useMemo(
@@ -158,7 +372,7 @@ export default function CommandPanel({
     ? Math.max(0, Math.min((sensorSteps[activeStageIdx]?.substeps?.length || 1) - 1, livePipeline.substepIdx ?? 0))
     : pacedSubIdx;
 
-  const chatEndRef = React.useRef(null);
+  const chatEndRef = useRef(null);
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [chatHistory, isSearching, activeStageIdx, activeSubIdx, isDataGenerated]);
@@ -209,16 +423,96 @@ export default function CommandPanel({
     return () => clearTimeout(timeout);
   }, [isSearching, isBackendSynced, pacedStageIdx, pacedSubIdx, sensorSteps]);
 
+  const hasPrompted = chatHistory.length > 0 || isSearching || isDataGenerated || Boolean(scanError);
+  const currentBgColor = hasPrompted ? '#020504' : '#000000';
+
+  // Rotate real-time suggestion prompts every 10s while in empty state (pauses on hover)
+  useEffect(() => {
+    if (hasPrompted || commandTab !== 'chat' || hoveredPill !== null) return;
+    let swapTimer = null;
+    const intervalId = setInterval(() => {
+      setIsCyclingPresets(true);
+      swapTimer = setTimeout(() => {
+        setNowTick(Date.now());
+        setPresetCycle((prev) => prev + 1);
+        setIsCyclingPresets(false);
+      }, 220);
+    }, 10000);
+
+    return () => {
+      clearInterval(intervalId);
+      if (swapTimer) clearTimeout(swapTimer);
+    };
+  }, [hasPrompted, commandTab, hoveredPill]);
+
+  const presetPrompts = useMemo(
+    () => buildRealtimePresetBatch(presetCycle, presetSeed, nowTick),
+    [presetCycle, presetSeed, nowTick]
+  );
+
+  const greetingPrefix = "What's up, ";
+  const fullGreeting = userName ? `${greetingPrefix}${userName}.` : '';
+
+  // Reset typed state when signed out so next sign-in types fresh
+  useEffect(() => {
+    if (!isAuthenticated) {
+      lastTypedKeyRef.current = '';
+      setTypedChars(0);
+    }
+  }, [isAuthenticated]);
+
+  // Type out "What's up, [User's Name]." smoothly when the deck opens after sign-in
+  useEffect(() => {
+    if (!isAuthenticated || !fullGreeting || hasPrompted) return;
+    const runKey = `${currentUserId || 'user'}:${fullGreeting}`;
+    if (lastTypedKeyRef.current === runKey) {
+      setTypedChars(fullGreeting.length);
+      return;
+    }
+
+    lastTypedKeyRef.current = runKey;
+    setTypedChars(0);
+
+    let intervalId = null;
+    const startTimer = setTimeout(() => {
+      intervalId = setInterval(() => {
+        setTypedChars((prev) => {
+          if (prev >= fullGreeting.length) {
+            clearInterval(intervalId);
+            return prev;
+          }
+          return prev + 1;
+        });
+      }, 42);
+    }, 140);
+
+    return () => {
+      clearTimeout(startTimer);
+      if (intervalId) clearInterval(intervalId);
+    };
+  }, [isAuthenticated, fullGreeting, hasPrompted, currentUserId]);
+
+  const typedPrefix = fullGreeting.slice(0, Math.min(typedChars, greetingPrefix.length));
+  const typedName = typedChars > greetingPrefix.length ? fullGreeting.slice(greetingPrefix.length, typedChars) : '';
+  const isTypingGreeting = Boolean(fullGreeting) && typedChars < fullGreeting.length;
+
   const triggerPromptScan = (queryText) => {
     const clean = queryText.trim();
     if (!clean) return;
+    const now = Date.now();
     setInputValue('');
     setActivePromptQuery(clean);
     setChatHistory((prev) => [...prev, { role: 'user', content: clean }]);
-    setRecentHistory((prev) => [
-      { id: Date.now(), query: clean, time: 'Just now' },
-      ...prev.filter((item) => item.query.toLowerCase() !== clean.toLowerCase()).slice(0, 7),
-    ]);
+    setRecentHistory((prev) => {
+      const next = [
+        { id: now, query: clean, timestamp: now },
+        ...prev.filter((item) => item.query.toLowerCase() !== clean.toLowerCase()).slice(0, 14),
+      ];
+      if (currentUserId) {
+        saveUserHistory(currentUserId, next);
+      }
+      return next;
+    });
     executeIntelligenceScan(clean);
   };
 
@@ -228,23 +522,18 @@ export default function CommandPanel({
   };
 
   const startNewChat = () => {
-    setChatHistory([]);
+    if (onResetChat) {
+      onResetChat();
+    } else {
+      setChatHistory([]);
+      setCommandTab('chat');
+    }
     setInputValue('');
     setActivePromptQuery('');
     setIsHistoryOpen(false);
-    setCommandTab('chat');
+    setNowTick(Date.now());
+    setPresetCycle((prev) => prev + 1);
   };
-
-  // 1 African (Nigeria), 1 European (UK), 1 Asian (South Korea), 1 Americas (Mexico)
-  const presetPrompts = [
-    { title: 'Map live cashflow in Wuse Market, Abuja', desc: 'Hourly velocity & daily clearing' },
-    { title: 'Active buyers on Oxford Street, London', desc: 'Footfall, dwell & conversion' },
-    { title: 'Street clearing prices in Myeongdong, Seoul', desc: 'Live FX spread & Reality Delta' },
-    { title: 'Peak trading hours in Polanco, Mexico City', desc: 'Occupancy curve & surge timing' },
-  ];
-
-  const hasPrompted = chatHistory.length > 0 || isSearching || isDataGenerated;
-  const currentBgColor = hasPrompted ? '#020504' : '#000000';
 
   return (
     <div
@@ -365,10 +654,10 @@ export default function CommandPanel({
           </button>
         )}
 
-        {/* PURE BLACK HISTORY DROPDOWN WITH UPDATED INTER + JETBRAINS MONO TYPOGRAPHY */}
+        {/* PURE BLACK HISTORY DROPDOWN SCOPED STRICTLY TO THE ACTIVE USER */}
         {isHistoryOpen && (
           <div
-            className="cmd-scroll"
+            className="cmd-scroll cmd-history-menu"
             style={{
               position: 'absolute',
               top: '56px',
@@ -433,47 +722,62 @@ export default function CommandPanel({
             </div>
 
             <div className="cmd-scroll" style={{ maxHeight: '250px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '3px' }}>
-              {recentHistory.map((item) => (
+              {recentHistory.length === 0 ? (
                 <div
-                  key={item.id}
-                  onClick={() => {
-                    setIsHistoryOpen(false);
-                    setCommandTab('chat');
-                    triggerPromptScan(item.query);
-                  }}
                   style={{
-                    padding: '10px 11px',
-                    borderRadius: '7px',
-                    cursor: 'pointer',
-                    transition: 'background 0.16s ease',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: '4px',
-                  }}
-                  onMouseEnter={(e) => {
-                    e.currentTarget.style.background = 'rgba(255,255,255,0.05)';
-                  }}
-                  onMouseLeave={(e) => {
-                    e.currentTarget.style.background = 'transparent';
+                    padding: '18px 10px',
+                    textAlign: 'center',
+                    color: '#71717a',
+                    fontSize: '11.5px',
+                    fontFamily: mono,
+                    lineHeight: 1.5,
                   }}
                 >
-                  <span
+                  No past scans yet. Run a prompt to record your live history.
+                </div>
+              ) : (
+                recentHistory.map((item) => (
+                  <div
+                    key={item.id}
+                    onClick={() => {
+                      setIsHistoryOpen(false);
+                      setCommandTab('chat');
+                      triggerPromptScan(item.query);
+                    }}
                     style={{
-                      color: '#f4f4f5',
-                      fontSize: '12.5px',
-                      fontWeight: '500',
-                      fontFamily: sans,
-                      letterSpacing: '-0.01em',
-                      lineHeight: 1.35,
+                      padding: '10px 11px',
+                      borderRadius: '7px',
+                      cursor: 'pointer',
+                      transition: 'background 0.16s ease',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '4px',
+                    }}
+                    onMouseEnter={(e) => {
+                      e.currentTarget.style.background = 'rgba(255,255,255,0.05)';
+                    }}
+                    onMouseLeave={(e) => {
+                      e.currentTarget.style.background = 'transparent';
                     }}
                   >
-                    {item.query}
-                  </span>
-                  <span style={{ color: '#71717a', fontSize: '10px', fontFamily: mono, fontWeight: '500' }}>
-                    {item.time}
-                  </span>
-                </div>
-              ))}
+                    <span
+                      style={{
+                        color: '#f4f4f5',
+                        fontSize: '12.5px',
+                        fontWeight: '500',
+                        fontFamily: sans,
+                        letterSpacing: '-0.01em',
+                        lineHeight: 1.35,
+                      }}
+                    >
+                      {item.query}
+                    </span>
+                    <span style={{ color: '#71717a', fontSize: '10px', fontFamily: mono, fontWeight: '500' }}>
+                      {formatRelativeTime(item.timestamp, nowTick)}
+                    </span>
+                  </div>
+                ))
+              )}
             </div>
           </div>
         )}
@@ -493,8 +797,8 @@ export default function CommandPanel({
           className="cmd-scroll"
           style={{ flex: 1, overflowY: 'auto', padding: '0 22px 16px 22px', display: 'flex', flexDirection: 'column', zIndex: 10 }}
         >
-          {/* EMPTY STATE GREETING & UPDATED GLOBAL SUGGESTION PROMPTS */}
-          {chatHistory.length === 0 && !isSearching && (
+          {/* EMPTY STATE GREETING & REAL-TIME SUGGESTION PROMPTS (ONLY SHOWN BEFORE ANY SCAN/CHAT) */}
+          {!hasPrompted && (
             <div
               style={{
                 marginTop: 'auto',
@@ -528,9 +832,25 @@ export default function CommandPanel({
                   margin: '0 0 8px 0',
                   textAlign: 'center',
                   lineHeight: 1.12,
+                  minHeight: '31px',
                 }}
               >
-                What&apos;s up, <span style={{ color: '#10b981' }}>Founder.</span>
+                {typedPrefix}
+                <span style={{ color: '#10b981' }}>{typedName}</span>
+                {isTypingGreeting && (
+                  <span
+                    aria-hidden="true"
+                    style={{
+                      display: 'inline-block',
+                      width: '2px',
+                      height: '0.9em',
+                      background: '#10b981',
+                      marginLeft: '3px',
+                      verticalAlign: '-0.08em',
+                      animation: 'blinkCaret 0.75s step-end infinite',
+                    }}
+                  />
+                )}
               </h1>
               <p
                 style={{
@@ -545,10 +865,22 @@ export default function CommandPanel({
                 Prompt any street, corridor, or market to lock live ground telemetry.
               </p>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', width: '100%', maxWidth: '430px' }}>
+              <div
+                className="cmd-presets-grid"
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: '1fr 1fr',
+                  gap: '10px',
+                  width: '100%',
+                  maxWidth: '430px',
+                  opacity: isCyclingPresets ? 0.35 : 1,
+                  transform: isCyclingPresets ? 'translateY(3px)' : 'translateY(0)',
+                  transition: 'opacity 0.22s ease, transform 0.22s ease',
+                }}
+              >
                 {presetPrompts.map((preset, idx) => (
                   <div
-                    key={idx}
+                    key={preset.id}
                     onClick={() => triggerPromptScan(preset.title)}
                     onMouseEnter={() => setHoveredPill(idx)}
                     onMouseLeave={() => setHoveredPill(null)}
@@ -576,8 +908,29 @@ export default function CommandPanel({
                     >
                       {preset.title}
                     </div>
-                    <div style={{ fontSize: '10.5px', color: '#71717a', fontFamily: mono, fontWeight: '500' }}>
-                      {preset.desc}
+                    <div
+                      style={{
+                        fontSize: '10.5px',
+                        color: '#71717a',
+                        fontFamily: mono,
+                        fontWeight: '500',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '6px',
+                      }}
+                    >
+                      {preset.isLive && (
+                        <span
+                          style={{
+                            width: '5px',
+                            height: '5px',
+                            borderRadius: '50%',
+                            background: '#10b981',
+                            flexShrink: 0,
+                          }}
+                        />
+                      )}
+                      <span>{preset.desc}</span>
                     </div>
                   </div>
                 ))}
@@ -586,7 +939,7 @@ export default function CommandPanel({
           )}
 
           {/* CONVERSATION FEED */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '20px', paddingTop: chatHistory.length > 0 ? '22px' : '0' }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '20px', paddingTop: hasPrompted ? '22px' : '0' }}>
             {chatHistory.map((msg, idx) => (
               <div key={idx} style={{ alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start', maxWidth: '88%' }}>
                 {msg.role === 'user' ? (
@@ -1012,6 +1365,7 @@ export default function CommandPanel({
           <form onSubmit={handlePromptSubmit} style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
             <input
               type="text"
+              className="cmd-prompt-input"
               value={inputValue}
               onChange={(e) => setInputValue(e.target.value)}
               placeholder="Ask 1ntegr about any street, corridor, or market..."
@@ -1084,6 +1438,7 @@ export default function CommandPanel({
         @keyframes spin { 100% { transform: rotate(360deg); } }
         @keyframes fadeIn { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: translateY(0); } }
         @keyframes pulseDot { 0% { opacity: 1; } 50% { opacity: 0.3; } 100% { opacity: 1; } }
+        @keyframes blinkCaret { 0%, 100% { opacity: 1; } 50% { opacity: 0; } }
 
         .cmd-scroll { color-scheme: dark; }
         .cmd-scroll::-webkit-scrollbar { width: 4px; }
