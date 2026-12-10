@@ -1027,20 +1027,38 @@ const DiagnosticTelemetryLoader = ({ profile, activeBranch }) => {
   }, [steps.length]);
 
   return (
-    <div style={{ flex: 1, minHeight: '100vh', background: '#000000', display: 'flex', justifyContent: 'center', alignItems: 'center', padding: '32px', fontFamily: sans }}>
+    <div
+      className="biz-loader-shell"
+      style={{
+        flex: 1,
+        width: '100%',
+        height: '100%',
+        minHeight: 0,
+        background: '#000000',
+        display: 'flex',
+        justifyContent: 'center',
+        alignItems: 'center',
+        padding: '24px',
+        fontFamily: sans,
+        boxSizing: 'border-box',
+        overflowY: 'auto',
+      }}
+    >
       <div
+        className="biz-loader-card"
         style={{
           position: 'relative',
           width: '100%',
-          maxWidth: '580px',
+          maxWidth: '460px',
           background: '#060606',
           border: '1px solid rgba(255,255,255,0.12)',
-          borderRadius: '12px',
-          padding: '36px',
+          borderRadius: '11px',
+          padding: '22px 24px',
           overflow: 'hidden',
+          boxSizing: 'border-box',
         }}
       >
-        <CornerReticles color="rgba(16, 185, 129, 0.55)" size={9} />
+        <CornerReticles color="rgba(16, 185, 129, 0.55)" size={8} />
         <div
           style={{
             position: 'absolute',
@@ -1053,45 +1071,84 @@ const DiagnosticTelemetryLoader = ({ profile, activeBranch }) => {
           }}
         />
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '14px', marginBottom: '26px' }}>
+        <div
+          className="biz-loader-head"
+          style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '16px' }}
+        >
           <div
+            className="biz-loader-icon"
             style={{
-              width: '40px',
-              height: '40px',
-              borderRadius: '8px',
+              width: '34px',
+              height: '34px',
+              borderRadius: '7px',
               background: '#0b0e0d',
               border: '1px solid rgba(16,185,129,0.4)',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
+              flexShrink: 0,
             }}
           >
-            {Icons.sigmaCore(18)}
+            {Icons.sigmaCore(16)}
           </div>
-          <div>
-            <div style={{ fontFamily: mono, fontSize: '10px', color: '#10b981', letterSpacing: '0.12em', fontWeight: '700' }}>
+          <div style={{ minWidth: 0 }}>
+            <div
+              className="biz-loader-eyebrow"
+              style={{
+                fontFamily: mono,
+                fontSize: '9px',
+                color: '#10b981',
+                letterSpacing: '0.11em',
+                fontWeight: '700',
+                whiteSpace: 'nowrap',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+              }}
+            >
               LIVE SENSOR UPLINK // {locLabel.toUpperCase()}
             </div>
-            <div style={{ fontSize: '17px', fontWeight: '700', color: '#ffffff', letterSpacing: '-0.02em', marginTop: '3px' }}>
+            <div
+              className="biz-loader-title"
+              style={{
+                fontSize: '15px',
+                fontWeight: '700',
+                color: '#ffffff',
+                letterSpacing: '-0.02em',
+                marginTop: '2px',
+                lineHeight: 1.25,
+              }}
+            >
               Calibrating {profile?.businessName}
             </div>
           </div>
         </div>
 
         <div
+          className="biz-loader-log"
           style={{
             background: '#000000',
             border: '1px solid rgba(255,255,255,0.07)',
             borderRadius: '8px',
-            padding: '18px',
+            padding: '13px 14px',
             display: 'flex',
             flexDirection: 'column',
-            gap: '10px',
-            minHeight: '150px',
+            gap: '7px',
+            minHeight: '112px',
           }}
         >
           {steps.slice(0, stepIdx + 1).map((line, i) => (
-            <div key={i} style={{ fontFamily: mono, fontSize: '11.5px', color: i === stepIdx ? '#ffffff' : '#71717a', display: 'flex', gap: '10px', lineHeight: 1.45 }}>
+            <div
+              key={i}
+              className="biz-loader-line"
+              style={{
+                fontFamily: mono,
+                fontSize: '10.5px',
+                color: i === stepIdx ? '#ffffff' : '#71717a',
+                display: 'flex',
+                gap: '8px',
+                lineHeight: 1.4,
+              }}
+            >
               <span style={{ color: i === stepIdx ? '#10b981' : '#52525b', flexShrink: 0 }}>
                 [{String(i + 1).padStart(2, '0')}]
               </span>
@@ -1100,7 +1157,19 @@ const DiagnosticTelemetryLoader = ({ profile, activeBranch }) => {
           ))}
         </div>
       </div>
-      <style>{`@keyframes shimmer { 0% { transform: translateX(-100%); } 100% { transform: translateX(100%); } }`}</style>
+      <style>{`
+        @keyframes shimmer { 0% { transform: translateX(-100%); } 100% { transform: translateX(100%); } }
+        @media (max-width: 768px) {
+          .biz-loader-shell { padding: 16px !important; }
+          .biz-loader-card { max-width: 340px !important; padding: 15px 16px !important; border-radius: 10px !important; }
+          .biz-loader-head { gap: 10px !important; margin-bottom: 12px !important; }
+          .biz-loader-icon { width: 28px !important; height: 28px !important; }
+          .biz-loader-eyebrow { font-size: 8.5px !important; letter-spacing: 0.09em !important; }
+          .biz-loader-title { font-size: 13.5px !important; }
+          .biz-loader-log { padding: 11px 12px !important; gap: 6px !important; min-height: 0 !important; max-height: 44vh; overflow-y: auto; }
+          .biz-loader-line { font-size: 9.8px !important; gap: 7px !important; line-height: 1.38 !important; }
+        }
+      `}</style>
     </div>
   );
 };
