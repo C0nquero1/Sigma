@@ -1498,6 +1498,7 @@ export default function MapCanvas({
   const GlassButton = ({ icon, text, shortcut, onClick, isActive, title }) => (
     <button
       type="button"
+      className="map-hud-btn"
       title={title}
       onClick={onClick}
       style={{
@@ -1531,6 +1532,7 @@ export default function MapCanvas({
       <span>{text}</span>
       {shortcut && (
         <span
+          className="map-kbd-hint"
           style={{
             background: 'rgba(255,255,255,0.09)',
             border: '1px solid rgba(255,255,255,0.1)',
@@ -1763,7 +1765,7 @@ export default function MapCanvas({
       )}
 
       {/* TOP-LEFT: ALIGNED POLYGON AREA BUTTON + EFFECTIVE CAPTURE CONTROLS */}
-      <div style={{ position: 'absolute', top: '16px', left: '16px', display: 'flex', flexDirection: 'column', gap: '8px', zIndex: 40 }}>
+      <div className="map-hud-tl" style={{ position: 'absolute', top: '16px', left: '16px', display: 'flex', flexDirection: 'column', gap: '8px', zIndex: 40 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
           <GlassButton
             isActive={activeTool === 'poly'}
@@ -1810,6 +1812,7 @@ export default function MapCanvas({
         {/* Real-Time Polygon Spatial Capture Readout */}
         {isDataGenerated && hasCustomPolygon && captureStats && (
           <div
+            className="map-hud-poly-card"
             style={{
               width: '232px',
               background: 'rgba(6, 10, 8, 0.92)',
@@ -1845,6 +1848,7 @@ export default function MapCanvas({
 
       {/* TOP-CENTER: MAP VIEW / DEEP ANALYSIS PILL */}
       <div
+        className="map-hud-tc"
         style={{
           position: 'absolute',
           top: '16px',
@@ -1858,7 +1862,7 @@ export default function MapCanvas({
           border: '1px solid rgba(255,255,255,0.1)',
           borderRadius: '100px',
           padding: '2px',
-          zIndex: 40,
+          zIndex: 45,
           boxShadow: '0 4px 20px rgba(0,0,0,0.5)',
         }}
       >
@@ -1873,6 +1877,7 @@ export default function MapCanvas({
             fontWeight: '600',
             fontFamily: sans,
             cursor: 'pointer',
+            whiteSpace: 'nowrap',
             background: canvasMode === 'map' ? 'rgba(255,255,255,0.12)' : 'transparent',
             color: canvasMode === 'map' ? '#ffffff' : '#a1a1aa',
             transition: 'all 0.2s',
@@ -1891,6 +1896,7 @@ export default function MapCanvas({
             fontWeight: '600',
             fontFamily: sans,
             cursor: 'pointer',
+            whiteSpace: 'nowrap',
             background: canvasMode === 'analysis' ? 'rgba(255,255,255,0.12)' : 'transparent',
             color: canvasMode === 'analysis' ? '#ffffff' : '#a1a1aa',
             transition: 'all 0.2s',
@@ -1901,8 +1907,9 @@ export default function MapCanvas({
       </div>
 
       {/* TOP-RIGHT: TWO-WAY ZOOM CONTROLS (ZOOM OUT / ZOOM IN) & MAP STYLE */}
-      <div style={{ position: 'absolute', top: '16px', right: '16px', display: 'flex', alignItems: 'center', gap: '6px', zIndex: 150 }}>
+      <div className="map-hud-tr" style={{ position: 'absolute', top: '16px', right: '16px', display: 'flex', alignItems: 'center', gap: '6px', zIndex: 150 }}>
         <div
+          className="map-hud-zoom-group"
           style={{
             display: 'inline-flex',
             alignItems: 'center',
@@ -1916,6 +1923,7 @@ export default function MapCanvas({
         >
           <button
             type="button"
+            className="map-hud-zoom-btn"
             title="Zoom out (X or -)"
             onClick={() => {
               if (mapRef.current) mapRef.current.zoomOut();
@@ -1943,13 +1951,14 @@ export default function MapCanvas({
               <line x1="20.5" y1="20.5" x2="16.4" y2="16.4" />
               <line x1="8" y1="11" x2="14" y2="11" />
             </svg>
-            <span style={{ fontSize: '9px', fontFamily: mono, color: '#a1a1aa' }}>X</span>
+            <span className="map-kbd-hint" style={{ fontSize: '9px', fontFamily: mono, color: '#a1a1aa' }}>X</span>
           </button>
 
           <div style={{ width: '1px', height: '16px', background: 'rgba(255,255,255,0.1)' }} />
 
           <button
             type="button"
+            className="map-hud-zoom-btn"
             title="Zoom in (C or +)"
             onClick={() => {
               if (mapRef.current) mapRef.current.zoomIn();
@@ -1978,7 +1987,7 @@ export default function MapCanvas({
               <line x1="11" y1="8" x2="11" y2="14" />
               <line x1="8" y1="11" x2="14" y2="11" />
             </svg>
-            <span style={{ fontSize: '9px', fontFamily: mono, color: '#a1a1aa' }}>C</span>
+            <span className="map-kbd-hint" style={{ fontSize: '9px', fontFamily: mono, color: '#a1a1aa' }}>C</span>
           </button>
         </div>
 
@@ -2040,6 +2049,7 @@ export default function MapCanvas({
       {/* DESCRIPTION CARD (UPDATED GREEN #10b981) */}
       {isDataGenerated && targetCoords && (
         <div
+          className="map-hud-desc"
           style={{
             position: 'absolute',
             top: '58px',
@@ -2050,19 +2060,19 @@ export default function MapCanvas({
             border: `1px solid ${isZoomedIn ? 'rgba(16, 185, 129, 0.55)' : 'rgba(255,255,255,0.1)'}`,
             borderRadius: '8px',
             padding: '10px 11px',
-            zIndex: 40,
+            zIndex: 38,
             boxShadow: isZoomedIn ? '0 10px 36px rgba(16, 185, 129, 0.14)' : '0 10px 36px rgba(0,0,0,0.55)',
             transition: 'all 0.35s ease',
           }}
         >
-          <div style={{ fontSize: '9px', color: '#10b981', fontWeight: '700', fontFamily: mono, marginBottom: '6px', display: 'flex', alignItems: 'center', gap: '6px', letterSpacing: '0.07em', textTransform: 'uppercase' }}>
+          <div className="map-hud-desc-title" style={{ fontSize: '9px', color: '#10b981', fontWeight: '700', fontFamily: mono, marginBottom: '6px', display: 'flex', alignItems: 'center', gap: '6px', letterSpacing: '0.07em', textTransform: 'uppercase' }}>
             <span style={{ width: '5px', height: '5px', borderRadius: '50%', background: '#10b981', boxShadow: '0 0 8px rgba(16, 185, 129, 0.8)' }} />
             Description
           </div>
-          <div style={{ fontSize: '10.5px', color: '#e4e4e7', lineHeight: '1.48', fontWeight: '450', fontFamily: sans }}>
+          <div className="map-hud-desc-body" style={{ fontSize: '10.5px', color: '#e4e4e7', lineHeight: '1.48', fontWeight: '450', fontFamily: sans }}>
             {currentDescription}
           </div>
-          <div style={{ marginTop: '8px', background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.06)', borderRadius: '5px', padding: '5px 7px', fontSize: '8px', color: '#a1a1aa', fontWeight: '500', fontFamily: mono }}>
+          <div className="map-hud-desc-meta" style={{ marginTop: '8px', background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.06)', borderRadius: '5px', padding: '5px 7px', fontSize: '8px', color: '#a1a1aa', fontWeight: '500', fontFamily: mono }}>
             [{hasCustomPolygon ? `Polygon active (${captureStats?.capturedCells || 0} cells).` : `${autoGeofenceSides}-sided core target synced.`} Phase: {telemetrySync.phase}]
           </div>
         </div>
@@ -2072,6 +2082,7 @@ export default function MapCanvas({
       {/* VALGO PER-CELL CALIBRATED LEGEND           */}
       {/* ========================================== */}
       <div
+        className="map-hud-legend"
         style={{
           position: 'absolute',
           bottom: '44px',
@@ -2088,13 +2099,14 @@ export default function MapCanvas({
           transition: 'opacity 0.35s ease',
         }}
       >
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '7px' }}>
+        <div className="map-hud-legend-title" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '7px' }}>
           <span style={{ color: '#a1a1aa', fontSize: '8.5px', textTransform: 'uppercase', fontFamily: mono, fontWeight: '700', letterSpacing: '0.07em' }}>
             PER-CELL CALIBRATED VOLUME ({telemetrySync.currency})
           </span>
         </div>
 
         <div
+          className="map-hud-legend-bar"
           style={{
             width: '100%',
             height: '5px',
@@ -2104,13 +2116,13 @@ export default function MapCanvas({
           }}
         />
 
-        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '9.5px', color: '#f4f4f5', fontWeight: '700', fontFamily: mono, fontVariantNumeric: 'tabular-nums', marginBottom: '7px' }}>
+        <div className="map-hud-legend-nums" style={{ display: 'flex', justifyContent: 'space-between', fontSize: '9.5px', color: '#f4f4f5', fontWeight: '700', fontFamily: mono, fontVariantNumeric: 'tabular-nums', marginBottom: '7px' }}>
           <span>0</span>
           <span>{formatCompactCurrency(midCellVolume, telemetrySync.currency)}</span>
           <span>{formatCompactCurrency(peakCellVolume, telemetrySync.currency)}+</span>
         </div>
 
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: '6px', borderTop: '1px solid rgba(255,255,255,0.06)' }}>
+        <div className="map-hud-legend-tiers" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: '6px', borderTop: '1px solid rgba(255,255,255,0.06)' }}>
           {VALGO_LEGEND_TIERS.map((t) => (
             <span key={t.label} style={{ display: 'inline-flex', alignItems: 'center', gap: '3px', fontFamily: mono, fontSize: '7.5px', color: '#a1a1aa' }}>
               <span style={{ width: '5px', height: '5px', borderRadius: '1px', background: t.color }} />
@@ -2120,7 +2132,7 @@ export default function MapCanvas({
         </div>
 
         {/* Boundary Scope Key: Core Target vs. Surrounding Spillover */}
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', marginTop: '6px', paddingTop: '6px', borderTop: '1px solid rgba(255,255,255,0.06)', fontFamily: mono, fontSize: '7.5px', color: '#a1a1aa' }}>
+        <div className="map-hud-legend-scope" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', marginTop: '6px', paddingTop: '6px', borderTop: '1px solid rgba(255,255,255,0.06)', fontFamily: mono, fontSize: '7.5px', color: '#a1a1aa' }}>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
             <span style={{ width: '10px', height: '2px', background: '#10b981' }} />
             Core Target (100%)
@@ -2136,7 +2148,7 @@ export default function MapCanvas({
       {/* CINEMATIC TOUR PLAY BUTTON (#10b981)       */}
       {/* ========================================== */}
       {isDataGenerated && targetCoords && (
-        <div style={{ position: 'absolute', bottom: '44px', left: '50%', transform: 'translateX(-50%)', zIndex: 50 }}>
+        <div className="map-hud-tour" style={{ position: 'absolute', bottom: '44px', left: '50%', transform: 'translateX(-50%)', zIndex: 50 }}>
           <div
             style={{
               background: 'rgba(8, 10, 9, 0.9)',
@@ -2200,6 +2212,7 @@ export default function MapCanvas({
 
       {/* FOOTER BAR */}
       <div
+        className="map-hud-footer"
         style={{
           position: 'absolute',
           bottom: 0,
@@ -2250,27 +2263,102 @@ export default function MapCanvas({
           .map-hud-tc {
             top: 10px !important;
             height: 28px !important;
+            z-index: 45 !important;
+          }
+          .map-hud-tc button {
+            padding: 4px 12px !important;
+            font-size: 10.5px !important;
+            white-space: nowrap !important;
           }
           .map-hud-tl {
             top: 46px !important;
             left: 10px !important;
-            max-width: calc(100vw - 20px) !important;
+            max-width: calc(52vw - 12px) !important;
+            z-index: 42 !important;
           }
           .map-hud-tr {
             top: 46px !important;
             right: 10px !important;
+            gap: 5px !important;
+          }
+          .map-hud-btn {
+            height: 28px !important;
+            padding: 0 9px !important;
+            font-size: 10.5px !important;
+            gap: 5px !important;
+            white-space: nowrap !important;
+          }
+          .map-hud-zoom-group {
+            height: 28px !important;
+          }
+          .map-hud-zoom-btn {
+            padding: 0 8px !important;
           }
           .map-kbd-hint {
             display: none !important;
           }
+          .map-hud-poly-card {
+            width: 168px !important;
+            padding: 7px 9px !important;
+          }
           .map-hud-desc {
-            display: none !important;
+            display: block !important;
+            top: 84px !important;
+            right: 10px !important;
+            width: 174px !important;
+            max-width: calc(50vw - 14px) !important;
+            max-height: 142px !important;
+            overflow-y: auto !important;
+            padding: 7px 9px !important;
+            border-radius: 7px !important;
+          }
+          .map-hud-desc-title {
+            font-size: 8px !important;
+            margin-bottom: 4px !important;
+          }
+          .map-hud-desc-body {
+            font-size: 9.5px !important;
+            line-height: 1.4 !important;
+          }
+          .map-hud-desc-meta {
+            margin-top: 5px !important;
+            padding: 3px 5px !important;
+            font-size: 7.5px !important;
           }
           .map-hud-legend {
             bottom: 30px !important;
             left: 10px !important;
             width: 196px !important;
+            max-width: calc(100vw - 66px) !important;
             padding: 7px 9px !important;
+            border-radius: 7px !important;
+          }
+          .map-hud-legend-title {
+            margin-bottom: 5px !important;
+          }
+          .map-hud-legend-title span {
+            font-size: 7.5px !important;
+            letter-spacing: 0.04em !important;
+          }
+          .map-hud-legend-bar {
+            height: 4px !important;
+            margin-bottom: 4px !important;
+          }
+          .map-hud-legend-nums {
+            font-size: 8.5px !important;
+            margin-bottom: 5px !important;
+          }
+          .map-hud-legend-tiers {
+            padding-top: 4px !important;
+          }
+          .map-hud-legend-tiers span {
+            font-size: 7px !important;
+          }
+          .map-hud-legend-scope {
+            margin-top: 4px !important;
+            padding-top: 4px !important;
+            font-size: 7px !important;
+            gap: 5px !important;
           }
           .map-hud-tour {
             bottom: 30px !important;
