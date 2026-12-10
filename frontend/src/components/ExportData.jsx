@@ -20,7 +20,7 @@ import {
 const sans = "'Inter', 'SF Pro Display', -apple-system, BlinkMacSystemFont, sans-serif";
 const mono = "'JetBrains Mono', 'Geist Mono', ui-monospace, SFMono-Regular, monospace";
 
-const CornerReticles = ({ color = 'rgba(16, 185, 129, 0.45)', size = 8 }) => (
+const CornerReticles = ({ color = 'rgba(16, 185, 129, 0.45)', size = 7 }) => (
   <>
     <span style={{ position: 'absolute', top: -1, left: -1, width: size, height: size, borderTop: `1.5px solid ${color}`, borderLeft: `1.5px solid ${color}`, pointerEvents: 'none' }} />
     <span style={{ position: 'absolute', top: -1, right: -1, width: size, height: size, borderTop: `1.5px solid ${color}`, borderRight: `1.5px solid ${color}`, pointerEvents: 'none' }} />
@@ -355,13 +355,13 @@ ${sheets.join('\n')}
 
   return (
     <div
-      className="sigma-mono-scroll"
+      className="sigma-mono-scroll exp-page-root"
       style={{
         flex: 1,
         height: '100%',
         background: '#000000',
         color: '#ffffff',
-        padding: '44px 4.5vw 88px 4.5vw',
+        padding: '22px 3vw 48px 3vw',
         overflowY: 'auto',
         fontFamily: sans,
         position: 'relative',
@@ -381,37 +381,39 @@ ${sheets.join('\n')}
       />
 
       <div
+        className="exp-page-inner"
         style={{
           position: 'relative',
           zIndex: 1,
-          maxWidth: '1360px',
+          maxWidth: '1040px',
           margin: '0 auto',
           display: 'flex',
           flexDirection: 'column',
-          gap: '32px',
+          gap: '18px',
         }}
       >
-        {/* PAGE HEADER — Starts Directly With Export Intelligence Reports */}
+        {/* PAGE HEADER */}
         <div
+          className="exp-page-header"
           style={{
             display: 'flex',
             justifyContent: 'space-between',
             alignItems: 'flex-end',
             flexWrap: 'wrap',
-            gap: '20px',
-            paddingBottom: '26px',
+            gap: '12px',
+            paddingBottom: '14px',
             borderBottom: '1px solid rgba(255,255,255,0.08)',
             animation: 'fadeIn 0.5s ease-out backwards',
           }}
         >
           <div>
-            <div style={{ fontSize: '10.5px', color: '#10b981', fontFamily: mono, textTransform: 'uppercase', letterSpacing: '0.12em', marginBottom: '10px', fontWeight: '700' }}>
+            <div style={{ fontSize: '9px', color: '#10b981', fontFamily: mono, textTransform: 'uppercase', letterSpacing: '0.12em', marginBottom: '5px', fontWeight: '700' }}>
               SYSTEM TELEMETRY // EXPORT ENGINE
             </div>
-            <h1 style={{ fontSize: 'clamp(28px, 3vw, 36px)', fontWeight: '700', color: '#ffffff', margin: '0 0 8px 0', letterSpacing: '-0.035em', lineHeight: 1.08 }}>
+            <h1 className="exp-page-title" style={{ fontSize: 'clamp(19px, 2vw, 23px)', fontWeight: '700', color: '#ffffff', margin: '0 0 4px 0', letterSpacing: '-0.03em', lineHeight: 1.12 }}>
               Export Intelligence Reports
             </h1>
-            <p style={{ fontSize: '14.5px', color: '#a1a1aa', margin: 0, fontFamily: sans, fontWeight: '400', lineHeight: 1.55 }}>
+            <p style={{ fontSize: '12px', color: '#a1a1aa', margin: 0, fontFamily: sans, fontWeight: '400', lineHeight: 1.45 }}>
               Extract verified real-time backend arrays and corridor analytics for external processing.
             </p>
           </div>
@@ -420,38 +422,38 @@ ${sheets.join('\n')}
             style={{
               display: 'inline-flex',
               alignItems: 'center',
-              gap: '8px',
-              padding: '7px 12px',
+              gap: '7px',
+              padding: '5px 10px',
               borderRadius: '6px',
               background: hasLiveScan ? '#060a08' : '#080808',
               border: hasLiveScan ? '1px solid rgba(16, 185, 129, 0.4)' : '1px solid rgba(255,255,255,0.12)',
               fontFamily: mono,
-              fontSize: '10.5px',
+              fontSize: '9.5px',
               color: hasLiveScan ? '#10b981' : '#a1a1aa',
               fontWeight: '700',
               letterSpacing: '0.06em',
             }}
           >
-            <span style={{ width: '6px', height: '6px', borderRadius: '50%', background: hasLiveScan ? '#10b981' : '#52525b' }} />
+            <span style={{ width: '5px', height: '5px', borderRadius: '50%', background: hasLiveScan ? '#10b981' : '#52525b' }} />
             {hasLiveScan ? `TARGET // ${activeTarget.toUpperCase()}` : 'AWAITING LIVE SCAN'}
           </div>
         </div>
 
         {/* SPLIT VIEW ARCHITECTURE */}
-        <div className="grid-split" style={{ gap: '28px', animation: 'fadeIn 0.55s ease-out 0.08s backwards' }}>
+        <div className="exp-grid-split" style={{ gap: '16px', animation: 'fadeIn 0.55s ease-out 0.08s backwards' }}>
           {/* LEFT: Configuration Terminal */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
             {/* 1. Time Horizon Selection */}
-            <div style={{ position: 'relative', background: '#060606', borderRadius: '12px', padding: '26px', border: '1px solid rgba(255,255,255,0.09)' }}>
+            <div className="exp-card" style={{ position: 'relative', background: '#060606', borderRadius: '10px', padding: '16px 18px', border: '1px solid rgba(255,255,255,0.09)' }}>
               <CornerReticles />
-              <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '20px' }}>
-                <Calendar size={16} color="#10b981" strokeWidth={1.8} />
-                <h3 style={{ fontSize: '15px', fontWeight: '650', color: '#ffffff', fontFamily: sans, letterSpacing: '-0.02em', margin: 0 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '12px' }}>
+                <Calendar size={14} color="#10b981" strokeWidth={1.8} />
+                <h3 style={{ fontSize: '13px', fontWeight: '650', color: '#ffffff', fontFamily: sans, letterSpacing: '-0.02em', margin: 0 }}>
                   Extraction Time Horizon
                 </h3>
               </div>
 
-              <div className="grid-4-compact" style={{ gap: '10px' }}>
+              <div className="exp-grid-4" style={{ gap: '8px' }}>
                 {[
                   { id: '24H', label: 'Last 24 Hours' },
                   { id: '7D', label: 'Trailing 7 Days' },
@@ -465,8 +467,8 @@ ${sheets.join('\n')}
                       key={range.id}
                       onClick={() => setTimeRange(range.id)}
                       style={{
-                        padding: '13px 10px',
-                        borderRadius: '8px',
+                        padding: '8px 6px',
+                        borderRadius: '7px',
                         cursor: 'pointer',
                         textAlign: 'center',
                         background: isActive ? '#0a1410' : '#0a0a0a',
@@ -475,8 +477,8 @@ ${sheets.join('\n')}
                         transition: 'all 0.18s ease',
                         fontWeight: '700',
                         fontFamily: mono,
-                        fontSize: '11px',
-                        letterSpacing: '0.02em',
+                        fontSize: '10px',
+                        letterSpacing: '0.01em',
                       }}
                       className={!isActive ? 'mono-hover' : ''}
                     >
@@ -488,20 +490,20 @@ ${sheets.join('\n')}
             </div>
 
             {/* 2. Telemetry Modules Selection */}
-            <div style={{ background: '#060606', borderRadius: '12px', padding: '26px', border: '1px solid rgba(255,255,255,0.09)' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                  <Database size={16} color="#10b981" strokeWidth={1.8} />
-                  <h3 style={{ fontSize: '15px', fontWeight: '650', color: '#ffffff', fontFamily: sans, letterSpacing: '-0.02em', margin: 0 }}>
+            <div className="exp-card" style={{ background: '#060606', borderRadius: '10px', padding: '16px 18px', border: '1px solid rgba(255,255,255,0.09)' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <Database size={14} color="#10b981" strokeWidth={1.8} />
+                  <h3 style={{ fontSize: '13px', fontWeight: '650', color: '#ffffff', fontFamily: sans, letterSpacing: '-0.02em', margin: 0 }}>
                     Data Modules Included
                   </h3>
                 </div>
-                <span style={{ fontFamily: mono, fontSize: '10.5px', color: '#10b981', fontWeight: '700', fontVariantNumeric: 'tabular-nums' }}>
+                <span style={{ fontFamily: mono, fontSize: '9.5px', color: '#10b981', fontWeight: '700', fontVariantNumeric: 'tabular-nums' }}>
                   {selectedModules.length}/4 SELECTED
                 </span>
               </div>
 
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '7px' }}>
                 {[
                   { id: 'velocity', icon: Activity, title: 'Cash Velocity & Liquidity Metrics', desc: 'Hourly & daily clearing, 7-day ledger, FX spread, and settlement float.' },
                   { id: 'demand', icon: Activity, title: 'Demand & Footfall Telemetry', desc: 'Hourly occupancy histogram, active buyers, dwell time, and congestion.' },
@@ -515,11 +517,11 @@ ${sheets.join('\n')}
                       key={mod.id}
                       onClick={() => toggleModule(mod.id)}
                       style={{
-                        padding: '16px 18px',
-                        borderRadius: '9px',
+                        padding: '10px 12px',
+                        borderRadius: '8px',
                         display: 'flex',
                         alignItems: 'center',
-                        gap: '16px',
+                        gap: '10px',
                         cursor: 'pointer',
                         background: isChecked ? '#080e0b' : '#080808',
                         border: `1px solid ${isChecked ? 'rgba(16, 185, 129, 0.35)' : 'rgba(255,255,255,0.06)'}`,
@@ -527,14 +529,14 @@ ${sheets.join('\n')}
                       }}
                       className="mono-hover"
                     >
-                      <div style={{ color: isChecked ? '#10b981' : '#52525b', display: 'flex', alignItems: 'center' }}>
-                        {isChecked ? <CheckSquare size={20} strokeWidth={2} /> : <Square size={20} strokeWidth={1.7} />}
+                      <div style={{ color: isChecked ? '#10b981' : '#52525b', display: 'flex', alignItems: 'center', flexShrink: 0 }}>
+                        {isChecked ? <CheckSquare size={16} strokeWidth={2} /> : <Square size={16} strokeWidth={1.7} />}
                       </div>
                       <div
                         style={{
-                          width: '32px',
-                          height: '32px',
-                          borderRadius: '7px',
+                          width: '26px',
+                          height: '26px',
+                          borderRadius: '6px',
                           background: isChecked ? 'rgba(16, 185, 129, 0.12)' : 'rgba(255,255,255,0.03)',
                           border: `1px solid ${isChecked ? 'rgba(16, 185, 129, 0.3)' : 'rgba(255,255,255,0.08)'}`,
                           color: isChecked ? '#10b981' : '#71717a',
@@ -544,13 +546,13 @@ ${sheets.join('\n')}
                           flexShrink: 0,
                         }}
                       >
-                        <Icon size={15} strokeWidth={1.8} />
+                        <Icon size={13} strokeWidth={1.8} />
                       </div>
                       <div style={{ minWidth: 0 }}>
-                        <div style={{ fontSize: '14px', fontWeight: '600', color: isChecked ? '#ffffff' : '#a1a1aa', letterSpacing: '-0.01em', marginBottom: '3px' }}>
+                        <div style={{ fontSize: '12.5px', fontWeight: '600', color: isChecked ? '#ffffff' : '#a1a1aa', letterSpacing: '-0.01em', marginBottom: '2px' }}>
                           {mod.title}
                         </div>
-                        <div style={{ fontSize: '12.5px', color: '#71717a', lineHeight: 1.45 }}>
+                        <div style={{ fontSize: '11px', color: '#71717a', lineHeight: 1.4 }}>
                           {mod.desc}
                         </div>
                       </div>
@@ -561,15 +563,15 @@ ${sheets.join('\n')}
             </div>
 
             {/* 3. Payload Format & Execute */}
-            <div style={{ background: '#060606', borderRadius: '12px', padding: '26px', border: '1px solid rgba(255,255,255,0.09)' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '20px' }}>
-                <FileArchive size={16} color="#10b981" strokeWidth={1.8} />
-                <h3 style={{ fontSize: '15px', fontWeight: '650', color: '#ffffff', fontFamily: sans, letterSpacing: '-0.02em', margin: 0 }}>
+            <div className="exp-card" style={{ background: '#060606', borderRadius: '10px', padding: '16px 18px', border: '1px solid rgba(255,255,255,0.09)' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '12px' }}>
+                <FileArchive size={14} color="#10b981" strokeWidth={1.8} />
+                <h3 style={{ fontSize: '13px', fontWeight: '650', color: '#ffffff', fontFamily: sans, letterSpacing: '-0.02em', margin: 0 }}>
                   Payload Format
                 </h3>
               </div>
 
-              <div className="grid-4-compact" style={{ gap: '12px', marginBottom: '28px' }}>
+              <div className="exp-grid-4" style={{ gap: '8px', marginBottom: '16px' }}>
                 {[
                   { id: 'CSV', icon: FileText, label: 'CSV File', desc: 'Raw Tables' },
                   { id: 'XLSX', icon: FileSpreadsheet, label: 'Excel', desc: 'Multi-Sheet' },
@@ -584,13 +586,13 @@ ${sheets.join('\n')}
                       key={fmt.id}
                       onClick={() => setSelectedFormat(fmt.id)}
                       style={{
-                        padding: '20px 12px',
-                        borderRadius: '9px',
+                        padding: '12px 8px',
+                        borderRadius: '8px',
                         cursor: 'pointer',
                         display: 'flex',
                         flexDirection: 'column',
                         alignItems: 'center',
-                        gap: '10px',
+                        gap: '6px',
                         textAlign: 'center',
                         background: isActive ? '#0a1410' : '#0a0a0a',
                         border: `1px solid ${isActive ? '#10b981' : 'rgba(255,255,255,0.07)'}`,
@@ -598,12 +600,12 @@ ${sheets.join('\n')}
                       }}
                       className={!isActive ? 'mono-hover' : ''}
                     >
-                      <Icon size={20} color={isActive ? '#10b981' : '#a1a1aa'} strokeWidth={1.7} />
+                      <Icon size={16} color={isActive ? '#10b981' : '#a1a1aa'} strokeWidth={1.7} />
                       <div>
-                        <div style={{ fontSize: '13px', fontWeight: '700', color: isActive ? '#ffffff' : '#e4e4e7', fontFamily: sans }}>
+                        <div style={{ fontSize: '11.5px', fontWeight: '700', color: isActive ? '#ffffff' : '#e4e4e7', fontFamily: sans }}>
                           {fmt.label}
                         </div>
-                        <div style={{ fontSize: '10px', color: isActive ? '#10b981' : '#71717a', fontFamily: mono, marginTop: '3px' }}>
+                        <div style={{ fontSize: '9px', color: isActive ? '#10b981' : '#71717a', fontFamily: mono, marginTop: '2px' }}>
                           {fmt.desc}
                         </div>
                       </div>
@@ -618,8 +620,8 @@ ${sheets.join('\n')}
                 disabled={selectedModules.length === 0 || exportState !== 'idle'}
                 style={{
                   width: '100%',
-                  padding: '16px 20px',
-                  borderRadius: '9px',
+                  padding: '11px 16px',
+                  borderRadius: '8px',
                   border: exportState === 'success' ? '1px solid #10b981' : 'none',
                   cursor: selectedModules.length === 0 ? 'not-allowed' : 'pointer',
                   background:
@@ -634,46 +636,46 @@ ${sheets.join('\n')}
                       : exportState === 'idle' && selectedModules.length > 0
                       ? '#000000'
                       : '#52525b',
-                  fontSize: '14.5px',
+                  fontSize: '12.5px',
                   fontWeight: '700',
                   fontFamily: sans,
                   letterSpacing: '-0.01em',
                   display: 'flex',
                   justifyContent: 'center',
                   alignItems: 'center',
-                  gap: '10px',
+                  gap: '8px',
                   transition: 'all 0.2s ease',
                 }}
                 className={exportState === 'idle' && selectedModules.length > 0 ? 'btn-execute' : ''}
               >
                 {exportState === 'idle' && (
                   <>
-                    <Download size={17} strokeWidth={2.2} />
+                    <Download size={14} strokeWidth={2.2} />
                     {selectedFormat === 'PDF' ? 'Generate Printable PDF Brief' : `Download Live ${selectedFormat} File`}
                   </>
                 )}
                 {exportState === 'loading' && (
                   <>
-                    <RefreshCw size={17} className="spin-anim" />
+                    <RefreshCw size={14} className="spin-anim" />
                     Compiling Verified Telemetry...
                   </>
                 )}
                 {exportState === 'success' && (
                   <>
-                    <CheckCircle2 size={17} strokeWidth={2.2} />
+                    <CheckCircle2 size={14} strokeWidth={2.2} />
                     Export File Generated
                   </>
                 )}
               </button>
 
               {selectedModules.length === 0 && (
-                <div style={{ textAlign: 'center', marginTop: '14px', fontSize: '11.5px', color: '#a1a1aa', fontFamily: mono }}>
+                <div style={{ textAlign: 'center', marginTop: '10px', fontSize: '10.5px', color: '#a1a1aa', fontFamily: mono }}>
                   // Select at least one data module to enable extraction.
                 </div>
               )}
 
               {notice && (
-                <div style={{ textAlign: 'center', marginTop: '14px', fontSize: '11.5px', color: '#10b981', fontFamily: mono }}>
+                <div style={{ textAlign: 'center', marginTop: '10px', fontSize: '10.5px', color: '#10b981', fontFamily: mono }}>
                   // {notice}
                 </div>
               )}
@@ -683,41 +685,42 @@ ${sheets.join('\n')}
           {/* RIGHT: Real Session Export History Log */}
           <div style={{ display: 'flex', flexDirection: 'column' }}>
             <div
+              className="exp-card exp-history-card"
               style={{
                 background: '#060606',
-                borderRadius: '12px',
-                padding: '26px',
+                borderRadius: '10px',
+                padding: '16px 18px',
                 border: '1px solid rgba(255,255,255,0.09)',
                 position: 'sticky',
-                top: '24px',
-                minHeight: '580px',
+                top: '16px',
+                minHeight: '340px',
                 display: 'flex',
                 flexDirection: 'column',
               }}
             >
-              <div style={{ display: 'flex', alignItems: 'center', gap: '9px', marginBottom: '6px' }}>
-                <Clock size={16} color="#10b981" strokeWidth={1.8} />
-                <h3 style={{ fontSize: '15px', fontWeight: '650', color: '#ffffff', fontFamily: sans, letterSpacing: '-0.02em', margin: 0 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px' }}>
+                <Clock size={14} color="#10b981" strokeWidth={1.8} />
+                <h3 style={{ fontSize: '13px', fontWeight: '650', color: '#ffffff', fontFamily: sans, letterSpacing: '-0.02em', margin: 0 }}>
                   Transmission History
                 </h3>
               </div>
-              <p style={{ fontSize: '12.5px', color: '#71717a', margin: '0 0 24px 0', fontFamily: sans }}>
+              <p style={{ fontSize: '11px', color: '#71717a', margin: '0 0 14px 0', fontFamily: sans }}>
                 Live files generated during this session — click any row to re-download
               </p>
 
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', flex: 1 }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', flex: 1 }}>
                 {historyLogs.length === 0 ? (
                   <div
                     style={{
                       margin: 'auto 0',
-                      padding: '32px 20px',
+                      padding: '22px 14px',
                       border: '1px dashed rgba(255,255,255,0.1)',
-                      borderRadius: '9px',
+                      borderRadius: '8px',
                       textAlign: 'center',
                       fontFamily: mono,
-                      fontSize: '11px',
+                      fontSize: '10px',
                       color: '#71717a',
-                      lineHeight: 1.6,
+                      lineHeight: 1.55,
                     }}
                   >
                     {hasLiveScan
@@ -733,20 +736,20 @@ ${sheets.join('\n')}
                       style={{
                         background: '#0a0a0a',
                         border: '1px solid rgba(16, 185, 129, 0.25)',
-                        borderRadius: '9px',
-                        padding: '18px',
+                        borderRadius: '8px',
+                        padding: '12px 13px',
                         display: 'flex',
                         alignItems: 'center',
-                        gap: '16px',
+                        gap: '11px',
                         transition: 'all 0.18s ease',
                         cursor: 'pointer',
                       }}
                     >
                       <div
                         style={{
-                          width: '38px',
-                          height: '38px',
-                          borderRadius: '8px',
+                          width: '30px',
+                          height: '30px',
+                          borderRadius: '7px',
                           background: '#060c09',
                           border: '1px solid rgba(16, 185, 129, 0.35)',
                           color: '#10b981',
@@ -757,38 +760,38 @@ ${sheets.join('\n')}
                         }}
                       >
                         {log.format === 'JSON' ? (
-                          <FileJson size={18} />
+                          <FileJson size={14} />
                         ) : log.format === 'XLSX' ? (
-                          <FileSpreadsheet size={18} />
+                          <FileSpreadsheet size={14} />
                         ) : (
-                          <FileText size={18} />
+                          <FileText size={14} />
                         )}
                       </div>
                       <div style={{ flex: 1, minWidth: 0 }}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', marginBottom: '5px' }}>
-                          <span style={{ fontSize: '13.5px', fontWeight: '700', color: '#ffffff', fontFamily: mono }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', marginBottom: '3px' }}>
+                          <span style={{ fontSize: '11.5px', fontWeight: '700', color: '#ffffff', fontFamily: mono, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                             {log.id} · {log.target}
                           </span>
-                          <span style={{ fontSize: '10.5px', color: '#71717a', fontFamily: mono }}>{log.date}</span>
+                          <span style={{ fontSize: '9.5px', color: '#71717a', fontFamily: mono, flexShrink: 0 }}>{log.date}</span>
                         </div>
-                        <div style={{ fontSize: '12px', color: '#a1a1aa', marginBottom: '10px' }}>
+                        <div style={{ fontSize: '11px', color: '#a1a1aa', marginBottom: '6px' }}>
                           {log.modules} · {log.format}
                         </div>
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                          <span style={{ fontSize: '11px', color: '#71717a', fontFamily: mono }}>{log.size}</span>
+                          <span style={{ fontSize: '10px', color: '#71717a', fontFamily: mono }}>{log.size}</span>
                           <span
                             style={{
-                              fontSize: '11.5px',
+                              fontSize: '10.5px',
                               color: '#10b981',
                               fontFamily: mono,
                               fontWeight: '700',
                               display: 'inline-flex',
                               alignItems: 'center',
-                              gap: '5px',
+                              gap: '4px',
                             }}
                             className="download-text"
                           >
-                            Download <Download size={12} />
+                            Download <Download size={11} />
                           </span>
                         </div>
                       </div>
@@ -812,14 +815,20 @@ ${sheets.join('\n')}
         .mono-hover:hover { background: #111111 !important; border-color: rgba(16, 185, 129, 0.35) !important; }
         .mono-hover:hover .download-text { color: #34d399 !important; }
 
-        .grid-split { display: grid; grid-template-columns: 1.25fr 0.95fr; }
-        .grid-4-compact { display: grid; grid-template-columns: repeat(4, 1fr); }
+        .exp-grid-split { display: grid; grid-template-columns: 1.25fr 0.9fr; }
+        .exp-grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); }
 
-        @media (max-width: 1180px) {
-          .grid-split { grid-template-columns: 1fr; }
+        @media (max-width: 1080px) {
+          .exp-grid-split { grid-template-columns: 1fr; }
+          .exp-history-card { position: static !important; min-height: 180px !important; }
         }
-        @media (max-width: 680px) {
-          .grid-4-compact { grid-template-columns: repeat(2, 1fr); }
+        @media (max-width: 768px) {
+          .exp-page-root { padding: 14px 14px 36px 14px !important; }
+          .exp-page-inner { gap: 14px !important; }
+          .exp-page-header { padding-bottom: 12px !important; }
+          .exp-page-title { font-size: 18px !important; }
+          .exp-card { padding: 13px 14px !important; }
+          .exp-grid-4 { grid-template-columns: repeat(2, 1fr); }
         }
 
         .sigma-mono-scroll { color-scheme: dark; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,0.16) #000000; }

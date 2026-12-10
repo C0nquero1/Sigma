@@ -1,8 +1,40 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import BillingPage, { getBillingState, API_ACCESS_STORAGE_KEY } from './BillingPage';
+import { supabase } from '../lib/supabaseClient';
 
 const sans = "'Inter', 'SF Pro Display', -apple-system, BlinkMacSystemFont, sans-serif";
 const mono = "'JetBrains Mono', 'Geist Mono', ui-monospace, SFMono-Regular, monospace";
+
+const extractProfileName = (user) => {
+  if (!user) return '';
+  const meta = user.user_metadata || {};
+  const raw =
+    meta.full_name ||
+    meta.name ||
+    meta.workspace_name ||
+    meta.given_name ||
+    meta.preferred_username ||
+    meta.user_name ||
+    '';
+  const trimmed = String(raw).trim();
+  if (trimmed) return trimmed;
+  if (user.email) {
+    const local = String(user.email).split('@')[0] || '';
+    return local ? local.charAt(0).toUpperCase() + local.slice(1) : '';
+  }
+  return '';
+};
+
+const getInitials = (name, email) => {
+  const clean = String(name || '').trim();
+  if (clean) {
+    const parts = clean.split(/\s+/).filter(Boolean);
+    if (parts.length >= 2) return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+    return clean.slice(0, 2).toUpperCase();
+  }
+  const em = String(email || '').trim();
+  return em ? em.slice(0, 2).toUpperCase() : '1N';
+};
 
 /* --- Sleek Architectural SVG Icons --- */
 const IconProfile = ({ size = 15 }) => (
@@ -53,10 +85,60 @@ const CornerReticles = ({ color = 'rgba(16, 185, 129, 0.42)', size = 8 }) => (
 
 export default function AccountSettings({ onReturn, onBack, onNavigate, onNavigateToApi }) {
   const [activeTab, setActiveTab] = useState('Profile');
-  const [savedNotice, setSavedNotice] = useState(false);
+  const [savedNotice, setSavedNotice] = useState('');
+  const [saveError, setSaveError] = useState('');
+  const [saving, setSaving] = useState(false);
   const [twoFAEnabled, setTwoFAEnabled] = useState(false);
   const [billingSnap, setBillingSnap] = useState(() => getBillingState());
   const [apiSnap, setApiSnap] = useState({ status: 'locked' });
+
+  // Live Authenticated User Profile State
+  const [userId, setUserId] = useState(null);
+  const [displayName, setDisplayName] = useState('');
+  const [email, setEmail] = useState('');
+  const [originalEmail, setOriginalEmail] = useState('');
+  const [avatarUrl, setAvatarUrl] = useState('');
+  const avatarInputRef = useRef(null);
+
+  useEffect(() => {
+    if (!supabase) return;
+    let mounted = true;
+
+    const applyUser = (user) => {
+      if (!mounted) return;
+      if (!user) {
+        setUserId(null);
+        setDisplayName('');
+        setEmail('');
+        setOriginalEmail('');
+        setAvatarUrl('');
+        return;
+      }
+      const nextName = extractProfileName(user);
+      const nextEmail = user.email || '';
+      const meta = user.user_metadata || {};
+      let localAvatar = '';
+      try {
+        localAvatar = localStorage.getItem(`1ntegr_avatar_${user.id}`) || '';
+      } catch {}
+
+      setUserId(user.id);
+      setDisplayName(nextName);
+      setEmail(nextEmail);
+      setOriginalEmail(nextEmail);
+      setAvatarUrl(localAvatar || meta.avatar_url || meta.picture || '');
+    };
+
+    supabase.auth.getSession().then(({ data }) => applyUser(data?.session?.user || null));
+    const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => {
+      applyUser(session?.user || null);
+    });
+
+    return () => {
+      mounted = false;
+      sub?.subscription?.unsubscribe();
+    };
+  }, []);
 
   useEffect(() => {
     setBillingSnap(getBillingState());
@@ -81,10 +163,73 @@ export default function AccountSettings({ onReturn, onBack, onNavigate, onNaviga
     else if (onNavigate) onNavigate('platform');
   };
 
-  const handleSave = () => {
-    setSavedNotice(true);
-    setTimeout(() => setSavedNotice(false), 2200);
+  const handleAvatarFileChange = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 2 * 1024 * 1024) {
+      setSaveError('Avatar image must be 2MB or smaller.');
+      return;
+    }
+    setSaveError('');
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = String(reader.result || '');
+      if (!dataUrl) return;
+      setAvatarUrl(dataUrl);
+      if (userId) {
+        try {
+          localStorage.setItem(`1ntegr_avatar_${userId}`, dataUrl);
+        } catch {}
+      }
+      setSavedNotice('AVATAR UPDATED');
+      setTimeout(() => setSavedNotice(''), 2400);
+    };
+    reader.readAsDataURL(file);
   };
+
+  const handleSave = async () => {
+    setSaveError('');
+    setSavedNotice('');
+    const cleanName = displayName.trim();
+    const cleanEmail = email.trim();
+
+    if (!supabase) {
+      setSavedNotice('CHANGES SAVED');
+      setTimeout(() => setSavedNotice(''), 2200);
+      return;
+    }
+
+    setSaving(true);
+    try {
+      const updates = {
+        data: {
+          full_name: cleanName,
+          name: cleanName,
+          workspace_name: cleanName,
+        },
+      };
+      const emailChanged = Boolean(cleanEmail && cleanEmail.toLowerCase() !== originalEmail.toLowerCase());
+      if (emailChanged) {
+        updates.email = cleanEmail;
+      }
+
+      const { error } = await supabase.auth.updateUser(updates);
+      if (error) throw error;
+
+      if (emailChanged) {
+        setSavedNotice('SAVED · CHECK EMAIL TO CONFIRM NEW ADDRESS');
+      } else {
+        setSavedNotice('CHANGES SAVED');
+      }
+      setTimeout(() => setSavedNotice(''), 3200);
+    } catch (err) {
+      setSaveError(err?.message || 'Unable to update profile.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const initials = getInitials(displayName, email);
 
   return (
     <div
@@ -302,9 +447,19 @@ export default function AccountSettings({ onReturn, onBack, onNavigate, onNaviga
                         letterSpacing: '0.04em',
                         color: '#ffffff',
                         position: 'relative',
+                        overflow: 'visible',
+                        flexShrink: 0,
                       }}
                     >
-                      FD
+                      {avatarUrl ? (
+                        <img
+                          src={avatarUrl}
+                          alt={displayName || 'Profile avatar'}
+                          style={{ width: '100%', height: '100%', objectFit: 'cover', borderRadius: '9px' }}
+                        />
+                      ) : (
+                        initials
+                      )}
                       <span
                         style={{
                           position: 'absolute',
@@ -319,8 +474,16 @@ export default function AccountSettings({ onReturn, onBack, onNavigate, onNaviga
                       />
                     </div>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                      <input
+                        ref={avatarInputRef}
+                        type="file"
+                        accept="image/png,image/jpeg,image/svg+xml"
+                        onChange={handleAvatarFileChange}
+                        style={{ display: 'none' }}
+                      />
                       <button
                         type="button"
+                        onClick={() => avatarInputRef.current?.click()}
                         className="acc-outline-btn"
                         style={{
                           background: '#0c0c0c',
@@ -361,7 +524,9 @@ export default function AccountSettings({ onReturn, onBack, onNavigate, onNaviga
                       </label>
                       <input
                         type="text"
-                        defaultValue="Founder"
+                        value={displayName}
+                        onChange={(e) => setDisplayName(e.target.value)}
+                        placeholder="Your name"
                         className="acc-input"
                         style={{
                           width: '100%',
@@ -395,7 +560,9 @@ export default function AccountSettings({ onReturn, onBack, onNavigate, onNaviga
                       </label>
                       <input
                         type="email"
-                        defaultValue="admin@streetai.io"
+                        value={email}
+                        onChange={(e) => setEmail(e.target.value)}
+                        placeholder="you@example.com"
                         className="acc-input"
                         style={{
                           width: '100%',
@@ -412,9 +579,15 @@ export default function AccountSettings({ onReturn, onBack, onNavigate, onNaviga
                         }}
                       />
                     </div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '14px', marginTop: '6px' }}>
+                    {saveError && (
+                      <div style={{ fontFamily: mono, fontSize: '10.5px', color: '#fca5a5' }}>
+                        // {saveError}
+                      </div>
+                    )}
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '14px', marginTop: '6px', flexWrap: 'wrap' }}>
                       <button
                         type="button"
+                        disabled={saving}
                         onClick={handleSave}
                         className="acc-primary-btn"
                         style={{
@@ -426,15 +599,16 @@ export default function AccountSettings({ onReturn, onBack, onNavigate, onNaviga
                           fontSize: '13px',
                           fontWeight: '700',
                           fontFamily: sans,
-                          cursor: 'pointer',
+                          cursor: saving ? 'not-allowed' : 'pointer',
+                          opacity: saving ? 0.7 : 1,
                           transition: 'all 0.18s ease',
                         }}
                       >
-                        Save Changes
+                        {saving ? 'Saving...' : 'Save Changes'}
                       </button>
                       {savedNotice && (
                         <span style={{ fontFamily: mono, fontSize: '11px', color: '#10b981' }}>
-                          // CHANGES SAVED
+                          // {savedNotice}
                         </span>
                       )}
                     </div>

@@ -23,7 +23,7 @@ const API_BASE = (import.meta?.env?.VITE_API_BASE_URL || 'http://127.0.0.1:8000'
 const API_KEYS_STORAGE_KEY = 'sigma_user_api_keys_v1';
 const API_HOOKS_STORAGE_KEY = 'sigma_user_api_webhooks_v1';
 
-const CornerReticles = ({ color = 'rgba(16, 185, 129, 0.45)', size = 8 }) => (
+const CornerReticles = ({ color = 'rgba(16, 185, 129, 0.45)', size = 7 }) => (
   <>
     <span style={{ position: 'absolute', top: -1, left: -1, width: size, height: size, borderTop: `1.5px solid ${color}`, borderLeft: `1.5px solid ${color}`, pointerEvents: 'none' }} />
     <span style={{ position: 'absolute', top: -1, right: -1, width: size, height: size, borderTop: `1.5px solid ${color}`, borderRight: `1.5px solid ${color}`, pointerEvents: 'none' }} />
@@ -272,13 +272,13 @@ export default function APIView() {
 
   return (
     <div
-      className="sigma-mono-scroll"
+      className="sigma-mono-scroll api-page-root"
       style={{
         flex: 1,
         height: '100%',
         background: '#000000',
         color: '#ffffff',
-        padding: '44px 4.5vw 88px 4.5vw',
+        padding: '22px 3vw 48px 3vw',
         overflowY: 'auto',
         fontFamily: sans,
         position: 'relative',
@@ -296,27 +296,28 @@ export default function APIView() {
         }}
       />
 
-      <div style={{ position: 'relative', zIndex: 1, maxWidth: '1360px', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '32px' }}>
+      <div className="api-page-inner" style={{ position: 'relative', zIndex: 1, maxWidth: '1040px', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '18px' }}>
         {/* PAGE HEADER */}
         <div
+          className="api-page-header"
           style={{
             display: 'flex',
             justifyContent: 'space-between',
             alignItems: 'flex-end',
             flexWrap: 'wrap',
-            gap: '20px',
-            paddingBottom: '26px',
+            gap: '12px',
+            paddingBottom: '14px',
             borderBottom: '1px solid rgba(255,255,255,0.08)',
           }}
         >
           <div>
-            <div style={{ fontSize: '10.5px', color: '#10b981', fontFamily: mono, textTransform: 'uppercase', letterSpacing: '0.12em', marginBottom: '10px', fontWeight: '700' }}>
+            <div style={{ fontSize: '9px', color: '#10b981', fontFamily: mono, textTransform: 'uppercase', letterSpacing: '0.12em', marginBottom: '5px', fontWeight: '700' }}>
               DEVELOPER CONSOLE // ENTERPRISE API
             </div>
-            <h1 style={{ fontSize: 'clamp(28px, 3vw, 36px)', fontWeight: '700', color: '#ffffff', margin: '0 0 8px 0', letterSpacing: '-0.035em', lineHeight: 1.08 }}>
+            <h1 className="api-page-title" style={{ fontSize: 'clamp(19px, 2vw, 23px)', fontWeight: '700', color: '#ffffff', margin: '0 0 4px 0', letterSpacing: '-0.03em', lineHeight: 1.12 }}>
               System Integration &amp; Keys
             </h1>
-            <p style={{ fontSize: '14.5px', color: '#a1a1aa', margin: 0, lineHeight: 1.55 }}>
+            <p style={{ fontSize: '12px', color: '#a1a1aa', margin: 0, lineHeight: 1.45 }}>
               Dedicated programmatic access to 1ntegr&apos;s live physical reality sensors and WebSocket streams.
             </p>
           </div>
@@ -325,19 +326,19 @@ export default function APIView() {
             style={{
               display: 'inline-flex',
               alignItems: 'center',
-              gap: '8px',
-              padding: '7px 12px',
+              gap: '7px',
+              padding: '5px 10px',
               borderRadius: '6px',
               background: accessState.status === 'approved' ? '#060a08' : '#080808',
               border: accessState.status === 'approved' ? '1px solid rgba(16, 185, 129, 0.4)' : '1px solid rgba(255,255,255,0.14)',
               fontFamily: mono,
-              fontSize: '10.5px',
+              fontSize: '9.5px',
               color: accessState.status === 'approved' ? '#10b981' : '#e4e4e7',
               fontWeight: '700',
               letterSpacing: '0.06em',
             }}
           >
-            <span style={{ width: '6px', height: '6px', borderRadius: '50%', background: accessState.status === 'approved' ? '#10b981' : '#71717a' }} />
+            <span style={{ width: '5px', height: '5px', borderRadius: '50%', background: accessState.status === 'approved' ? '#10b981' : '#71717a' }} />
             {accessState.status === 'approved'
               ? 'API LICENSE // APPROVED'
               : accessState.status === 'pending'
@@ -350,32 +351,32 @@ export default function APIView() {
             UNBYPASSABLE TEAM-APPROVAL API PAYWALL
            ==================================================================== */}
         {accessState.status !== 'approved' ? (
-          <div style={{ position: 'relative', background: '#060807', border: '1px solid rgba(16, 185, 129, 0.35)', borderRadius: '14px', padding: '36px', boxShadow: '0 30px 90px rgba(0,0,0,0.9)' }}>
-            <CornerReticles color="rgba(16, 185, 129, 0.65)" size={10} />
+          <div className="api-gate-card" style={{ position: 'relative', background: '#060807', border: '1px solid rgba(16, 185, 129, 0.35)', borderRadius: '11px', padding: '22px 24px', boxShadow: '0 24px 64px rgba(0,0,0,0.85)' }}>
+            <CornerReticles color="rgba(16, 185, 129, 0.65)" size={8} />
 
-            <div className="api-gate-grid" style={{ display: 'grid', gridTemplateColumns: '1.25fr 1fr', gap: '36px' }}>
+            <div className="api-gate-grid" style={{ display: 'grid', gridTemplateColumns: '1.25fr 1fr', gap: '22px' }}>
               {/* Left: Enterprise API Pricing & Direct Request Form */}
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                  <div style={{ width: '40px', height: '40px', borderRadius: '9px', background: '#0b0f0d', border: '1px solid rgba(16, 185, 129, 0.4)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#10b981' }}>
-                    <Lock size={18} />
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                  <div style={{ width: '32px', height: '32px', borderRadius: '7px', background: '#0b0f0d', border: '1px solid rgba(16, 185, 129, 0.4)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#10b981', flexShrink: 0 }}>
+                    <Lock size={15} />
                   </div>
                   <div>
-                    <div style={{ fontFamily: mono, fontSize: '10px', color: '#10b981', fontWeight: '700', letterSpacing: '0.1em' }}>
+                    <div style={{ fontFamily: mono, fontSize: '9px', color: '#10b981', fontWeight: '700', letterSpacing: '0.09em' }}>
                       SEPARATE ENTERPRISE LICENSE · STARTING AT $499 / MO
                     </div>
-                    <h2 style={{ fontSize: '21px', fontWeight: '700', color: '#ffffff', margin: '3px 0 0 0', letterSpacing: '-0.025em' }}>
+                    <h2 style={{ fontSize: '16.5px', fontWeight: '700', color: '#ffffff', margin: '2px 0 0 0', letterSpacing: '-0.02em' }}>
                       API Access Requires Team Approval
                     </h2>
                   </div>
                 </div>
 
-                <p style={{ fontSize: '13.5px', color: '#a1a1aa', margin: 0, lineHeight: 1.65 }}>
+                <p style={{ fontSize: '12px', color: '#a1a1aa', margin: 0, lineHeight: 1.55 }}>
                   API access is not included in Free, Pro, or Premium workspace plans. Submit your integration brief below, contact the team to finalize commercial terms, and enter your issued activation grant key once approved.
                 </p>
 
-                <form onSubmit={handleRequestApiAccess} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+                <form onSubmit={handleRequestApiAccess} style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '9px' }}>
                     <input
                       type="text"
                       value={orgName}
@@ -391,7 +392,7 @@ export default function APIView() {
                       style={apiInputStyle}
                     />
                   </div>
-                  <div style={{ display: 'grid', gridTemplateColumns: '1.4fr 1fr', gap: '12px' }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1.4fr 1fr', gap: '9px' }}>
                     <input
                       type="text"
                       value={useCase}
@@ -404,26 +405,26 @@ export default function APIView() {
                       value={expectedVolume}
                       onChange={(e) => setExpectedVolume(e.target.value)}
                       placeholder="Monthly volume"
-                      style={{ ...apiInputStyle, fontFamily: mono, fontSize: '12px' }}
+                      style={{ ...apiInputStyle, fontFamily: mono, fontSize: '11px' }}
                     />
                   </div>
 
                   {requestNotice && (
-                    <div style={{ fontFamily: mono, fontSize: '11px', color: '#a7f3d0', background: 'rgba(2, 44, 22, 0.45)', border: '1px solid rgba(16, 185, 129, 0.4)', borderRadius: '7px', padding: '10px 12px', lineHeight: 1.5 }}>
+                    <div style={{ fontFamily: mono, fontSize: '10px', color: '#a7f3d0', background: 'rgba(2, 44, 22, 0.45)', border: '1px solid rgba(16, 185, 129, 0.4)', borderRadius: '6px', padding: '8px 10px', lineHeight: 1.45 }}>
                       &gt; {requestNotice}
                     </div>
                   )}
 
-                  <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', marginTop: '4px' }}>
+                  <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '2px' }}>
                     <button
                       type="submit"
                       style={{
                         background: '#10b981',
                         color: '#000000',
                         border: 'none',
-                        borderRadius: '8px',
-                        padding: '12px 20px',
-                        fontSize: '13px',
+                        borderRadius: '7px',
+                        padding: '9px 15px',
+                        fontSize: '12px',
                         fontWeight: '700',
                         fontFamily: sans,
                         cursor: 'pointer',
@@ -444,9 +445,9 @@ export default function APIView() {
                         background: '#ffffff',
                         color: '#000000',
                         textDecoration: 'none',
-                        borderRadius: '8px',
-                        padding: '12px 18px',
-                        fontSize: '13px',
+                        borderRadius: '7px',
+                        padding: '9px 14px',
+                        fontSize: '12px',
                         fontWeight: '700',
                         fontFamily: sans,
                       }}
@@ -458,32 +459,32 @@ export default function APIView() {
               </div>
 
               {/* Right: Approval Status & Team Activation Code Unlock */}
-              <div style={{ background: '#000000', border: '1px solid rgba(255,255,255,0.09)', borderRadius: '10px', padding: '24px', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: '18px' }}>
+              <div className="api-status-box" style={{ background: '#000000', border: '1px solid rgba(255,255,255,0.09)', borderRadius: '9px', padding: '16px 18px', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: '14px' }}>
                 <div>
-                  <div style={{ fontFamily: mono, fontSize: '9.5px', color: '#71717a', letterSpacing: '0.1em', fontWeight: '700', marginBottom: '12px' }}>
+                  <div style={{ fontFamily: mono, fontSize: '9px', color: '#71717a', letterSpacing: '0.1em', fontWeight: '700', marginBottom: '10px' }}>
                     APPROVAL &amp; ACTIVATION GATE
                   </div>
 
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', fontFamily: mono, fontSize: '11px' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', padding: '9px 11px', background: '#080808', borderRadius: '6px', border: '1px solid rgba(255,255,255,0.06)' }}>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '7px', fontFamily: mono, fontSize: '10px' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', padding: '7px 10px', background: '#080808', borderRadius: '6px', border: '1px solid rgba(255,255,255,0.06)' }}>
                       <span style={{ color: '#71717a' }}>STATUS</span>
                       <span style={{ color: accessState.status === 'pending' ? '#10b981' : '#ffffff', fontWeight: '700' }}>
                         {accessState.status === 'pending' ? 'AWAITING TEAM APPROVAL' : 'LOCKED'}
                       </span>
                     </div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', padding: '9px 11px', background: '#080808', borderRadius: '6px', border: '1px solid rgba(255,255,255,0.06)' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', padding: '7px 10px', background: '#080808', borderRadius: '6px', border: '1px solid rgba(255,255,255,0.06)' }}>
                       <span style={{ color: '#71717a' }}>REQUEST ID</span>
                       <span style={{ color: '#ffffff', fontWeight: '700' }}>{accessState.requestId || 'NOT SUBMITTED'}</span>
                     </div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', padding: '9px 11px', background: '#080808', borderRadius: '6px', border: '1px solid rgba(255,255,255,0.06)' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', padding: '7px 10px', background: '#080808', borderRadius: '6px', border: '1px solid rgba(255,255,255,0.06)' }}>
                       <span style={{ color: '#71717a' }}>BASE LICENSE</span>
                       <span style={{ color: '#10b981', fontWeight: '700' }}>$499 / MONTH</span>
                     </div>
                   </div>
                 </div>
 
-                <form onSubmit={handleVerifyTeamGrant} style={{ display: 'flex', flexDirection: 'column', gap: '10px', borderTop: '1px solid rgba(255,255,255,0.08)', paddingTop: '16px' }}>
-                  <label style={{ fontFamily: mono, fontSize: '9.5px', color: '#a1a1aa', letterSpacing: '0.08em', fontWeight: '700' }}>
+                <form onSubmit={handleVerifyTeamGrant} style={{ display: 'flex', flexDirection: 'column', gap: '8px', borderTop: '1px solid rgba(255,255,255,0.08)', paddingTop: '12px' }}>
+                  <label style={{ fontFamily: mono, fontSize: '9px', color: '#a1a1aa', letterSpacing: '0.08em', fontWeight: '700' }}>
                     ALREADY APPROVED? ENTER TEAM GRANT KEY
                   </label>
                   <input
@@ -491,10 +492,10 @@ export default function APIView() {
                     value={grantInput}
                     onChange={(e) => setGrantInput(e.target.value)}
                     placeholder="1NTEGR-APPROVED-..."
-                    style={{ ...apiInputStyle, fontFamily: mono, fontSize: '12px' }}
+                    style={{ ...apiInputStyle, fontFamily: mono, fontSize: '11px' }}
                   />
                   {grantError && (
-                    <div style={{ fontFamily: mono, fontSize: '10.5px', color: '#e4e4e7' }}>// {grantError}</div>
+                    <div style={{ fontFamily: mono, fontSize: '9.5px', color: '#e4e4e7' }}>// {grantError}</div>
                   )}
                   <button
                     type="submit"
@@ -504,9 +505,9 @@ export default function APIView() {
                       color: grantInput.trim() ? '#000000' : '#52525b',
                       border: 'none',
                       borderRadius: '7px',
-                      padding: '10px 14px',
+                      padding: '8px 12px',
                       fontFamily: mono,
-                      fontSize: '10.5px',
+                      fontSize: '10px',
                       fontWeight: '700',
                       cursor: grantInput.trim() ? 'pointer' : 'not-allowed',
                     }}
@@ -520,7 +521,7 @@ export default function APIView() {
         ) : (
           <>
             {/* REAL-TIME METRICS GRID (ZERO FAKE NUMBERS) */}
-            <div className="grid-4" style={{ gap: '16px' }}>
+            <div className="api-grid-4" style={{ gap: '12px' }}>
               {[
                 { l: 'Session Requests', v: String(logs.length), sub: 'Live telemetry calls', ic: Server },
                 { l: 'Gateway Latency', v: gatewayHealth.latencyMs != null ? `${gatewayHealth.latencyMs}ms` : '—', sub: gatewayHealth.online ? 'Backend reachable' : 'Awaiting ping', ic: Activity },
@@ -533,44 +534,44 @@ export default function APIView() {
                     key={i}
                     className="mono-card"
                     style={{
-                      padding: '22px',
+                      padding: '14px 16px',
                       background: '#060606',
-                      borderRadius: '10px',
+                      borderRadius: '9px',
                       border: '1px solid rgba(255,255,255,0.08)',
                       display: 'flex',
                       flexDirection: 'column',
-                      gap: '14px',
+                      gap: '8px',
                     }}
                   >
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <span style={{ fontSize: '10px', color: '#71717a', fontFamily: mono, fontWeight: '600', textTransform: 'uppercase', letterSpacing: '0.08em' }}>
+                      <span style={{ fontSize: '9px', color: '#71717a', fontFamily: mono, fontWeight: '600', textTransform: 'uppercase', letterSpacing: '0.08em' }}>
                         {m.l}
                       </span>
-                      <Icon size={15} color="#10b981" strokeWidth={1.75} />
+                      <Icon size={13} color="#10b981" strokeWidth={1.75} />
                     </div>
-                    <div style={{ fontSize: '30px', color: '#ffffff', fontWeight: '700', fontFamily: mono, letterSpacing: '-0.04em', fontVariantNumeric: 'tabular-nums', lineHeight: 1 }}>
+                    <div style={{ fontSize: '21px', color: '#ffffff', fontWeight: '700', fontFamily: mono, letterSpacing: '-0.03em', fontVariantNumeric: 'tabular-nums', lineHeight: 1 }}>
                       {m.v}
                     </div>
-                    <div style={{ fontSize: '12.5px', color: '#71717a', fontWeight: '500' }}>{m.sub}</div>
+                    <div style={{ fontSize: '11px', color: '#71717a', fontWeight: '500' }}>{m.sub}</div>
                   </div>
                 );
               })}
             </div>
 
             {/* SPLIT VIEW: REAL KEYS, WEBHOOKS & LIVE LOGS */}
-            <div className="grid-split" style={{ gap: '24px' }}>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
+            <div className="api-grid-split" style={{ gap: '16px' }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
                 {/* API KEYS */}
-                <div style={{ position: 'relative', background: '#060606', borderRadius: '12px', padding: '28px', border: '1px solid rgba(255,255,255,0.09)' }}>
+                <div className="api-card" style={{ position: 'relative', background: '#060606', borderRadius: '10px', padding: '18px 20px', border: '1px solid rgba(255,255,255,0.09)' }}>
                   <CornerReticles />
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '16px', marginBottom: '24px', flexWrap: 'wrap' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                      <div style={{ width: '32px', height: '32px', borderRadius: '7px', background: '#0b0f0d', border: '1px solid rgba(16,185,129,0.35)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                        <Key size={15} color="#10b981" strokeWidth={1.8} />
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', marginBottom: '14px', flexWrap: 'wrap' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '9px' }}>
+                      <div style={{ width: '28px', height: '28px', borderRadius: '6px', background: '#0b0f0d', border: '1px solid rgba(16,185,129,0.35)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                        <Key size={13} color="#10b981" strokeWidth={1.8} />
                       </div>
                       <div>
-                        <h3 style={{ fontSize: '16px', fontWeight: '650', color: '#ffffff', margin: 0 }}>API Tokens</h3>
-                        <div style={{ fontSize: '11.5px', color: '#71717a', marginTop: '2px' }}>Bearer credentials for REST &amp; WebSocket endpoints</div>
+                        <h3 style={{ fontSize: '13.5px', fontWeight: '650', color: '#ffffff', margin: 0 }}>API Tokens</h3>
+                        <div style={{ fontSize: '10.5px', color: '#71717a', marginTop: '1px' }}>Bearer credentials for REST &amp; WebSocket endpoints</div>
                       </div>
                     </div>
 
@@ -582,45 +583,45 @@ export default function APIView() {
                         background: '#10b981',
                         color: '#000000',
                         border: 'none',
-                        padding: '9px 15px',
-                        borderRadius: '7px',
-                        fontSize: '12.5px',
+                        padding: '7px 12px',
+                        borderRadius: '6px',
+                        fontSize: '11.5px',
                         fontWeight: '700',
                         cursor: isGenerating ? 'not-allowed' : 'pointer',
                         display: 'inline-flex',
                         alignItems: 'center',
-                        gap: '7px',
+                        gap: '6px',
                       }}
                     >
-                      {isGenerating ? <RefreshCw size={13} className="spin-anim" /> : <Plus size={14} strokeWidth={2.5} />}
+                      {isGenerating ? <RefreshCw size={12} className="spin-anim" /> : <Plus size={13} strokeWidth={2.5} />}
                       Generate Token
                     </button>
                   </div>
 
                   {keys.length === 0 ? (
-                    <div style={{ padding: '24px', border: '1px dashed rgba(255,255,255,0.1)', borderRadius: '8px', textAlign: 'center', fontFamily: mono, fontSize: '11px', color: '#71717a' }}>
+                    <div style={{ padding: '16px', border: '1px dashed rgba(255,255,255,0.1)', borderRadius: '7px', textAlign: 'center', fontFamily: mono, fontSize: '10px', color: '#71717a' }}>
                       // No API tokens minted yet. Click &quot;Generate Token&quot; to issue your first credential.
                     </div>
                   ) : (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
                       {keys.map((key) => {
                         const isVisible = visibleKey === key.id;
                         const isCopied = copiedId === key.id;
                         const displayToken = isVisible ? key.token : key.token.replace(/(1ntegr_live_|sigma_live_)(.*)/, '$1••••••••••••••••••••');
                         return (
-                          <div key={key.id} style={{ padding: '18px', borderRadius: '9px', background: '#0a0a0a', border: '1px solid rgba(255,255,255,0.07)', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                          <div key={key.id} style={{ padding: '12px 14px', borderRadius: '8px', background: '#0a0a0a', border: '1px solid rgba(255,255,255,0.07)', display: 'flex', flexDirection: 'column', gap: '8px' }}>
                             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                              <span style={{ fontSize: '14px', fontWeight: '600', color: '#ffffff' }}>{key.name}</span>
-                              <span style={{ fontSize: '11px', color: '#71717a', fontFamily: mono }}>Created {key.created}</span>
+                              <span style={{ fontSize: '12.5px', fontWeight: '600', color: '#ffffff' }}>{key.name}</span>
+                              <span style={{ fontSize: '10px', color: '#71717a', fontFamily: mono }}>Created {key.created}</span>
                             </div>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '12px', background: '#000000', padding: '11px 14px', borderRadius: '7px', border: '1px solid rgba(255,255,255,0.08)' }}>
-                              <span style={{ flex: 1, fontSize: '12.5px', color: '#10b981', fontFamily: mono, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{displayToken}</span>
-                              <button type="button" onClick={() => setVisibleKey(isVisible ? null : key.id)} style={{ background: 'transparent', border: 'none', color: '#a1a1aa', cursor: 'pointer', padding: '4px', display: 'flex' }}>
-                                {isVisible ? <EyeOff size={15} /> : <Eye size={15} />}
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', background: '#000000', padding: '8px 11px', borderRadius: '6px', border: '1px solid rgba(255,255,255,0.08)' }}>
+                              <span style={{ flex: 1, fontSize: '11.5px', color: '#10b981', fontFamily: mono, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{displayToken}</span>
+                              <button type="button" onClick={() => setVisibleKey(isVisible ? null : key.id)} style={{ background: 'transparent', border: 'none', color: '#a1a1aa', cursor: 'pointer', padding: '3px', display: 'flex' }}>
+                                {isVisible ? <EyeOff size={14} /> : <Eye size={14} />}
                               </button>
-                              <button type="button" onClick={() => handleCopy(key.id, key.token)} style={{ background: 'transparent', border: 'none', color: isCopied ? '#10b981' : '#a1a1aa', cursor: 'pointer', padding: '4px', display: 'flex', alignItems: 'center', gap: '5px' }}>
-                                {isCopied ? <Check size={14} /> : <Copy size={14} />}
-                                <span style={{ fontSize: '11px', fontFamily: mono }}>{isCopied ? 'Copied' : 'Copy'}</span>
+                              <button type="button" onClick={() => handleCopy(key.id, key.token)} style={{ background: 'transparent', border: 'none', color: isCopied ? '#10b981' : '#a1a1aa', cursor: 'pointer', padding: '3px', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                                {isCopied ? <Check size={13} /> : <Copy size={13} />}
+                                <span style={{ fontSize: '10px', fontFamily: mono }}>{isCopied ? 'Copied' : 'Copy'}</span>
                               </button>
                             </div>
                           </div>
@@ -631,34 +632,34 @@ export default function APIView() {
                 </div>
 
                 {/* REGISTERED WEBHOOKS */}
-                <div style={{ background: '#060606', borderRadius: '12px', padding: '28px', border: '1px solid rgba(255,255,255,0.09)' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                      <Webhook size={16} color="#10b981" />
-                      <h3 style={{ fontSize: '16px', fontWeight: '650', color: '#ffffff', margin: 0 }}>Registered Webhooks</h3>
+                <div className="api-card" style={{ background: '#060606', borderRadius: '10px', padding: '18px 20px', border: '1px solid rgba(255,255,255,0.09)' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                      <Webhook size={14} color="#10b981" />
+                      <h3 style={{ fontSize: '13.5px', fontWeight: '650', color: '#ffffff', margin: 0 }}>Registered Webhooks</h3>
                     </div>
-                    <button type="button" onClick={() => setShowHookForm((p) => !p)} style={{ background: 'transparent', color: '#ffffff', border: '1px solid rgba(255,255,255,0.2)', padding: '7px 13px', borderRadius: '7px', fontSize: '12px', fontWeight: '600', cursor: 'pointer' }}>
+                    <button type="button" onClick={() => setShowHookForm((p) => !p)} style={{ background: 'transparent', color: '#ffffff', border: '1px solid rgba(255,255,255,0.2)', padding: '5px 10px', borderRadius: '6px', fontSize: '11px', fontWeight: '600', cursor: 'pointer' }}>
                       {showHookForm ? 'Cancel' : 'Add Endpoint'}
                     </button>
                   </div>
 
                   {showHookForm && (
-                    <form onSubmit={handleAddWebhook} style={{ display: 'flex', gap: '8px', marginBottom: '16px' }}>
-                      <input type="url" value={newHookUrl} onChange={(e) => setNewHookUrl(e.target.value)} placeholder="https://your-domain.com/webhooks/1ntegr" style={{ ...apiInputStyle, flex: 1, fontFamily: mono, fontSize: '12px' }} />
-                      <button type="submit" style={{ background: '#10b981', color: '#000', border: 'none', borderRadius: '7px', padding: '0 16px', fontWeight: '700', fontSize: '12px', cursor: 'pointer' }}>Save</button>
+                    <form onSubmit={handleAddWebhook} style={{ display: 'flex', gap: '8px', marginBottom: '12px' }}>
+                      <input type="url" value={newHookUrl} onChange={(e) => setNewHookUrl(e.target.value)} placeholder="https://your-domain.com/webhooks/1ntegr" style={{ ...apiInputStyle, flex: 1, fontFamily: mono, fontSize: '11px' }} />
+                      <button type="submit" style={{ background: '#10b981', color: '#000', border: 'none', borderRadius: '6px', padding: '0 13px', fontWeight: '700', fontSize: '11.5px', cursor: 'pointer' }}>Save</button>
                     </form>
                   )}
 
                   {webhooks.length === 0 ? (
-                    <div style={{ padding: '20px', border: '1px dashed rgba(255,255,255,0.08)', borderRadius: '8px', textAlign: 'center', fontFamily: mono, fontSize: '11px', color: '#71717a' }}>
+                    <div style={{ padding: '14px', border: '1px dashed rgba(255,255,255,0.08)', borderRadius: '7px', textAlign: 'center', fontFamily: mono, fontSize: '10px', color: '#71717a' }}>
                       // No webhook endpoints registered yet.
                     </div>
                   ) : (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
                       {webhooks.map((hook) => (
-                        <div key={hook.id} style={{ padding: '14px 16px', borderRadius: '8px', background: '#0a0a0a', border: '1px solid rgba(255,255,255,0.07)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px' }}>
-                          <span style={{ fontFamily: mono, fontSize: '12px', color: '#e4e4e7', wordBreak: 'break-all' }}>{hook.url}</span>
-                          <span style={{ fontFamily: mono, fontSize: '10px', color: '#10b981', fontWeight: '700' }}>{hook.status}</span>
+                        <div key={hook.id} style={{ padding: '10px 12px', borderRadius: '7px', background: '#0a0a0a', border: '1px solid rgba(255,255,255,0.07)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px' }}>
+                          <span style={{ fontFamily: mono, fontSize: '11px', color: '#e4e4e7', wordBreak: 'break-all' }}>{hook.url}</span>
+                          <span style={{ fontFamily: mono, fontSize: '9.5px', color: '#10b981', fontWeight: '700' }}>{hook.status}</span>
                         </div>
                       ))}
                     </div>
@@ -667,26 +668,26 @@ export default function APIView() {
               </div>
 
               {/* LIVE REQUEST LOGS TERMINAL */}
-              <div style={{ background: '#050505', borderRadius: '12px', border: '1px solid rgba(255,255,255,0.1)', minHeight: '520px', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-                <div style={{ padding: '18px 22px', borderBottom: '1px solid rgba(255,255,255,0.08)', background: '#090909', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '9px' }}>
-                    <Code2 size={15} color="#10b981" />
-                    <h3 style={{ fontSize: '11.5px', fontWeight: '700', color: '#ffffff', fontFamily: mono, textTransform: 'uppercase', letterSpacing: '0.1em', margin: 0 }}>Live Request Logs</h3>
+              <div className="api-logs-card" style={{ background: '#050505', borderRadius: '10px', border: '1px solid rgba(255,255,255,0.1)', minHeight: '350px', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+                <div style={{ padding: '12px 16px', borderBottom: '1px solid rgba(255,255,255,0.08)', background: '#090909', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <Code2 size={14} color="#10b981" />
+                    <h3 style={{ fontSize: '10.5px', fontWeight: '700', color: '#ffffff', fontFamily: mono, textTransform: 'uppercase', letterSpacing: '0.1em', margin: 0 }}>Live Request Logs</h3>
                   </div>
-                  <span style={{ fontSize: '10px', color: '#10b981', fontFamily: mono, fontWeight: '700' }}>REAL-TIME</span>
+                  <span style={{ fontSize: '9.5px', color: '#10b981', fontFamily: mono, fontWeight: '700' }}>REAL-TIME</span>
                 </div>
 
-                <div className="sigma-mono-scroll" style={{ flex: 1, padding: '20px 22px', display: 'flex', flexDirection: 'column', gap: '12px', overflowY: 'auto' }}>
+                <div className="sigma-mono-scroll" style={{ flex: 1, padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: '9px', overflowY: 'auto' }}>
                   {logs.length === 0 ? (
-                    <div style={{ margin: 'auto', fontFamily: mono, fontSize: '11.5px', color: '#52525b' }}>
+                    <div style={{ margin: 'auto', fontFamily: mono, fontSize: '10.5px', color: '#52525b' }}>
                       // No live API calls recorded in this session yet.
                     </div>
                   ) : (
                     logs.map((log) => (
-                      <div key={log.id} style={{ display: 'flex', gap: '12px', alignItems: 'center', fontFamily: mono, fontSize: '11.5px', borderBottom: '1px solid rgba(255,255,255,0.05)', paddingBottom: '10px' }}>
+                      <div key={log.id} style={{ display: 'flex', gap: '10px', alignItems: 'center', fontFamily: mono, fontSize: '10.5px', borderBottom: '1px solid rgba(255,255,255,0.05)', paddingBottom: '8px' }}>
                         <span style={{ color: '#52525b' }}>{log.time}</span>
                         <span style={{ color: '#10b981', fontWeight: '700' }}>{log.method}</span>
-                        <span style={{ color: '#e4e4e7', flex: 1 }}>{log.endpoint}</span>
+                        <span style={{ color: '#e4e4e7', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{log.endpoint}</span>
                         <span style={{ color: '#ffffff', fontWeight: '700' }}>{log.status}</span>
                         <span style={{ color: '#71717a' }}>{log.ms}ms</span>
                       </div>
@@ -694,9 +695,9 @@ export default function APIView() {
                   )}
                 </div>
 
-                <div style={{ padding: '14px 22px', borderTop: '1px solid rgba(255,255,255,0.08)', background: '#000000', display: 'flex', justifyContent: 'space-between', fontSize: '11px', color: '#71717a', fontFamily: mono }}>
-                  <span>Endpoint: {API_BASE}</span>
-                  <button type="button" onClick={() => setLogs([])} style={{ background: 'transparent', border: 'none', color: '#d4d4d8', fontFamily: mono, fontSize: '11px', cursor: 'pointer', padding: 0 }}>
+                <div style={{ padding: '10px 16px', borderTop: '1px solid rgba(255,255,255,0.08)', background: '#000000', display: 'flex', justifyContent: 'space-between', fontSize: '10px', color: '#71717a', fontFamily: mono }}>
+                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>Endpoint: {API_BASE}</span>
+                  <button type="button" onClick={() => setLogs([])} style={{ background: 'transparent', border: 'none', color: '#d4d4d8', fontFamily: mono, fontSize: '10px', cursor: 'pointer', padding: 0, flexShrink: 0, marginLeft: '8px' }}>
                     Clear Logs
                   </button>
                 </div>
@@ -710,21 +711,22 @@ export default function APIView() {
         @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap');
         @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
         .spin-anim { animation: spin 1s linear infinite; }
-        .grid-split { display: grid; grid-template-columns: 1.45fr 1fr; }
-        .grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); }
-        @media (max-width: 1180px) {
-          .grid-split, .api-gate-grid { grid-template-columns: 1fr !important; }
-          .grid-4 { grid-template-columns: repeat(2, 1fr); }
-        }
-        @media (max-width: 680px) {
-          .grid-4 { grid-template-columns: 1fr; }
+        .api-grid-split { display: grid; grid-template-columns: 1.4fr 1fr; }
+        .api-grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); }
+        @media (max-width: 1080px) {
+          .api-grid-split, .api-gate-grid { grid-template-columns: 1fr !important; }
+          .api-grid-4 { grid-template-columns: repeat(2, 1fr); }
         }
         @media (max-width: 768px) {
+          .api-page-root { padding: 14px 14px 36px 14px !important; }
+          .api-page-inner { gap: 14px !important; }
+          .api-page-header { padding-bottom: 12px !important; }
+          .api-page-title { font-size: 18px !important; }
+          .api-gate-card, .api-card { padding: 14px !important; }
+          .api-status-box { padding: 14px !important; }
+          .api-logs-card { min-height: 240px !important; }
           .api-gate-grid form > div {
             grid-template-columns: 1fr !important;
-          }
-          .api-gate-grid input {
-            font-size: 16px !important;
           }
           .api-gate-grid a,
           .api-gate-grid button[type="submit"] {
@@ -732,6 +734,9 @@ export default function APIView() {
             justify-content: center !important;
             box-sizing: border-box !important;
           }
+        }
+        @media (max-width: 520px) {
+          .api-grid-4 { grid-template-columns: repeat(2, 1fr); gap: 8px !important; }
         }
         .sigma-mono-scroll { color-scheme: dark; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,0.16) #000000; }
         .sigma-mono-scroll::-webkit-scrollbar { width: 5px; height: 5px; }
@@ -748,10 +753,10 @@ const apiInputStyle = {
   width: '100%',
   background: '#000000',
   border: '1px solid rgba(255, 255, 255, 0.14)',
-  borderRadius: '8px',
-  padding: '11px 13px',
+  borderRadius: '7px',
+  padding: '8px 11px',
   color: '#ffffff',
-  fontSize: '13px',
+  fontSize: '12px',
   fontFamily: sans,
   outline: 'none',
   boxSizing: 'border-box',
