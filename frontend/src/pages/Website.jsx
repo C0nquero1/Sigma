@@ -319,21 +319,24 @@ export default function Website({ onNavigate }) {
     >
       <MatrixGrid />
 
-      {/* --- Navigation (Unchanged) --- */}
+      {/* --- Navigation --- */}
       <nav
+        className="website-nav"
         style={{
           position: 'fixed',
           top: 0,
           left: 0,
           right: 0,
           zIndex: 100,
-          background: scrolled ? 'rgba(0, 0, 0, 0.86)' : 'transparent',
-          backdropFilter: scrolled ? 'blur(18px)' : 'none',
-          borderBottom: scrolled ? '1px solid rgba(255,255,255,0.08)' : '1px solid transparent',
+          background: scrolled || mobileMenuOpen ? 'rgba(0, 0, 0, 0.9)' : 'transparent',
+          backdropFilter: scrolled || mobileMenuOpen ? 'blur(18px)' : 'none',
+          WebkitBackdropFilter: scrolled || mobileMenuOpen ? 'blur(18px)' : 'none',
+          borderBottom: scrolled || mobileMenuOpen ? '1px solid rgba(255,255,255,0.08)' : '1px solid transparent',
           transition: 'all 0.25s ease',
         }}
       >
         <div
+          className="website-nav-inner"
           style={{
             maxWidth: '1360px',
             margin: '0 auto',
@@ -344,7 +347,7 @@ export default function Website({ onNavigate }) {
           }}
         >
           <div
-            style={{ display: 'flex', alignItems: 'center', gap: '11px', cursor: 'pointer' }}
+            style={{ display: 'flex', alignItems: 'center', gap: '11px', cursor: 'pointer', flexShrink: 0 }}
             onClick={() => onNavigate && onNavigate('landing')}
           >
             <div
@@ -435,12 +438,24 @@ export default function Website({ onNavigate }) {
           </div>
 
           <button
+            type="button"
             className="mobile-nav-toggle"
             onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-            style={{ background: 'transparent', border: 'none', color: '#fff', cursor: 'pointer' }}
+            style={{
+              background: 'rgba(10, 12, 11, 0.9)',
+              border: '1px solid rgba(255, 255, 255, 0.14)',
+              borderRadius: '8px',
+              width: '38px',
+              height: '38px',
+              color: '#ffffff',
+              cursor: 'pointer',
+              alignItems: 'center',
+              justifyContent: 'center',
+              flexShrink: 0,
+            }}
             aria-label="Toggle Menu"
           >
-            {mobileMenuOpen ? <X size={22} /> : <Menu size={22} />}
+            {mobileMenuOpen ? <X size={19} /> : <Menu size={19} />}
           </button>
         </div>
 
@@ -486,6 +501,7 @@ export default function Website({ onNavigate }) {
                   borderRadius: '100px',
                   fontSize: '14px',
                   fontWeight: '600',
+                  cursor: 'pointer',
                 }}
               >
                 Sign in
@@ -504,6 +520,7 @@ export default function Website({ onNavigate }) {
                   borderRadius: '100px',
                   fontSize: '14px',
                   fontWeight: '700',
+                  cursor: 'pointer',
                 }}
               >
                 Get Started
@@ -515,26 +532,30 @@ export default function Website({ onNavigate }) {
 
       {/* --- HERO: Personal Pain Point + Swiping Multi-Category Command Input --- */}
       <main
+        className="hero-main"
         style={{
           position: 'relative',
           zIndex: 1,
           maxWidth: '1080px',
           margin: '0 auto',
-          padding: '88px 5vw 52px 5vw',
+          padding: '96px 5vw 56px 5vw',
         }}
       >
         <div style={{ maxWidth: '640px', animation: 'fadeInUp 0.7s ease-out backwards' }}>
           {/* Live Telemetry Eyebrow */}
           <div
+            className="hero-eyebrow"
             style={{
               display: 'inline-flex',
               alignItems: 'center',
               gap: '8px',
-              padding: '4px 10px',
+              padding: '5px 11px',
               borderRadius: '6px',
               border: '1px solid rgba(255,255,255,0.1)',
               background: 'rgba(10, 12, 11, 0.85)',
-              marginBottom: '14px',
+              marginBottom: '16px',
+              maxWidth: '100%',
+              boxSizing: 'border-box',
             }}
           >
             <span
@@ -544,26 +565,28 @@ export default function Website({ onNavigate }) {
                 borderRadius: '50%',
                 background: '#10b981',
                 boxShadow: '0 0 10px rgba(16, 185, 129, 0.8)',
+                flexShrink: 0,
               }}
             />
-            <span style={{ fontFamily: mono, fontSize: '9.5px', color: '#d4d4d8', letterSpacing: '0.07em' }}>
+            <span style={{ fontFamily: mono, fontSize: '9.5px', color: '#d4d4d8', letterSpacing: '0.07em', lineHeight: 1.4 }}>
               PHYSICAL REALITY ENGINE // LIVE STREET TELEMETRY
             </span>
           </div>
 
           {/* Reconstructed Pain-Point Headline */}
           <h1
+            className="hero-headline"
             style={{
               fontSize: 'clamp(26px, 2.8vw, 38px)',
               fontWeight: '700',
-              lineHeight: '1.12',
+              lineHeight: '1.14',
               letterSpacing: '-0.035em',
-              margin: '0 0 12px 0',
+              margin: '0 0 14px 0',
               color: '#ffffff',
             }}
           >
             Stop basing your next move on word-of-mouth and yesterday&apos;s news.
-            <span style={{ display: 'block', color: '#a1a1aa', marginTop: '4px' }}>
+            <span style={{ display: 'block', color: '#a1a1aa', marginTop: '6px' }}>
               See live money moving on any street.
             </span>
           </h1>
@@ -572,8 +595,8 @@ export default function Website({ onNavigate }) {
             style={{
               fontSize: '13.5px',
               color: '#a1a1aa',
-              lineHeight: '1.55',
-              margin: '0 0 22px 0',
+              lineHeight: '1.58',
+              margin: '0 0 24px 0',
               maxWidth: '540px',
               fontWeight: '400',
             }}
@@ -583,25 +606,26 @@ export default function Website({ onNavigate }) {
             real clearing prices, and hourly cash velocity anywhere on earth.
           </p>
 
-          {/* Interactive Multi-Category Swiping Prompt Box */}
+          {/* Interactive Multi-Category Swiping Prompt Box (Full-Width Prompt + Bottom Action Strip) */}
           <form
             onSubmit={handleHeroSubmit}
             onMouseEnter={() => setPromptHovered(true)}
             onMouseLeave={() => setPromptHovered(false)}
-            style={{ maxWidth: '580px', marginBottom: '16px' }}
+            style={{ maxWidth: '580px', marginBottom: '18px' }}
           >
             <div
+              className="hero-prompt-box"
               style={{
                 position: 'relative',
                 background: '#070908',
                 border: inputFocused
                   ? '1px solid rgba(16, 185, 129, 0.55)'
                   : '1px solid rgba(255, 255, 255, 0.14)',
-                borderRadius: '8px',
-                padding: '5px 5px 5px 13px',
+                borderRadius: '10px',
+                padding: '12px 12px 9px 14px',
                 display: 'flex',
-                alignItems: 'center',
-                gap: '9px',
+                flexDirection: 'column',
+                gap: '10px',
                 boxShadow: inputFocused
                   ? '0 0 0 1px rgba(16, 185, 129, 0.15), 0 14px 40px rgba(0,0,0,0.85)'
                   : '0 14px 40px rgba(0,0,0,0.75)',
@@ -610,86 +634,138 @@ export default function Website({ onNavigate }) {
             >
               <CornerReticles color={inputFocused ? '#10b981' : 'rgba(16, 185, 129, 0.45)'} size={7} />
 
-              <span style={{ fontFamily: mono, fontSize: '11.5px', color: '#10b981', flexShrink: 0 }}>&gt;_</span>
-
-              {/* Input + Swiping Prompt Overlay */}
-              <div style={{ position: 'relative', flex: 1, minHeight: '32px', display: 'flex', alignItems: 'center' }}>
-                <input
-                  ref={inputRef}
-                  type="text"
-                  value={userPrompt}
-                  onChange={(e) => setUserPrompt(e.target.value)}
-                  onFocus={() => setInputFocused(true)}
-                  onBlur={() => setInputFocused(false)}
-                  placeholder={inputFocused ? 'Ask 1ntegr about any street, corridor, or product...' : ''}
-                  aria-label="Ask 1ntegr a live commercial intelligence prompt"
+              {/* Full-Width Prompt Row (100% Visible, No Truncation) */}
+              <div
+                onClick={() => inputRef.current && inputRef.current.focus()}
+                style={{
+                  display: 'flex',
+                  alignItems: 'flex-start',
+                  gap: '10px',
+                  width: '100%',
+                  cursor: 'text',
+                }}
+              >
+                <span
                   style={{
-                    width: '100%',
-                    background: 'transparent',
-                    border: 'none',
-                    outline: 'none',
-                    color: '#ffffff',
-                    fontSize: '12.5px',
-                    fontFamily: sans,
-                    fontWeight: '450',
-                    position: 'relative',
-                    zIndex: 2,
+                    fontFamily: mono,
+                    fontSize: '12px',
+                    color: '#10b981',
+                    flexShrink: 0,
+                    marginTop: '2px',
                   }}
-                />
-                {!userPrompt && !inputFocused && (
+                >
+                  &gt;_
+                </span>
+
+                <div style={{ position: 'relative', flex: 1, minWidth: 0, minHeight: '24px' }}>
+                  {/* Rotating Full Prompt in Normal Flow so Height Expands Cleanly on Mobile */}
                   <div
-                    onClick={() => inputRef.current && inputRef.current.focus()}
+                    aria-hidden="true"
+                    style={{
+                      fontSize: '13.5px',
+                      lineHeight: '1.48',
+                      color: '#e4e4e7',
+                      whiteSpace: 'normal',
+                      wordBreak: 'break-word',
+                      transition: 'opacity 0.24s ease, transform 0.24s ease',
+                      opacity: !userPrompt && !inputFocused ? (isSwiping ? 0 : 1) : 0,
+                      transform: !userPrompt && !inputFocused && isSwiping ? 'translateY(-6px)' : 'translateY(0)',
+                      pointerEvents: 'none',
+                      userSelect: 'none',
+                    }}
+                  >
+                    {activeExample.prompt}
+                  </div>
+
+                  {/* Interactive Input Overlaid Across the Full Area */}
+                  <input
+                    ref={inputRef}
+                    type="text"
+                    value={userPrompt}
+                    onChange={(e) => setUserPrompt(e.target.value)}
+                    onFocus={() => setInputFocused(true)}
+                    onBlur={() => setInputFocused(false)}
+                    placeholder={inputFocused ? 'Ask 1ntegr about any street, corridor, or product...' : ''}
+                    aria-label="Ask 1ntegr a live commercial intelligence prompt"
+                    className="hero-prompt-input"
                     style={{
                       position: 'absolute',
                       inset: 0,
-                      display: 'flex',
-                      alignItems: 'center',
-                      pointerEvents: 'none',
-                      overflow: 'hidden',
+                      width: '100%',
+                      height: '100%',
+                      background: 'transparent',
+                      border: 'none',
+                      outline: 'none',
+                      color: '#ffffff',
+                      fontSize: '13.5px',
+                      lineHeight: '1.48',
+                      fontFamily: sans,
+                      fontWeight: '450',
+                      zIndex: 2,
+                      padding: 0,
                     }}
-                  >
-                    <span
-                      style={{
-                        fontSize: '12.5px',
-                        color: '#d4d4d8',
-                        whiteSpace: 'nowrap',
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                        transition: 'opacity 0.24s ease, transform 0.24s ease',
-                        opacity: isSwiping ? 0 : 1,
-                        transform: isSwiping ? 'translateY(-8px)' : 'translateY(0)',
-                      }}
-                    >
-                      {activeExample.prompt}
-                    </span>
-                  </div>
-                )}
+                  />
+                </div>
               </div>
 
-              <button
-                type="submit"
+              {/* Bottom Action Row Inside Command Bar */}
+              <div
                 style={{
-                  background: '#ffffff',
-                  color: '#000000',
-                  border: 'none',
-                  padding: '8px 14px',
-                  borderRadius: '6px',
-                  fontSize: '12px',
-                  fontWeight: '700',
-                  cursor: 'pointer',
                   display: 'flex',
+                  justifyContent: 'space-between',
                   alignItems: 'center',
-                  gap: '6px',
-                  flexShrink: 0,
-                  transition: 'transform 0.18s ease',
+                  gap: '10px',
+                  paddingTop: '9px',
+                  borderTop: '1px solid rgba(255, 255, 255, 0.07)',
                 }}
-                className="btn-scale"
               >
-                Run Scan <CornerDownLeft size={12} />
-              </button>
+                <span
+                  style={{
+                    fontFamily: mono,
+                    fontSize: '9px',
+                    fontWeight: '700',
+                    color: '#10b981',
+                    background: 'rgba(2, 44, 22, 0.7)',
+                    border: '1px solid rgba(16, 185, 129, 0.35)',
+                    padding: '3px 7px',
+                    borderRadius: '4px',
+                    letterSpacing: '0.06em',
+                    transition: 'opacity 0.24s ease',
+                    opacity: isSwiping ? 0.35 : 1,
+                    whiteSpace: 'nowrap',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    minWidth: 0,
+                  }}
+                >
+                  [{activeExample.code}] {activeExample.category}
+                </span>
+
+                <button
+                  type="submit"
+                  style={{
+                    background: '#ffffff',
+                    color: '#000000',
+                    border: 'none',
+                    padding: '7px 13px',
+                    borderRadius: '6px',
+                    fontSize: '12px',
+                    fontWeight: '700',
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                    flexShrink: 0,
+                    transition: 'transform 0.18s ease',
+                  }}
+                  className="btn-scale"
+                >
+                  Run Scan <CornerDownLeft size={12} />
+                </button>
+              </div>
             </div>
 
-            {/* Active Category Indicator Bar Underneath */}
+            {/* Active Category Tag & Swipe Dots Underneath */}
             <div
               style={{
                 display: 'flex',
@@ -701,32 +777,16 @@ export default function Website({ onNavigate }) {
                 padding: '0 4px',
               }}
             >
-              <div
+              <span
                 style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '8px',
+                  fontSize: '11.5px',
+                  color: '#71717a',
                   transition: 'opacity 0.24s ease',
                   opacity: isSwiping ? 0.35 : 1,
                 }}
               >
-                <span
-                  style={{
-                    fontFamily: mono,
-                    fontSize: '9px',
-                    fontWeight: '700',
-                    color: '#10b981',
-                    background: 'rgba(2, 44, 22, 0.7)',
-                    border: '1px solid rgba(16, 185, 129, 0.35)',
-                    padding: '2px 7px',
-                    borderRadius: '4px',
-                    letterSpacing: '0.07em',
-                  }}
-                >
-                  [{activeExample.code}] {activeExample.category}
-                </span>
-                <span style={{ fontSize: '11px', color: '#71717a' }}>{activeExample.tag}</span>
-              </div>
+                {activeExample.tag}
+              </span>
 
               {/* Interactive Category Swipe Indicators */}
               <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
@@ -753,16 +813,19 @@ export default function Website({ onNavigate }) {
           </form>
 
           {/* Secondary Action Strip */}
-          <div style={{ display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap', paddingTop: '2px' }}>
+          <div
+            className="hero-cta-strip"
+            style={{ display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap', paddingTop: '4px' }}
+          >
             <button
               onClick={() => enterPlatform('signup')}
               style={{
                 background: 'rgba(2, 44, 22, 0.45)',
                 color: '#ecfdf5',
                 border: '1px solid rgba(16, 185, 129, 0.4)',
-                padding: '8px 16px',
+                padding: '9px 18px',
                 borderRadius: '100px',
-                fontSize: '12px',
+                fontSize: '12.5px',
                 fontWeight: '600',
                 cursor: 'pointer',
                 display: 'flex',
@@ -779,9 +842,9 @@ export default function Website({ onNavigate }) {
               style={{
                 color: '#a1a1aa',
                 textDecoration: 'none',
-                fontSize: '12px',
+                fontSize: '12.5px',
                 fontWeight: '500',
-                padding: '8px 6px',
+                padding: '8px 4px',
               }}
               className="nav-link-hover"
             >
@@ -1229,7 +1292,7 @@ export default function Website({ onNavigate }) {
               }}
             >
               <span>LIVING CITATION // SHA-256 VERIFIED</span>
-              <span style={{ color: '#d4d4d8' }}>sigma.live/ref/9a4c</span>
+              <span style={{ color: '#d4d4d8' }}>1ntegr.app/ref/9a4c</span>
             </div>
           </div>
         </div>
@@ -1280,7 +1343,7 @@ export default function Website({ onNavigate }) {
             </div>
             <div style={{ color: '#71717a' }}>// Query live physical reality for any street or product</div>
             <div style={{ color: '#e4e4e7' }}>
-              <span style={{ color: '#10b981' }}>const</span> brief = <span style={{ color: '#10b981' }}>await</span> sigma.scan({'{'}
+              <span style={{ color: '#10b981' }}>const</span> brief = <span style={{ color: '#10b981' }}>await</span> integr.scan({'{'}
             </div>
             <div style={{ color: '#d4d4d8', paddingLeft: '16px' }}>
               prompt: <span style={{ color: '#ffffff' }}>&quot;Live cash velocity on Nørrebrogade, Copenhagen&quot;</span>
@@ -1522,23 +1585,31 @@ export default function Website({ onNavigate }) {
 
         @media (max-width: 900px) {
           .grid-split { grid-template-columns: 1fr !important; }
+          .desktop-nav { display: none !important; }
+          .mobile-nav-toggle { display: inline-flex !important; }
         }
         @media (max-width: 768px) {
           .sigma-scroll {
             height: 100dvh !important;
           }
+          .website-nav {
+            background: rgba(0, 0, 0, 0.88) !important;
+            backdrop-filter: blur(18px) !important;
+            -webkit-backdrop-filter: blur(18px) !important;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.07) !important;
+          }
+          .website-nav-inner {
+            padding: 14px 20px !important;
+          }
+          .hero-main {
+            padding: 90px 20px 48px 20px !important;
+          }
+          .hero-headline {
+            font-size: 27px !important;
+            line-height: 1.15 !important;
+          }
           .hero-prompt-input {
             font-size: 16px !important;
-          }
-        }
-        @media (max-width: 520px) {
-          .hero-prompt-row {
-            flex-wrap: wrap !important;
-            padding: 10px 12px !important;
-          }
-          .hero-prompt-row button[type="submit"] {
-            width: 100% !important;
-            justify-content: center !important;
           }
         }
       `}</style>
