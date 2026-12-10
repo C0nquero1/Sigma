@@ -28,6 +28,7 @@ export default function Dashboard({ onNavigate, isAuthenticated = true }) {
   const [isMobile, setIsMobile] = useState(() => (typeof window !== 'undefined' ? window.innerWidth <= 768 : false));
   const [mobilePane, setMobilePane] = useState('deck'); // 'deck' | 'map'
 
+  const [chatHistory, setChatHistory] = useState([]);
   const [scanData, setScanData] = useState(null);
   const [scanError, setScanError] = useState(null);
   const [isSearching, setIsSearching] = useState(false);
@@ -38,6 +39,17 @@ export default function Dashboard({ onNavigate, isAuthenticated = true }) {
   const [searchQuery, setSearchQuery] = useState('');
   const [activeTourNode, setActiveTourNode] = useState(null);
   const [paywallReason, setPaywallReason] = useState(null); // null | 'onboarding' | 'exhausted'
+
+  const resetChatSession = () => {
+    setChatHistory([]);
+    setScanData(null);
+    setScanError(null);
+    setIsDataGenerated(false);
+    setResolvedLocation(null);
+    setSearchQuery('');
+    setContextHub('System Initialized');
+    setCommandTab('chat');
+  };
 
   useEffect(() => {
     const onResize = () => setIsMobile(window.innerWidth <= 768);
@@ -53,10 +65,17 @@ export default function Dashboard({ onNavigate, isAuthenticated = true }) {
     }
   }, [isMobile, mobilePane]);
 
-  // Trigger plan paywall ONLY AFTER authentication completes (so AuthPage runs first and clicks are unlocked)
+  // Trigger plan paywall ONLY AFTER authentication completes + clear session state on sign-out
   useEffect(() => {
     if (!isAuthenticated) {
       setPaywallReason(null);
+      setChatHistory([]);
+      setScanData(null);
+      setScanError(null);
+      setIsDataGenerated(false);
+      setResolvedLocation(null);
+      setSearchQuery('');
+      setContextHub('System Initialized');
       return;
     }
     try {
@@ -96,7 +115,7 @@ export default function Dashboard({ onNavigate, isAuthenticated = true }) {
         payload.explicit_lat = Number(candidateToForce.latitude);
         payload.explicit_lon = Number(candidateToForce.longitude);
       }
-      
+
       const token = await getAccessToken();
       const headers = { 'Content-Type': 'application/json' };
       if (token) headers.Authorization = `Bearer ${token}`;
@@ -234,7 +253,7 @@ export default function Dashboard({ onNavigate, isAuthenticated = true }) {
                   textOverflow: 'ellipsis',
                 }}
               >
-                {isDataGenerated ? contextHub : '1ntegr'}
+                1ntegr
               </span>
             </div>
 
@@ -316,6 +335,10 @@ export default function Dashboard({ onNavigate, isAuthenticated = true }) {
                 activeTourNode={activeTourNode}
                 commandTab={commandTab}
                 setCommandTab={setCommandTab}
+                isAuthenticated={isAuthenticated}
+                chatHistory={chatHistory}
+                setChatHistory={setChatHistory}
+                onResetChat={resetChatSession}
               />
             </div>
 
@@ -408,6 +431,10 @@ export default function Dashboard({ onNavigate, isAuthenticated = true }) {
                   activeTourNode={activeTourNode}
                   commandTab={commandTab}
                   setCommandTab={setCommandTab}
+                  isAuthenticated={isAuthenticated}
+                  chatHistory={chatHistory}
+                  setChatHistory={setChatHistory}
+                  onResetChat={resetChatSession}
                 />
               )}
             </div>
