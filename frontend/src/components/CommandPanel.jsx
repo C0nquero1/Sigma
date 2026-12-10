@@ -800,6 +800,7 @@ export default function CommandPanel({
           {/* EMPTY STATE GREETING & REAL-TIME SUGGESTION PROMPTS (ONLY SHOWN BEFORE ANY SCAN/CHAT) */}
           {!hasPrompted && (
             <div
+              className="cmd-empty-state"
               style={{
                 marginTop: 'auto',
                 marginBottom: 'auto',
@@ -1355,6 +1356,7 @@ export default function CommandPanel({
       {/* PROMPT INPUT BAR (GREEN OUTLINE PRESERVED + HIGH-VISIBILITY ENTER ARROW) */}
       {commandTab === 'chat' && (
         <div
+          className="cmd-prompt-bar"
           style={{
             padding: '0 22px 18px 22px',
             background: `linear-gradient(to top, ${currentBgColor} 80%, transparent)`,
@@ -1393,6 +1395,7 @@ export default function CommandPanel({
             />
             <button
               type="submit"
+              className="cmd-prompt-submit"
               disabled={isSearching || !inputValue.trim()}
               title="Run live scan"
               style={{
@@ -1426,7 +1429,7 @@ export default function CommandPanel({
               </svg>
             </button>
           </form>
-          <div style={{ textAlign: 'center', marginTop: '10px', fontSize: '10.5px', color: '#71717a', fontWeight: '500', fontFamily: mono }}>
+          <div className="cmd-prompt-note" style={{ textAlign: 'center', marginTop: '10px', fontSize: '10.5px', color: '#71717a', fontWeight: '500', fontFamily: mono }}>
             1ntegr verifies live physical sensors. Cross-check critical field decisions.
           </div>
         </div>
@@ -1453,11 +1456,34 @@ export default function CommandPanel({
             width: calc(100vw - 28px) !important;
             max-width: 320px !important;
           }
+          .cmd-empty-state {
+            padding-top: 20px !important;
+          }
           .cmd-presets-grid {
             max-width: 100% !important;
           }
+          .cmd-prompt-bar {
+            padding: 0 10px 12px 10px !important;
+            box-sizing: border-box !important;
+          }
           .cmd-prompt-input {
-            font-size: 16px !important;
+            box-sizing: border-box !important;
+            border-radius: 12px !important;
+            padding: 8px 38px 8px 13px !important;
+            font-size: 12.5px !important;
+          }
+          .cmd-prompt-submit {
+            right: 5px !important;
+            width: 26px !important;
+            height: 26px !important;
+          }
+          .cmd-prompt-submit svg {
+            width: 12px !important;
+            height: 12px !important;
+          }
+          .cmd-prompt-note {
+            margin-top: 8px !important;
+            font-size: 9.8px !important;
           }
         }
         @media (max-width: 480px) {
