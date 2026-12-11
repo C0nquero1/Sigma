@@ -199,7 +199,7 @@ const formatPlanPrice = (val) => {
   return Number.isInteger(num) ? String(num) : num.toFixed(2);
 };
 
-const CornerReticles = ({ color = 'rgba(16, 185, 129, 0.48)', size = 8 }) => (
+const CornerReticles = ({ color = 'rgba(16, 185, 129, 0.48)', size = 7 }) => (
   <>
     <span style={{ position: 'absolute', top: -1, left: -1, width: size, height: size, borderTop: `1.5px solid ${color}`, borderLeft: `1.5px solid ${color}`, pointerEvents: 'none' }} />
     <span style={{ position: 'absolute', top: -1, right: -1, width: size, height: size, borderTop: `1.5px solid ${color}`, borderRight: `1.5px solid ${color}`, pointerEvents: 'none' }} />
@@ -285,26 +285,27 @@ const CouponBar = ({ appliedCoupon, onApply, onRemove }) => {
 
   return (
     <div
+      className="bil-coupon-bar"
       style={{
         display: 'flex',
         justifyContent: 'space-between',
         alignItems: 'center',
         flexWrap: 'wrap',
-        gap: '12px',
+        gap: '10px',
         background: appliedCoupon ? 'rgba(2, 44, 22, 0.35)' : '#070908',
         border: appliedCoupon ? '1px solid rgba(16, 185, 129, 0.45)' : '1px solid rgba(255,255,255,0.09)',
-        borderRadius: '9px',
-        padding: '12px 16px',
-        marginBottom: '18px',
+        borderRadius: '8px',
+        padding: '10px 13px',
+        marginBottom: '14px',
       }}
     >
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
-        <span style={{ fontFamily: mono, fontSize: '9.5px', fontWeight: '700', color: '#10b981', letterSpacing: '0.09em' }}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+        <span style={{ fontFamily: mono, fontSize: '8.5px', fontWeight: '700', color: '#10b981', letterSpacing: '0.09em' }}>
           {appliedCoupon
             ? `COUPON ACTIVE // ${appliedCoupon.code} (${appliedCoupon.discountPct}% OFF PRO & PREMIUM)`
             : 'EARLY-ACCESS DISCOUNT // COUPON CODE'}
         </span>
-        <span style={{ fontSize: '12px', color: '#a1a1aa' }}>
+        <span style={{ fontSize: '11px', color: '#a1a1aa' }}>
           {appliedCoupon
             ? `${appliedCoupon.discountPct}% discount is applied automatically to Pro and Premium plans${appliedCoupon.remainingSlots != null ? ` (${appliedCoupon.remainingSlots} early slots left).` : '.'}`
             : 'Have an early-adopter coupon? Apply it to unlock 30% off Pro and Premium.'}
@@ -320,9 +321,9 @@ const CouponBar = ({ appliedCoupon, onApply, onRemove }) => {
             border: '1px solid rgba(255,255,255,0.2)',
             borderRadius: '6px',
             color: '#e4e4e7',
-            padding: '6px 12px',
+            padding: '5px 10px',
             fontFamily: mono,
-            fontSize: '10px',
+            fontSize: '9px',
             fontWeight: '700',
             cursor: 'pointer',
           }}
@@ -330,7 +331,7 @@ const CouponBar = ({ appliedCoupon, onApply, onRemove }) => {
           REMOVE COUPON
         </button>
       ) : (
-        <form onSubmit={handleSubmit} style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+        <form onSubmit={handleSubmit} className="bil-coupon-form" style={{ display: 'flex', alignItems: 'center', gap: '7px', flexWrap: 'wrap' }}>
           <input
             type="text"
             value={codeInput}
@@ -343,13 +344,14 @@ const CouponBar = ({ appliedCoupon, onApply, onRemove }) => {
               background: '#000000',
               border: '1px solid rgba(255,255,255,0.16)',
               borderRadius: '6px',
-              padding: '7px 11px',
+              padding: '6px 10px',
               color: '#ffffff',
               fontFamily: mono,
-              fontSize: '11.5px',
+              fontSize: '10.5px',
               textTransform: 'uppercase',
               outline: 'none',
-              width: '185px',
+              width: '155px',
+              boxSizing: 'border-box',
             }}
           />
           <button
@@ -360,9 +362,9 @@ const CouponBar = ({ appliedCoupon, onApply, onRemove }) => {
               color: codeInput.trim() ? '#000000' : '#52525b',
               border: 'none',
               borderRadius: '6px',
-              padding: '8px 14px',
+              padding: '7px 11px',
               fontFamily: mono,
-              fontSize: '10px',
+              fontSize: '9.5px',
               fontWeight: '700',
               cursor: codeInput.trim() ? 'pointer' : 'not-allowed',
             }}
@@ -370,7 +372,7 @@ const CouponBar = ({ appliedCoupon, onApply, onRemove }) => {
             {checking ? 'CHECKING...' : 'APPLY 30% OFF'}
           </button>
           {feedback && (
-            <span style={{ fontFamily: mono, fontSize: '10px', color: '#e4e4e7', width: '100%' }}>
+            <span style={{ fontFamily: mono, fontSize: '9.5px', color: '#e4e4e7', width: '100%' }}>
               // {feedback}
             </span>
           )}
@@ -434,14 +436,14 @@ export function PlanPaywallModal({ isOpen, reason = 'onboarding', onClose, onPla
         couponCode: activeCoupon?.code || null,
       });
     } catch (err) {
-      setCheckoutError(err?.message || 'Could not start Paystack checkout.');
+      setCheckoutError(err?.message || 'Could not start checkout.');
       setProcessingPlan(null);
     }
   };
 
   return (
     <div
-      className="sigma-mono-scroll"
+      className="sigma-mono-scroll bil-modal-backdrop"
       style={{
         position: 'fixed',
         inset: 0,
@@ -451,50 +453,51 @@ export function PlanPaywallModal({ isOpen, reason = 'onboarding', onClose, onPla
         display: 'flex',
         justifyContent: 'center',
         alignItems: 'flex-start',
-        padding: '32px 24px',
+        padding: '22px 16px',
         overflowY: 'auto',
         boxSizing: 'border-box',
       }}
     >
       <div
+        className="bil-modal-shell"
         style={{
           position: 'relative',
           width: '100%',
-          maxWidth: '1040px',
+          maxWidth: '860px',
           margin: 'auto',
           background: '#050706',
           border: '1px solid rgba(255, 255, 255, 0.14)',
-          borderRadius: '14px',
-          padding: '32px',
-          boxShadow: '0 40px 100px rgba(0, 0, 0, 0.95)',
+          borderRadius: '12px',
+          padding: '22px 24px',
+          boxShadow: '0 32px 84px rgba(0, 0, 0, 0.95)',
           fontFamily: sans,
           color: '#ffffff',
           boxSizing: 'border-box',
         }}
       >
-        <CornerReticles color="rgba(16, 185, 129, 0.6)" size={10} />
+        <CornerReticles color="rgba(16, 185, 129, 0.6)" size={8} />
 
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '16px', flexWrap: 'wrap', marginBottom: '22px' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '12px', flexWrap: 'wrap', marginBottom: '14px' }}>
           <div>
-            <div style={{ fontFamily: mono, fontSize: '10px', color: '#10b981', fontWeight: '700', letterSpacing: '0.12em', marginBottom: '6px' }}>
+            <div style={{ fontFamily: mono, fontSize: '9px', color: '#10b981', fontWeight: '700', letterSpacing: '0.12em', marginBottom: '4px' }}>
               {isExhausted
                 ? `MONTHLY QUOTA REACHED // ${billing.scansUsed}/${billing.scanLimit} SCANS USED`
                 : 'WORKSPACE ACCESS // SELECT YOUR PLAN'}
             </div>
-            <h2 style={{ fontSize: '26px', fontWeight: '700', letterSpacing: '-0.035em', margin: '0 0 6px 0' }}>
+            <h2 className="bil-modal-title" style={{ fontSize: '20px', fontWeight: '700', letterSpacing: '-0.03em', margin: '0 0 4px 0' }}>
               {isExhausted
                 ? 'You have used your 2 free scans for this month'
                 : 'Choose how you read physical reality'}
             </h2>
-            <p style={{ fontSize: '13.5px', color: '#a1a1aa', margin: 0 }}>
+            <p style={{ fontSize: '12px', color: '#a1a1aa', margin: 0, lineHeight: 1.45 }}>
               {isExhausted
-                ? 'Upgrade to Pro or Premium via Paystack to continue running real-time corridor scans immediately, or wait for your monthly reset.'
+                ? 'Upgrade to Pro or Premium to continue running real-time corridor scans immediately, or wait for your monthly reset.'
                 : 'Start with 2 free scans every month, or unlock daily Business Intel and unlimited scans. API access is licensed separately.'}
             </p>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <div style={{ display: 'inline-flex', background: '#000000', border: '1px solid rgba(255,255,255,0.12)', borderRadius: '7px', padding: '3px', gap: '3px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <div style={{ display: 'inline-flex', background: '#000000', border: '1px solid rgba(255,255,255,0.12)', borderRadius: '6px', padding: '2px', gap: '2px' }}>
               {['monthly', 'yearly'].map((c) => (
                 <button
                   key={c}
@@ -502,10 +505,10 @@ export function PlanPaywallModal({ isOpen, reason = 'onboarding', onClose, onPla
                   onClick={() => setCycle(c)}
                   style={{
                     border: 'none',
-                    borderRadius: '5px',
-                    padding: '5px 11px',
+                    borderRadius: '4px',
+                    padding: '4px 9px',
                     fontFamily: mono,
-                    fontSize: '10px',
+                    fontSize: '9px',
                     fontWeight: '700',
                     textTransform: 'uppercase',
                     cursor: 'pointer',
@@ -526,9 +529,9 @@ export function PlanPaywallModal({ isOpen, reason = 'onboarding', onClose, onPla
                 border: '1px solid rgba(255,255,255,0.14)',
                 borderRadius: '6px',
                 color: '#a1a1aa',
-                padding: '6px 10px',
+                padding: '5px 8px',
                 fontFamily: mono,
-                fontSize: '10px',
+                fontSize: '9px',
                 cursor: 'pointer',
               }}
             >
@@ -540,12 +543,12 @@ export function PlanPaywallModal({ isOpen, reason = 'onboarding', onClose, onPla
         <CouponBar appliedCoupon={activeCoupon} onApply={handleApplyCoupon} onRemove={handleRemoveCoupon} />
 
         {checkoutError && (
-          <div style={{ marginBottom: '16px', background: 'rgba(127, 29, 29, 0.25)', border: '1px solid rgba(248, 113, 113, 0.4)', borderRadius: '8px', padding: '10px 14px', fontFamily: mono, fontSize: '11px', color: '#fca5a5' }}>
+          <div style={{ marginBottom: '12px', background: 'rgba(127, 29, 29, 0.25)', border: '1px solid rgba(248, 113, 113, 0.4)', borderRadius: '7px', padding: '8px 12px', fontFamily: mono, fontSize: '10px', color: '#fca5a5' }}>
             // {checkoutError}
           </div>
         )}
 
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(270px, 1fr))', gap: '16px' }}>
+        <div className="bil-modal-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '12px' }}>
           {PLANS.map((plan) => {
             const basePrice = cycle === 'yearly' ? plan.yearlyMonthlyPrice : plan.monthlyPrice;
             const finalPrice = computeDiscountedPrice(basePrice, plan.id, activeCoupon);
@@ -559,53 +562,53 @@ export function PlanPaywallModal({ isOpen, reason = 'onboarding', onClose, onPla
                 style={{
                   background: plan.highlighted ? '#090e0c' : '#080808',
                   border: plan.highlighted ? '1px solid rgba(16, 185, 129, 0.5)' : '1px solid rgba(255, 255, 255, 0.09)',
-                  borderRadius: '10px',
-                  padding: '22px',
+                  borderRadius: '9px',
+                  padding: '16px',
                   display: 'flex',
                   flexDirection: 'column',
-                  gap: '14px',
+                  gap: '10px',
                 }}
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span style={{ fontFamily: mono, fontSize: '9.5px', fontWeight: '700', color: plan.highlighted ? '#10b981' : '#71717a', letterSpacing: '0.09em' }}>
+                  <span style={{ fontFamily: mono, fontSize: '8.5px', fontWeight: '700', color: plan.highlighted ? '#10b981' : '#71717a', letterSpacing: '0.09em' }}>
                     {plan.code}
                   </span>
                   {isCurrent ? (
-                    <span style={{ fontFamily: mono, fontSize: '9px', background: 'rgba(16,185,129,0.15)', color: '#10b981', border: '1px solid rgba(16,185,129,0.35)', padding: '2px 6px', borderRadius: '4px', fontWeight: '700' }}>
+                    <span style={{ fontFamily: mono, fontSize: '8.5px', background: 'rgba(16,185,129,0.15)', color: '#10b981', border: '1px solid rgba(16,185,129,0.35)', padding: '2px 5px', borderRadius: '4px', fontWeight: '700' }}>
                       CURRENT
                     </span>
                   ) : hasDiscount ? (
-                    <span style={{ fontFamily: mono, fontSize: '9px', background: 'rgba(16,185,129,0.15)', color: '#10b981', border: '1px solid rgba(16,185,129,0.35)', padding: '2px 6px', borderRadius: '4px', fontWeight: '700' }}>
+                    <span style={{ fontFamily: mono, fontSize: '8.5px', background: 'rgba(16,185,129,0.15)', color: '#10b981', border: '1px solid rgba(16,185,129,0.35)', padding: '2px 5px', borderRadius: '4px', fontWeight: '700' }}>
                       -{activeCoupon.discountPct}% OFF
                     </span>
                   ) : null}
                 </div>
 
                 <div>
-                  <div style={{ fontSize: '18px', fontWeight: '700', color: '#ffffff' }}>{plan.name}</div>
-                  <div style={{ display: 'flex', alignItems: 'baseline', gap: '8px', marginTop: '6px', flexWrap: 'wrap' }}>
+                  <div style={{ fontSize: '15px', fontWeight: '700', color: '#ffffff' }}>{plan.name}</div>
+                  <div style={{ display: 'flex', alignItems: 'baseline', gap: '6px', marginTop: '4px', flexWrap: 'wrap' }}>
                     {hasDiscount && (
-                      <span style={{ fontFamily: mono, fontSize: '18px', color: '#71717a', textDecoration: 'line-through' }}>
+                      <span style={{ fontFamily: mono, fontSize: '14px', color: '#71717a', textDecoration: 'line-through' }}>
                         ${formatPlanPrice(basePrice)}
                       </span>
                     )}
-                    <span style={{ fontFamily: mono, fontSize: '32px', fontWeight: '700', color: '#ffffff', letterSpacing: '-0.04em' }}>
+                    <span style={{ fontFamily: mono, fontSize: '24px', fontWeight: '700', color: '#ffffff', letterSpacing: '-0.03em' }}>
                       ${formatPlanPrice(finalPrice)}
                     </span>
-                    <span style={{ fontFamily: mono, fontSize: '11px', color: '#71717a' }}>
-                      / mo{cycle === 'yearly' && basePrice > 0 ? ' (billed yearly)' : ''}
+                    <span style={{ fontFamily: mono, fontSize: '10px', color: '#71717a' }}>
+                      / mo{cycle === 'yearly' && basePrice > 0 ? ' (yearly)' : ''}
                     </span>
                   </div>
-                  <div style={{ fontFamily: mono, fontSize: '10.5px', color: '#10b981', fontWeight: '600', marginTop: '6px' }}>
+                  <div style={{ fontFamily: mono, fontSize: '9.5px', color: '#10b981', fontWeight: '600', marginTop: '4px' }}>
                     {plan.quotaLabel}
                   </div>
                 </div>
 
-                <p style={{ fontSize: '12.5px', color: '#a1a1aa', margin: 0, lineHeight: 1.5 }}>{plan.tagline}</p>
+                <p style={{ fontSize: '11.5px', color: '#a1a1aa', margin: 0, lineHeight: 1.45 }}>{plan.tagline}</p>
 
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', borderTop: '1px solid rgba(255,255,255,0.07)', paddingTop: '12px', flex: 1 }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', borderTop: '1px solid rgba(255,255,255,0.07)', paddingTop: '10px', flex: 1 }}>
                   {plan.features.map((f) => (
-                    <div key={f} style={{ display: 'flex', alignItems: 'flex-start', gap: '8px', fontSize: '12px', color: f.includes('excluded') ? '#71717a' : '#d4d4d8', lineHeight: 1.45 }}>
+                    <div key={f} style={{ display: 'flex', alignItems: 'flex-start', gap: '7px', fontSize: '11px', color: f.includes('excluded') ? '#71717a' : '#d4d4d8', lineHeight: 1.4 }}>
                       <span style={{ color: f.includes('excluded') ? '#52525b' : '#10b981', fontFamily: mono, fontWeight: '700' }}>
                         {f.includes('excluded') ? '×' : '✓'}
                       </span>
@@ -619,26 +622,26 @@ export function PlanPaywallModal({ isOpen, reason = 'onboarding', onClose, onPla
                   disabled={freeLocked || processingPlan === plan.id}
                   onClick={() => handleSelectPlan(plan)}
                   style={{
-                    marginTop: '6px',
+                    marginTop: '4px',
                     width: '100%',
-                    padding: '11px 14px',
+                    padding: '9px 12px',
                     borderRadius: '7px',
                     border: plan.highlighted ? 'none' : '1px solid rgba(255,255,255,0.18)',
                     background: freeLocked ? '#141414' : plan.highlighted ? '#10b981' : '#ffffff',
                     color: freeLocked ? '#52525b' : '#000000',
                     fontFamily: sans,
-                    fontSize: '12.5px',
+                    fontSize: '12px',
                     fontWeight: '700',
                     cursor: freeLocked ? 'not-allowed' : 'pointer',
                   }}
                 >
                   {processingPlan === plan.id
-                    ? 'Opening Paystack Checkout...'
+                    ? 'Opening Checkout...'
                     : freeLocked
                     ? 'Monthly Free Limit Reached'
                     : plan.id === 'free'
                     ? 'Continue with Free (2 Scans/Mo)'
-                    : `Pay with Paystack — ${plan.name}`}
+                    : 'Pay'}
                 </button>
               </div>
             );
@@ -653,6 +656,13 @@ export function PlanPaywallModal({ isOpen, reason = 'onboarding', onClose, onPla
         .sigma-mono-scroll::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
         .sigma-mono-scroll::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.16); border-radius: 999px; }
         .sigma-mono-scroll::-webkit-scrollbar-thumb:hover { background: rgba(255,255,255,0.38); }
+        @media (max-width: 768px) {
+          .bil-modal-backdrop { padding: 12px !important; }
+          .bil-modal-shell { padding: 15px 14px !important; }
+          .bil-modal-title { font-size: 17px !important; }
+          .bil-coupon-form { width: 100%; }
+          .bil-coupon-form input { flex: 1; width: auto !important; min-width: 130px; }
+        }
       `}</style>
     </div>
   );
@@ -661,7 +671,7 @@ export function PlanPaywallModal({ isOpen, reason = 'onboarding', onClose, onPla
 /* ============================================================================
    MAIN BILLING & SUBSCRIPTION MANAGEMENT VIEW
    ============================================================================ */
-export default function BillingPage({ onNavigateToApi }) {
+export default function BillingPage({ onNavigateToApi, embedded = false }) {
   const [billing, setBilling] = useState(() => getBillingState());
   const [billingCycle, setBillingCycle] = useState(billing.billingCycle || 'monthly');
   const [activatingPlan, setActivatingPlan] = useState(null);
@@ -707,7 +717,7 @@ export default function BillingPage({ onNavigateToApi }) {
     setErrorBanner('');
 
     if (planObj.id === 'free') {
-      setStatusBanner('Contact team@1ntegr.com to cancel or downgrade an active Paystack subscription.');
+      setStatusBanner('Contact team@1ntegr.com to cancel or downgrade an active subscription.');
       return;
     }
 
@@ -719,7 +729,7 @@ export default function BillingPage({ onNavigateToApi }) {
         couponCode: activeCoupon?.code || null,
       });
     } catch (err) {
-      setErrorBanner(err?.message || 'Unable to launch Paystack checkout.');
+      setErrorBanner(err?.message || 'Unable to launch checkout.');
       setActivatingPlan(null);
     }
   };
@@ -736,51 +746,54 @@ export default function BillingPage({ onNavigateToApi }) {
 
   return (
     <div
-      className="sigma-mono-scroll"
+      className={`sigma-mono-scroll bil-page-root${embedded ? ' bil-embedded' : ''}`}
       style={{
         flex: 1,
         height: '100%',
         background: '#000000',
         color: '#ffffff',
-        padding: '44px 4.5vw 88px 4.5vw',
+        padding: embedded ? '18px 20px 24px 20px' : '22px 3vw 48px 3vw',
         overflowY: 'auto',
         fontFamily: sans,
         position: 'relative',
         boxSizing: 'border-box',
       }}
     >
-      <div
-        style={{
-          position: 'fixed',
-          inset: 0,
-          backgroundImage: 'radial-gradient(rgba(255, 255, 255, 0.055) 1px, transparent 1px)',
-          backgroundSize: '28px 28px',
-          pointerEvents: 'none',
-          zIndex: 0,
-        }}
-      />
+      {!embedded && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            backgroundImage: 'radial-gradient(rgba(255, 255, 255, 0.055) 1px, transparent 1px)',
+            backgroundSize: '28px 28px',
+            pointerEvents: 'none',
+            zIndex: 0,
+          }}
+        />
+      )}
 
-      <div style={{ position: 'relative', zIndex: 1, maxWidth: '1360px', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '32px' }}>
+      <div className="bil-page-inner" style={{ position: 'relative', zIndex: 1, maxWidth: '1040px', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '18px' }}>
         {/* HEADER */}
         <div
+          className="bil-page-header"
           style={{
             display: 'flex',
             justifyContent: 'space-between',
             alignItems: 'flex-end',
             flexWrap: 'wrap',
-            gap: '20px',
-            paddingBottom: '26px',
+            gap: '12px',
+            paddingBottom: '14px',
             borderBottom: '1px solid rgba(255,255,255,0.08)',
           }}
         >
           <div>
-            <div style={{ fontSize: '10.5px', color: '#10b981', fontFamily: mono, textTransform: 'uppercase', letterSpacing: '0.12em', marginBottom: '10px', fontWeight: '700' }}>
+            <div style={{ fontSize: '9px', color: '#10b981', fontFamily: mono, textTransform: 'uppercase', letterSpacing: '0.12em', marginBottom: '5px', fontWeight: '700' }}>
               WORKSPACE BILLING // MONTHLY SUBSCRIPTIONS
             </div>
-            <h1 style={{ fontSize: 'clamp(28px, 3vw, 36px)', fontWeight: '700', color: '#ffffff', margin: '0 0 8px 0', letterSpacing: '-0.035em', lineHeight: 1.08 }}>
+            <h1 className="bil-page-title" style={{ fontSize: embedded ? '18px' : 'clamp(19px, 2vw, 23px)', fontWeight: '700', color: '#ffffff', margin: '0 0 4px 0', letterSpacing: '-0.03em', lineHeight: 1.12 }}>
               Plans &amp; Scan Allowance
             </h1>
-            <p style={{ fontSize: '14.5px', color: '#a1a1aa', margin: 0, lineHeight: 1.55 }}>
+            <p style={{ fontSize: '12px', color: '#a1a1aa', margin: 0, lineHeight: 1.45 }}>
               Monthly workspace subscriptions reset automatically on the 1st of every month. Enterprise API access is licensed separately.
             </p>
           </div>
@@ -789,55 +802,55 @@ export default function BillingPage({ onNavigateToApi }) {
             style={{
               display: 'inline-flex',
               alignItems: 'center',
-              gap: '8px',
-              padding: '7px 12px',
+              gap: '7px',
+              padding: '5px 10px',
               borderRadius: '6px',
               background: '#060a08',
               border: '1px solid rgba(16, 185, 129, 0.35)',
               fontFamily: mono,
-              fontSize: '10.5px',
+              fontSize: '9.5px',
               color: '#10b981',
               fontWeight: '700',
               letterSpacing: '0.06em',
             }}
           >
-            <span style={{ width: '6px', height: '6px', borderRadius: '50%', background: '#10b981' }} />
+            <span style={{ width: '5px', height: '5px', borderRadius: '50%', background: '#10b981' }} />
             ACTIVE PLAN // {billing.plan.toUpperCase()}
           </div>
         </div>
 
         {statusBanner && (
-          <div style={{ background: 'rgba(2, 44, 22, 0.45)', border: '1px solid rgba(16, 185, 129, 0.45)', borderRadius: '8px', padding: '12px 16px', fontFamily: mono, fontSize: '11.5px', color: '#a7f3d0' }}>
+          <div style={{ background: 'rgba(2, 44, 22, 0.45)', border: '1px solid rgba(16, 185, 129, 0.45)', borderRadius: '7px', padding: '9px 12px', fontFamily: mono, fontSize: '10.5px', color: '#a7f3d0' }}>
             &gt; {statusBanner}
           </div>
         )}
         {errorBanner && (
-          <div style={{ background: 'rgba(127, 29, 29, 0.25)', border: '1px solid rgba(248, 113, 113, 0.4)', borderRadius: '8px', padding: '12px 16px', fontFamily: mono, fontSize: '11.5px', color: '#fca5a5' }}>
+          <div style={{ background: 'rgba(127, 29, 29, 0.25)', border: '1px solid rgba(248, 113, 113, 0.4)', borderRadius: '7px', padding: '9px 12px', fontFamily: mono, fontSize: '10.5px', color: '#fca5a5' }}>
             // {errorBanner}
           </div>
         )}
 
         {/* TOP METRICS: LIVE MONTHLY SCAN QUOTA + SEPARATE API LICENSE STATUS */}
-        <div className="bil-split" style={{ gap: '20px' }}>
-          <div style={{ position: 'relative', background: '#060606', border: '1px solid rgba(255,255,255,0.09)', borderRadius: '12px', padding: '26px' }}>
+        <div className="bil-split" style={{ gap: '14px' }}>
+          <div className="bil-card" style={{ position: 'relative', background: '#060606', border: '1px solid rgba(255,255,255,0.09)', borderRadius: '10px', padding: '16px 18px' }}>
             <CornerReticles />
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
-              <span style={{ fontFamily: mono, fontSize: '10px', color: '#71717a', fontWeight: '700', letterSpacing: '0.09em' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px', gap: '8px' }}>
+              <span style={{ fontFamily: mono, fontSize: '9px', color: '#71717a', fontWeight: '700', letterSpacing: '0.09em' }}>
                 MONTHLY CORRIDOR SCANS ({billing.monthKey})
               </span>
-              <span style={{ fontFamily: mono, fontSize: '10px', color: '#10b981', fontWeight: '700' }}>
+              <span style={{ fontFamily: mono, fontSize: '8.5px', color: '#10b981', fontWeight: '700' }}>
                 RESETS 1ST OF MONTH
               </span>
             </div>
 
-            <div style={{ display: 'flex', alignItems: 'baseline', gap: '12px', marginBottom: '16px' }}>
-              <span style={{ fontFamily: mono, fontSize: '36px', fontWeight: '700', color: '#ffffff', letterSpacing: '-0.04em', fontVariantNumeric: 'tabular-nums' }}>
+            <div style={{ display: 'flex', alignItems: 'baseline', gap: '8px', marginBottom: '10px' }}>
+              <span style={{ fontFamily: mono, fontSize: '24px', fontWeight: '700', color: '#ffffff', letterSpacing: '-0.03em', fontVariantNumeric: 'tabular-nums' }}>
                 {remainingScans}
               </span>
-              <span style={{ fontFamily: mono, fontSize: '11.5px', color: '#a1a1aa' }}>scans remaining</span>
+              <span style={{ fontFamily: mono, fontSize: '10.5px', color: '#a1a1aa' }}>scans remaining</span>
             </div>
 
-            <div style={{ width: '100%', height: '5px', background: 'rgba(255,255,255,0.07)', borderRadius: '3px', overflow: 'hidden', marginBottom: '12px' }}>
+            <div style={{ width: '100%', height: '4px', background: 'rgba(255,255,255,0.07)', borderRadius: '2px', overflow: 'hidden', marginBottom: '8px' }}>
               <div
                 style={{
                   width: `${usagePct}%`,
@@ -848,32 +861,32 @@ export default function BillingPage({ onNavigateToApi }) {
               />
             </div>
 
-            <div style={{ display: 'flex', justifyContent: 'space-between', fontFamily: mono, fontSize: '10.5px', color: '#71717a' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', fontFamily: mono, fontSize: '9.5px', color: '#71717a' }}>
               <span>Used this month: {billing.scansUsed}</span>
               <span>Plan ceiling: {billing.plan === 'premium' ? 'Unlimited' : `${billing.scanLimit} / mo`}</span>
             </div>
           </div>
 
-          <div style={{ position: 'relative', background: '#060807', border: '1px solid rgba(16, 185, 129, 0.28)', borderRadius: '12px', padding: '26px', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: '16px' }}>
+          <div className="bil-card" style={{ position: 'relative', background: '#060807', border: '1px solid rgba(16, 185, 129, 0.28)', borderRadius: '10px', padding: '16px 18px', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: '12px' }}>
             <div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
-                <span style={{ fontFamily: mono, fontSize: '10px', color: '#10b981', fontWeight: '700', letterSpacing: '0.09em' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px', gap: '8px' }}>
+                <span style={{ fontFamily: mono, fontSize: '9px', color: '#10b981', fontWeight: '700', letterSpacing: '0.09em' }}>
                   STANDALONE ADD-ON // ENTERPRISE API
                 </span>
-                <span style={{ fontFamily: mono, fontSize: '9.5px', padding: '2px 7px', borderRadius: '4px', background: 'rgba(255,255,255,0.07)', color: '#e4e4e7', fontWeight: '700' }}>
+                <span style={{ fontFamily: mono, fontSize: '8.5px', padding: '2px 6px', borderRadius: '4px', background: 'rgba(255,255,255,0.07)', color: '#e4e4e7', fontWeight: '700' }}>
                   {apiAccess.status === 'approved' ? 'APPROVED' : apiAccess.status === 'pending' ? 'PENDING APPROVAL' : 'SEPARATE LICENSE'}
                 </span>
               </div>
-              <div style={{ fontSize: '18px', fontWeight: '700', color: '#ffffff', letterSpacing: '-0.02em', marginBottom: '6px' }}>
+              <div style={{ fontSize: '14px', fontWeight: '700', color: '#ffffff', letterSpacing: '-0.02em', marginBottom: '4px' }}>
                 Dedicated API &amp; Webhook Pipeline — From $499/mo
               </div>
-              <p style={{ fontSize: '13px', color: '#a1a1aa', margin: 0, lineHeight: 1.55 }}>
+              <p style={{ fontSize: '11.5px', color: '#a1a1aa', margin: 0, lineHeight: 1.48 }}>
                 Not included in Free, Pro, or Premium. High-throughput programmatic access requires founder review, invoice settlement, and manual key activation.
               </p>
             </div>
 
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
-              <span style={{ fontFamily: mono, fontSize: '10.5px', color: '#71717a' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+              <span style={{ fontFamily: mono, fontSize: '9.5px', color: '#71717a' }}>
                 {apiAccess.requestId ? `Ref: ${apiAccess.requestId}` : 'Manual founder approval gate'}
               </span>
               {onNavigateToApi && (
@@ -884,10 +897,10 @@ export default function BillingPage({ onNavigateToApi }) {
                     background: '#ffffff',
                     color: '#000000',
                     border: 'none',
-                    borderRadius: '7px',
-                    padding: '9px 15px',
+                    borderRadius: '6px',
+                    padding: '7px 12px',
                     fontFamily: mono,
-                    fontSize: '10.5px',
+                    fontSize: '9.5px',
                     fontWeight: '700',
                     cursor: 'pointer',
                   }}
@@ -901,17 +914,17 @@ export default function BillingPage({ onNavigateToApi }) {
 
         {/* 3 CORE SUBSCRIPTION PLANS (FREE / PRO / PREMIUM) + COUPON BAR */}
         <div>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', marginBottom: '16px', flexWrap: 'wrap', gap: '16px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', marginBottom: '12px', flexWrap: 'wrap', gap: '10px' }}>
             <div>
-              <h2 style={{ fontSize: '20px', fontWeight: '700', color: '#ffffff', margin: '0 0 4px 0', letterSpacing: '-0.025em' }}>
+              <h2 style={{ fontSize: '15px', fontWeight: '700', color: '#ffffff', margin: '0 0 2px 0', letterSpacing: '-0.02em' }}>
                 Workspace Subscription Tiers
               </h2>
-              <p style={{ fontSize: '13px', color: '#71717a', margin: 0 }}>
-                Select a monthly or annual plan. Checkout secured by Paystack.
+              <p style={{ fontSize: '11.5px', color: '#71717a', margin: 0 }}>
+                Select a monthly or annual plan. Secure global checkout.
               </p>
             </div>
 
-            <div style={{ display: 'inline-flex', background: '#080808', border: '1px solid rgba(255,255,255,0.1)', borderRadius: '8px', padding: '3px', gap: '3px' }}>
+            <div style={{ display: 'inline-flex', background: '#080808', border: '1px solid rgba(255,255,255,0.1)', borderRadius: '7px', padding: '2px', gap: '2px' }}>
               {['monthly', 'yearly'].map((c) => (
                 <button
                   key={c}
@@ -919,10 +932,10 @@ export default function BillingPage({ onNavigateToApi }) {
                   onClick={() => setBillingCycle(c)}
                   style={{
                     border: 'none',
-                    borderRadius: '6px',
-                    padding: '6px 13px',
+                    borderRadius: '5px',
+                    padding: '5px 10px',
                     fontFamily: mono,
-                    fontSize: '10.5px',
+                    fontSize: '9.5px',
                     fontWeight: '700',
                     textTransform: 'uppercase',
                     cursor: 'pointer',
@@ -938,7 +951,7 @@ export default function BillingPage({ onNavigateToApi }) {
 
           <CouponBar appliedCoupon={activeCoupon} onApply={handleApplyCoupon} onRemove={handleRemoveCoupon} />
 
-          <div className="bil-grid-3" style={{ gap: '18px' }}>
+          <div className="bil-grid-3" style={{ gap: '12px' }}>
             {PLANS.map((plan) => {
               const basePrice = billingCycle === 'yearly' ? plan.yearlyMonthlyPrice : plan.monthlyPrice;
               const finalPrice = computeDiscountedPrice(basePrice, plan.id, activeCoupon);
@@ -948,6 +961,7 @@ export default function BillingPage({ onNavigateToApi }) {
               return (
                 <div
                   key={plan.id}
+                  className="bil-plan-card"
                   style={{
                     position: 'relative',
                     background: plan.highlighted ? '#070b09' : '#060606',
@@ -956,55 +970,55 @@ export default function BillingPage({ onNavigateToApi }) {
                       : plan.highlighted
                       ? '1px solid rgba(16, 185, 129, 0.42)'
                       : '1px solid rgba(255,255,255,0.09)',
-                    borderRadius: '12px',
-                    padding: '28px',
+                    borderRadius: '10px',
+                    padding: '18px',
                     display: 'flex',
                     flexDirection: 'column',
-                    gap: '16px',
+                    gap: '11px',
                   }}
                 >
-                  {plan.highlighted && <CornerReticles color="rgba(16, 185, 129, 0.65)" size={8} />}
+                  {plan.highlighted && <CornerReticles color="rgba(16, 185, 129, 0.65)" size={7} />}
 
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <span style={{ fontFamily: mono, fontSize: '10px', fontWeight: '700', color: plan.highlighted ? '#10b981' : '#71717a', letterSpacing: '0.09em' }}>
+                    <span style={{ fontFamily: mono, fontSize: '9px', fontWeight: '700', color: plan.highlighted ? '#10b981' : '#71717a', letterSpacing: '0.09em' }}>
                       {plan.code}
                     </span>
                     {isCurrent ? (
-                      <span style={{ fontFamily: mono, fontSize: '9px', background: '#10b981', color: '#000000', padding: '2px 7px', borderRadius: '4px', fontWeight: '700' }}>
+                      <span style={{ fontFamily: mono, fontSize: '8.5px', background: '#10b981', color: '#000000', padding: '2px 6px', borderRadius: '4px', fontWeight: '700' }}>
                         ACTIVE
                       </span>
                     ) : hasDiscount ? (
-                      <span style={{ fontFamily: mono, fontSize: '9px', background: 'rgba(16,185,129,0.15)', color: '#10b981', border: '1px solid rgba(16,185,129,0.35)', padding: '2px 7px', borderRadius: '4px', fontWeight: '700' }}>
+                      <span style={{ fontFamily: mono, fontSize: '8.5px', background: 'rgba(16,185,129,0.15)', color: '#10b981', border: '1px solid rgba(16,185,129,0.35)', padding: '2px 6px', borderRadius: '4px', fontWeight: '700' }}>
                         -{activeCoupon.discountPct}% OFF
                       </span>
                     ) : null}
                   </div>
 
                   <div>
-                    <div style={{ fontSize: '20px', fontWeight: '700', color: '#ffffff', letterSpacing: '-0.02em' }}>{plan.name}</div>
-                    <div style={{ display: 'flex', alignItems: 'baseline', gap: '8px', marginTop: '8px', flexWrap: 'wrap' }}>
+                    <div style={{ fontSize: '16px', fontWeight: '700', color: '#ffffff', letterSpacing: '-0.02em' }}>{plan.name}</div>
+                    <div style={{ display: 'flex', alignItems: 'baseline', gap: '6px', marginTop: '5px', flexWrap: 'wrap' }}>
                       {hasDiscount && (
-                        <span style={{ fontFamily: mono, fontSize: '20px', color: '#71717a', textDecoration: 'line-through' }}>
+                        <span style={{ fontFamily: mono, fontSize: '15px', color: '#71717a', textDecoration: 'line-through' }}>
                           ${formatPlanPrice(basePrice)}
                         </span>
                       )}
-                      <span style={{ fontFamily: mono, fontSize: '38px', fontWeight: '700', color: '#ffffff', letterSpacing: '-0.04em' }}>
+                      <span style={{ fontFamily: mono, fontSize: '26px', fontWeight: '700', color: '#ffffff', letterSpacing: '-0.03em' }}>
                         ${formatPlanPrice(finalPrice)}
                       </span>
-                      <span style={{ fontFamily: mono, fontSize: '11px', color: '#71717a' }}>
+                      <span style={{ fontFamily: mono, fontSize: '10px', color: '#71717a' }}>
                         / mo{billingCycle === 'yearly' && basePrice > 0 ? ' (billed annually)' : ''}
                       </span>
                     </div>
-                    <div style={{ fontFamily: mono, fontSize: '11px', color: '#10b981', fontWeight: '600', marginTop: '6px' }}>
+                    <div style={{ fontFamily: mono, fontSize: '10px', color: '#10b981', fontWeight: '600', marginTop: '4px' }}>
                       {plan.quotaLabel}
                     </div>
                   </div>
 
-                  <p style={{ fontSize: '13px', color: '#a1a1aa', margin: 0, lineHeight: 1.55 }}>{plan.tagline}</p>
+                  <p style={{ fontSize: '11.5px', color: '#a1a1aa', margin: 0, lineHeight: 1.48 }}>{plan.tagline}</p>
 
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', borderTop: '1px solid rgba(255,255,255,0.07)', paddingTop: '16px', flex: 1 }}>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '7px', borderTop: '1px solid rgba(255,255,255,0.07)', paddingTop: '11px', flex: 1 }}>
                     {plan.features.map((f) => (
-                      <div key={f} style={{ display: 'flex', alignItems: 'flex-start', gap: '9px', fontSize: '13px', color: f.includes('excluded') ? '#71717a' : '#e4e4e7', lineHeight: 1.45 }}>
+                      <div key={f} style={{ display: 'flex', alignItems: 'flex-start', gap: '7px', fontSize: '11.5px', color: f.includes('excluded') ? '#71717a' : '#e4e4e7', lineHeight: 1.4 }}>
                         <span style={{ color: f.includes('excluded') ? '#52525b' : '#10b981', fontFamily: mono, fontWeight: '700' }}>
                           {f.includes('excluded') ? '×' : '✓'}
                         </span>
@@ -1018,26 +1032,26 @@ export default function BillingPage({ onNavigateToApi }) {
                     disabled={isCurrent || activatingPlan === plan.id}
                     onClick={() => handlePlanChange(plan)}
                     style={{
-                      marginTop: '8px',
+                      marginTop: '6px',
                       width: '100%',
-                      padding: '13px 16px',
-                      borderRadius: '8px',
+                      padding: '9px 14px',
+                      borderRadius: '7px',
                       border: isCurrent ? '1px solid rgba(16, 185, 129, 0.4)' : plan.highlighted ? 'none' : '1px solid rgba(255,255,255,0.18)',
                       background: isCurrent ? 'rgba(2, 44, 22, 0.45)' : plan.highlighted ? '#10b981' : '#ffffff',
                       color: isCurrent ? '#10b981' : '#000000',
                       fontFamily: sans,
-                      fontSize: '13px',
+                      fontSize: '12px',
                       fontWeight: '700',
                       cursor: isCurrent ? 'default' : 'pointer',
                     }}
                   >
                     {activatingPlan === plan.id
-                      ? 'Opening Paystack Checkout...'
+                      ? 'Opening Checkout...'
                       : isCurrent
                       ? 'Current Plan'
                       : plan.id === 'free'
                       ? 'Switch to Free'
-                      : `Upgrade to ${plan.name}`}
+                      : 'Pay'}
                   </button>
                 </div>
               );
@@ -1046,28 +1060,28 @@ export default function BillingPage({ onNavigateToApi }) {
         </div>
 
         {/* REAL SESSION SUBSCRIPTION LEDGER */}
-        <div style={{ background: '#060606', borderRadius: '12px', padding: '26px', border: '1px solid rgba(255,255,255,0.09)' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '18px' }}>
-            <h3 style={{ fontSize: '15px', fontWeight: '650', color: '#ffffff', margin: 0 }}>Subscription Ledger</h3>
-            <span style={{ fontFamily: mono, fontSize: '10px', color: '#71717a' }}>{billing.transactions.length} RECORDS</span>
+        <div className="bil-card" style={{ background: '#060606', borderRadius: '10px', padding: '16px 18px', border: '1px solid rgba(255,255,255,0.09)' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+            <h3 style={{ fontSize: '13px', fontWeight: '650', color: '#ffffff', margin: 0 }}>Subscription Ledger</h3>
+            <span style={{ fontFamily: mono, fontSize: '9px', color: '#71717a' }}>{billing.transactions.length} RECORDS</span>
           </div>
 
           {billing.transactions.length === 0 ? (
-            <div style={{ padding: '24px', border: '1px dashed rgba(255,255,255,0.09)', borderRadius: '8px', textAlign: 'center', fontFamily: mono, fontSize: '11px', color: '#71717a' }}>
+            <div style={{ padding: '16px', border: '1px dashed rgba(255,255,255,0.09)', borderRadius: '7px', textAlign: 'center', fontFamily: mono, fontSize: '10px', color: '#71717a' }}>
               // No paid subscription invoices recorded yet. Currently on the Free tier (2 scans/month).
             </div>
           ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '7px' }}>
               {billing.transactions.map((inv) => (
-                <div key={inv.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', padding: '14px 16px', background: '#0a0a0a', border: '1px solid rgba(255,255,255,0.06)', borderRadius: '8px' }}>
+                <div key={inv.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', padding: '10px 12px', background: '#0a0a0a', border: '1px solid rgba(255,255,255,0.06)', borderRadius: '7px' }}>
                   <div>
-                    <div style={{ fontSize: '13.5px', fontWeight: '600', color: '#ffffff' }}>{inv.desc}</div>
-                    <div style={{ fontFamily: mono, fontSize: '10.5px', color: '#71717a', marginTop: '2px' }}>{inv.id} · {inv.date}</div>
+                    <div style={{ fontSize: '12px', fontWeight: '600', color: '#ffffff' }}>{inv.desc}</div>
+                    <div style={{ fontFamily: mono, fontSize: '9.5px', color: '#71717a', marginTop: '2px' }}>{inv.id} · {inv.date}</div>
                   </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '16px', fontFamily: mono }}>
-                    <span style={{ fontSize: '11px', color: '#10b981' }}>{inv.allowance}</span>
-                    <span style={{ fontSize: '14px', fontWeight: '700', color: '#ffffff' }}>{inv.amount}</span>
-                    <span style={{ fontSize: '9.5px', padding: '3px 7px', borderRadius: '4px', background: 'rgba(16,185,129,0.15)', color: '#10b981', fontWeight: '700' }}>{inv.status}</span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '12px', fontFamily: mono }}>
+                    <span style={{ fontSize: '10px', color: '#10b981' }}>{inv.allowance}</span>
+                    <span style={{ fontSize: '12.5px', fontWeight: '700', color: '#ffffff' }}>{inv.amount}</span>
+                    <span style={{ fontSize: '8.5px', padding: '2px 6px', borderRadius: '4px', background: 'rgba(16,185,129,0.15)', color: '#10b981', fontWeight: '700' }}>{inv.status}</span>
                   </div>
                 </div>
               ))}
@@ -1080,9 +1094,19 @@ export default function BillingPage({ onNavigateToApi }) {
         @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap');
         .bil-split { display: grid; grid-template-columns: 1fr 1.15fr; }
         .bil-grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); }
-        @media (max-width: 1080px) {
+        @media (max-width: 1020px) {
           .bil-split { grid-template-columns: 1fr; }
           .bil-grid-3 { grid-template-columns: 1fr; }
+        }
+        @media (max-width: 768px) {
+          .bil-page-root { padding: 14px 14px 36px 14px !important; }
+          .bil-page-root.bil-embedded { padding: 14px !important; }
+          .bil-page-inner { gap: 14px !important; }
+          .bil-page-header { padding-bottom: 12px !important; }
+          .bil-page-title { font-size: 18px !important; }
+          .bil-card, .bil-plan-card { padding: 14px !important; }
+          .bil-coupon-form { width: 100%; }
+          .bil-coupon-form input { flex: 1; width: auto !important; min-width: 130px; }
         }
         .sigma-mono-scroll { color-scheme: dark; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,0.16) #000000; }
         .sigma-mono-scroll::-webkit-scrollbar { width: 5px; height: 5px; }
