@@ -49,6 +49,13 @@ const IconMailCheck = ({ size = 24 }) => (
   </svg>
 );
 
+const IconShieldCheck = ({ size = 24 }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="#10b981" strokeWidth="1.8" strokeLinecap="square">
+    <path d="M12 3L19.5 6.2V12.2C19.5 16.8 16.3 19.9 12 21.5C7.7 19.9 4.5 16.8 4.5 12.2V6.2L12 3Z" />
+    <polyline points="8.8 12.2 11 14.4 15.6 9.8" strokeWidth="2.2" />
+  </svg>
+);
+
 const CornerReticles = ({ color = 'rgba(16, 185, 129, 0.55)', size = 9 }) => (
   <>
     <span style={{ position: 'absolute', top: -1, left: -1, width: size, height: size, borderTop: `1.5px solid ${color}`, borderLeft: `1.5px solid ${color}`, pointerEvents: 'none' }} />
@@ -87,21 +94,28 @@ const AuthMatrixGrid = () => (
 );
 
 export default function AuthPage({ initialMode = 'login', onNavigate, onAuthenticated, isModal = false }) {
+  // 'auth' | 'signup-success' | 'forgot' | 'forgot-sent' | 'recovery' | 'recovery-success'
+  const [authView, setAuthView] = useState(initialMode === 'recovery' ? 'recovery' : 'auth');
   const [isLogin, setIsLogin] = useState(initialMode === 'login');
   const [workspaceName, setWorkspaceName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [authError, setAuthError] = useState('');
-  const [signupSuccess, setSignupSuccess] = useState(false);
   const [registeredEmail, setRegisteredEmail] = useState('');
   const [resending, setResending] = useState(false);
   const [resendStatus, setResendStatus] = useState('');
 
   useEffect(() => {
-    setIsLogin(initialMode === 'login');
+    if (initialMode === 'recovery') {
+      setAuthView('recovery');
+    } else {
+      setAuthView('auth');
+      setIsLogin(initialMode === 'login');
+    }
     setAuthError('');
-    setSignupSuccess(false);
     setResendStatus('');
   }, [initialMode]);
 
@@ -174,7 +188,7 @@ export default function AuthPage({ initialMode = 'login', onNavigate, onAuthenti
           setRegisteredEmail(cleanEmail);
           setPassword('');
           setResendStatus('');
-          setSignupSuccess(true);
+          setAuthView('signup-success');
         }
       }
     } catch (err) {
@@ -202,6 +216,80 @@ export default function AuthPage({ initialMode = 'login', onNavigate, onAuthenti
       setResendStatus(err?.message || 'Unable to resend email right now. Please wait a moment and try again.');
     } finally {
       setResending(false);
+    }
+  };
+
+  const handleForgotSubmit = async (e) => {
+    e.preventDefault();
+    setAuthError('');
+    if (!supabase) {
+      setAuthError('Authentication service is not configured.');
+      return;
+    }
+    const cleanEmail = email.trim();
+    if (!cleanEmail) {
+      setAuthError('Enter the email address associated with your account.');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const { error } = await supabase.auth.resetPasswordForEmail(cleanEmail, {
+        redirectTo: `${window.location.origin}/`,
+      });
+      if (error) throw error;
+      setRegisteredEmail(cleanEmail);
+      setResendStatus('');
+      setAuthView('forgot-sent');
+    } catch (err) {
+      setAuthError(err?.message || 'Unable to send password reset link.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleResendReset = async () => {
+    if (!supabase || !registeredEmail || resending) return;
+    setResending(true);
+    setResendStatus('');
+    try {
+      const { error } = await supabase.auth.resetPasswordForEmail(registeredEmail, {
+        redirectTo: `${window.location.origin}/`,
+      });
+      if (error) throw error;
+      setResendStatus('Reset link resent — check your inbox and spam folder.');
+    } catch (err) {
+      setResendStatus(err?.message || 'Unable to resend reset link right now.');
+    } finally {
+      setResending(false);
+    }
+  };
+
+  const handleUpdatePassword = async (e) => {
+    e.preventDefault();
+    setAuthError('');
+    if (!supabase) {
+      setAuthError('Authentication service is not configured.');
+      return;
+    }
+    if (newPassword.length < 6) {
+      setAuthError('Password must be at least 6 characters.');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setAuthError('Passwords do not match.');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const { error } = await supabase.auth.updateUser({ password: newPassword });
+      if (error) throw error;
+      setNewPassword('');
+      setConfirmPassword('');
+      setAuthView('recovery-success');
+    } catch (err) {
+      setAuthError(err?.message || 'Unable to update password. Request a new reset link and try again.');
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -281,7 +369,7 @@ export default function AuthPage({ initialMode = 'login', onNavigate, onAuthenti
         </span>
       </button>
 
-      {/* Modernist Architectural Auth Card / Dedicated Confirmation Success View */}
+      {/* Modernist Architectural Auth Card */}
       <div
         className="auth-card-shell"
         style={{
@@ -299,7 +387,7 @@ export default function AuthPage({ initialMode = 'login', onNavigate, onAuthenti
       >
         <CornerReticles color="rgba(16, 185, 129, 0.55)" size={9} />
 
-        {signupSuccess ? (
+        {authView === 'signup-success' ? (
           /* ================================================================
              DEDICATED ACCOUNT CREATED SUCCESS SCREEN
              ================================================================ */
@@ -335,16 +423,7 @@ export default function AuthPage({ initialMode = 'login', onNavigate, onAuthenti
             </div>
 
             <div>
-              <h2
-                style={{
-                  fontSize: '23px',
-                  fontWeight: '700',
-                  letterSpacing: '-0.035em',
-                  margin: '0 0 8px 0',
-                  color: '#ffffff',
-                  lineHeight: 1.15,
-                }}
-              >
+              <h2 style={{ fontSize: '23px', fontWeight: '700', letterSpacing: '-0.035em', margin: '0 0 8px 0', color: '#ffffff', lineHeight: 1.15 }}>
                 Check your email inbox
               </h2>
               <p style={{ fontSize: '13.5px', color: '#a1a1aa', margin: 0, lineHeight: 1.6 }}>
@@ -395,7 +474,7 @@ export default function AuthPage({ initialMode = 'login', onNavigate, onAuthenti
             <button
               type="button"
               onClick={() => {
-                setSignupSuccess(false);
+                setAuthView('auth');
                 setIsLogin(true);
                 setAuthError('');
               }}
@@ -441,7 +520,7 @@ export default function AuthPage({ initialMode = 'login', onNavigate, onAuthenti
               <button
                 type="button"
                 onClick={() => {
-                  setSignupSuccess(false);
+                  setAuthView('auth');
                   setIsLogin(false);
                   setAuthError('');
                 }}
@@ -460,7 +539,351 @@ export default function AuthPage({ initialMode = 'login', onNavigate, onAuthenti
               </button>
             </div>
           </div>
+        ) : authView === 'forgot' ? (
+          /* ================================================================
+             FORGOT PASSWORD REQUEST SCREEN
+             ================================================================ */
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '7px' }}>
+              <span
+                style={{
+                  width: '6px',
+                  height: '6px',
+                  borderRadius: '50%',
+                  background: '#10b981',
+                  boxShadow: '0 0 8px rgba(16, 185, 129, 0.85)',
+                }}
+              />
+              <span style={{ fontFamily: mono, fontSize: '9.5px', fontWeight: '700', color: '#a1a1aa', letterSpacing: '0.1em' }}>
+                ACCESS // PASSWORD RECOVERY
+              </span>
+            </div>
+
+            <div>
+              <h2 style={{ fontSize: '23px', fontWeight: '700', letterSpacing: '-0.035em', margin: '0 0 6px 0', color: '#ffffff', lineHeight: 1.15 }}>
+                Reset your password
+              </h2>
+              <p style={{ fontSize: '13.5px', color: '#a1a1aa', margin: 0, lineHeight: 1.55 }}>
+                Enter your account email and we&apos;ll send a secure link to set a new password.
+              </p>
+            </div>
+
+            <form style={{ display: 'flex', flexDirection: 'column', gap: '14px' }} onSubmit={handleForgotSubmit}>
+              <div>
+                <label className="auth-label">Email Address</label>
+                <div className="input-group">
+                  <span className="input-icon">
+                    <IconMail size={15} />
+                  </span>
+                  <input
+                    type="email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="you@example.com"
+                    className="auth-input"
+                    required
+                  />
+                </div>
+              </div>
+
+              {authError && (
+                <div style={{ fontFamily: mono, fontSize: '10.5px', color: '#fca5a5', background: 'rgba(127,29,29,0.22)', border: '1px solid rgba(248,113,113,0.35)', borderRadius: '6px', padding: '8px 10px' }}>
+                  // {authError}
+                </div>
+              )}
+
+              <button type="submit" disabled={submitting} className="auth-btn-primary" style={{ marginTop: '4px', opacity: submitting ? 0.7 : 1 }}>
+                {submitting ? 'Sending Reset Link...' : 'Send Reset Link'}
+                <IconArrowRight size={15} />
+              </button>
+            </form>
+
+            <div style={{ textAlign: 'center', paddingTop: '12px', borderTop: '1px solid rgba(255,255,255,0.06)', fontSize: '12.5px', color: '#a1a1aa' }}>
+              Remembered your password?{' '}
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthView('auth');
+                  setIsLogin(true);
+                  setAuthError('');
+                }}
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  padding: 0,
+                  color: '#ffffff',
+                  fontWeight: '600',
+                  fontFamily: sans,
+                  fontSize: '12.5px',
+                  cursor: 'pointer',
+                  textDecoration: 'underline',
+                  textUnderlineOffset: '3px',
+                }}
+              >
+                Back to Sign in
+              </button>
+            </div>
+          </div>
+        ) : authView === 'forgot-sent' ? (
+          /* ================================================================
+             PASSWORD RESET EMAIL SENT SCREEN
+             ================================================================ */
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '7px' }}>
+              <span
+                style={{
+                  width: '6px',
+                  height: '6px',
+                  borderRadius: '50%',
+                  background: '#10b981',
+                  boxShadow: '0 0 8px rgba(16, 185, 129, 0.85)',
+                }}
+              />
+              <span style={{ fontFamily: mono, fontSize: '9.5px', fontWeight: '700', color: '#10b981', letterSpacing: '0.1em' }}>
+                ACCESS // RESET LINK SENT
+              </span>
+            </div>
+
+            <div
+              style={{
+                width: '48px',
+                height: '48px',
+                borderRadius: '11px',
+                background: 'rgba(2, 44, 22, 0.6)',
+                border: '1px solid rgba(16, 185, 129, 0.45)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <IconMailCheck size={22} />
+            </div>
+
+            <div>
+              <h2 style={{ fontSize: '23px', fontWeight: '700', letterSpacing: '-0.035em', margin: '0 0 8px 0', color: '#ffffff', lineHeight: 1.15 }}>
+                Check your email
+              </h2>
+              <p style={{ fontSize: '13.5px', color: '#a1a1aa', margin: 0, lineHeight: 1.6 }}>
+                We sent a password reset link to{' '}
+                <strong style={{ color: '#ffffff', fontWeight: '600', wordBreak: 'break-word' }}>{registeredEmail}</strong>. Open the link to choose a new password.
+              </p>
+            </div>
+
+            {resendStatus && (
+              <div
+                style={{
+                  fontFamily: mono,
+                  fontSize: '10.5px',
+                  color: '#a7f3d0',
+                  background: 'rgba(2, 44, 22, 0.45)',
+                  border: '1px solid rgba(16, 185, 129, 0.4)',
+                  borderRadius: '6px',
+                  padding: '8px 10px',
+                  lineHeight: 1.45,
+                }}
+              >
+                // {resendStatus}
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={() => {
+                setAuthView('auth');
+                setIsLogin(true);
+                setAuthError('');
+              }}
+              className="auth-btn-primary"
+            >
+              Back to Sign In
+              <IconArrowRight size={15} />
+            </button>
+
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                gap: '12px',
+                flexWrap: 'wrap',
+                paddingTop: '12px',
+                borderTop: '1px solid rgba(255, 255, 255, 0.06)',
+                fontSize: '12px',
+                color: '#a1a1aa',
+              }}
+            >
+              <button
+                type="button"
+                disabled={resending}
+                onClick={handleResendReset}
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  padding: 0,
+                  color: '#10b981',
+                  fontWeight: '600',
+                  fontFamily: sans,
+                  fontSize: '12px',
+                  cursor: resending ? 'not-allowed' : 'pointer',
+                  textDecoration: 'underline',
+                  textUnderlineOffset: '3px',
+                }}
+              >
+                {resending ? 'Resending...' : 'Resend reset link'}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthView('forgot');
+                  setAuthError('');
+                }}
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  padding: 0,
+                  color: '#a1a1aa',
+                  fontWeight: '500',
+                  fontFamily: sans,
+                  fontSize: '12px',
+                  cursor: 'pointer',
+                }}
+              >
+                Try another email
+              </button>
+            </div>
+          </div>
+        ) : authView === 'recovery' ? (
+          /* ================================================================
+             SET NEW PASSWORD SCREEN (FROM RECOVERY EMAIL LINK)
+             ================================================================ */
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '7px' }}>
+              <span
+                style={{
+                  width: '6px',
+                  height: '6px',
+                  borderRadius: '50%',
+                  background: '#10b981',
+                  boxShadow: '0 0 8px rgba(16, 185, 129, 0.85)',
+                }}
+              />
+              <span style={{ fontFamily: mono, fontSize: '9.5px', fontWeight: '700', color: '#10b981', letterSpacing: '0.1em' }}>
+                ACCESS // SET NEW PASSWORD
+              </span>
+            </div>
+
+            <div>
+              <h2 style={{ fontSize: '23px', fontWeight: '700', letterSpacing: '-0.035em', margin: '0 0 6px 0', color: '#ffffff', lineHeight: 1.15 }}>
+                Choose a new password
+              </h2>
+              <p style={{ fontSize: '13.5px', color: '#a1a1aa', margin: 0, lineHeight: 1.55 }}>
+                Enter your new password below to regain access to your 1ntegr workspace.
+              </p>
+            </div>
+
+            <form style={{ display: 'flex', flexDirection: 'column', gap: '14px' }} onSubmit={handleUpdatePassword}>
+              <div>
+                <label className="auth-label">New Password</label>
+                <div className="input-group">
+                  <span className="input-icon">
+                    <IconLock size={15} />
+                  </span>
+                  <input
+                    type="password"
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    placeholder="••••••••••••"
+                    className="auth-input"
+                    required
+                    minLength={6}
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="auth-label">Confirm New Password</label>
+                <div className="input-group">
+                  <span className="input-icon">
+                    <IconLock size={15} />
+                  </span>
+                  <input
+                    type="password"
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    placeholder="••••••••••••"
+                    className="auth-input"
+                    required
+                    minLength={6}
+                  />
+                </div>
+              </div>
+
+              {authError && (
+                <div style={{ fontFamily: mono, fontSize: '10.5px', color: '#fca5a5', background: 'rgba(127,29,29,0.22)', border: '1px solid rgba(248,113,113,0.35)', borderRadius: '6px', padding: '8px 10px' }}>
+                  // {authError}
+                </div>
+              )}
+
+              <button type="submit" disabled={submitting} className="auth-btn-primary" style={{ marginTop: '4px', opacity: submitting ? 0.7 : 1 }}>
+                {submitting ? 'Updating Password...' : 'Update Password'}
+                <IconArrowRight size={15} />
+              </button>
+            </form>
+          </div>
+        ) : authView === 'recovery-success' ? (
+          /* ================================================================
+             PASSWORD UPDATED SUCCESS SCREEN
+             ================================================================ */
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '7px' }}>
+              <span
+                style={{
+                  width: '6px',
+                  height: '6px',
+                  borderRadius: '50%',
+                  background: '#10b981',
+                  boxShadow: '0 0 8px rgba(16, 185, 129, 0.85)',
+                }}
+              />
+              <span style={{ fontFamily: mono, fontSize: '9.5px', fontWeight: '700', color: '#10b981', letterSpacing: '0.1em' }}>
+                ACCESS // CREDENTIALS UPDATED
+              </span>
+            </div>
+
+            <div
+              style={{
+                width: '48px',
+                height: '48px',
+                borderRadius: '11px',
+                background: 'rgba(2, 44, 22, 0.6)',
+                border: '1px solid rgba(16, 185, 129, 0.45)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <IconShieldCheck size={22} />
+            </div>
+
+            <div>
+              <h2 style={{ fontSize: '23px', fontWeight: '700', letterSpacing: '-0.035em', margin: '0 0 8px 0', color: '#ffffff', lineHeight: 1.15 }}>
+                Password updated
+              </h2>
+              <p style={{ fontSize: '13.5px', color: '#a1a1aa', margin: 0, lineHeight: 1.6 }}>
+                Your password has been reset securely. You can now continue directly into your 1ntegr workspace.
+              </p>
+            </div>
+
+            <button type="button" onClick={completeAuth} className="auth-btn-primary">
+              Enter 1ntegr Platform
+              <IconArrowRight size={15} />
+            </button>
+          </div>
         ) : (
+          /* ================================================================
+             STANDARD SIGN IN / SIGN UP VIEW
+             ================================================================ */
           <>
             {/* Monospace Eyebrow + Mode Toggle */}
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '22px' }}>
@@ -605,7 +1028,30 @@ export default function AuthPage({ initialMode = 'login', onNavigate, onAuthenti
               </div>
 
               <div>
-                <label className="auth-label">Password</label>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
+                  <label className="auth-label" style={{ marginBottom: 0 }}>Password</label>
+                  {isLogin && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAuthError('');
+                        setAuthView('forgot');
+                      }}
+                      style={{
+                        background: 'none',
+                        border: 'none',
+                        padding: 0,
+                        color: '#10b981',
+                        fontSize: '11px',
+                        fontWeight: '600',
+                        fontFamily: sans,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      Forgot password?
+                    </button>
+                  )}
+                </div>
                 <div className="input-group">
                   <span className="input-icon">
                     <IconLock size={15} />
