@@ -13,6 +13,18 @@ const getCurrentMonthKey = () => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
 };
 
+const detectDefaultCheckoutCurrency = () => {
+  try {
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
+    if (tz.toLowerCase() === 'africa/lagos') return 'NGN';
+    const lang = (navigator?.language || '').toUpperCase();
+    if (lang.endsWith('-NG')) return 'NGN';
+  } catch {
+    // default to USD globally
+  }
+  return 'USD';
+};
+
 export const getBillingState = () => {
   const currentMonth = getCurrentMonthKey();
   const fallback = {
@@ -99,6 +111,27 @@ export const syncBillingFromBackend = async () => {
   }
 };
 
+const recordVerifiedTransaction = (data, fallbackRef) => {
+  const cur = getBillingState();
+  const tx = {
+    id: data.reference || fallbackRef,
+    date: new Date().toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' }),
+    desc: `${String(data.plan || 'pro').toUpperCase()} Plan (${data.billing_cycle === 'yearly' ? 'Annual' : 'Monthly'})${data.coupon_code ? ` · Coupon ${data.coupon_code}` : ''}`,
+    amount: data.usd_amount != null ? `$${Number(data.usd_amount).toFixed(2)}` : 'Paid',
+    allowance: data.plan === 'premium' ? 'Unlimited corridor scans' : '60 corridor scans / month',
+    status: 'Paid',
+  };
+  const exists = cur.transactions.some((t) => t.id === tx.id);
+  return saveBillingState({
+    ...cur,
+    plan: data.plan || cur.plan,
+    billingCycle: data.billing_cycle || cur.billingCycle,
+    scanLimit: Number(data.scan_limit ?? cur.scanLimit),
+    scansUsed: Number(data.scans_used ?? cur.scansUsed),
+    transactions: exists ? cur.transactions : [tx, ...cur.transactions],
+  });
+};
+
 export const verifyPaystackReturn = async (reference) => {
   const token = await getAccessToken();
   if (!token || !reference) return null;
@@ -110,24 +143,25 @@ export const verifyPaystackReturn = async (reference) => {
     );
     if (!res.ok) return null;
     const data = await res.json();
-    const cur = getBillingState();
-    const tx = {
-      id: data.reference || reference,
-      date: new Date().toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' }),
-      desc: `${String(data.plan || 'pro').toUpperCase()} Plan (${data.billing_cycle === 'yearly' ? 'Annual' : 'Monthly'})${data.coupon_code ? ` · Coupon ${data.coupon_code}` : ''}`,
-      amount: data.usd_amount != null ? `$${Number(data.usd_amount).toFixed(2)}` : 'Paid',
-      allowance: data.plan === 'premium' ? 'Unlimited corridor scans' : '60 corridor scans / month',
-      status: 'Paid',
-    };
-    const exists = cur.transactions.some((t) => t.id === tx.id);
-    return saveBillingState({
-      ...cur,
-      plan: data.plan || cur.plan,
-      billingCycle: data.billing_cycle || cur.billingCycle,
-      scanLimit: Number(data.scan_limit ?? cur.scanLimit),
-      scansUsed: Number(data.scans_used ?? cur.scansUsed),
-      transactions: exists ? cur.transactions : [tx, ...cur.transactions],
+    return recordVerifiedTransaction(data, reference);
+  } catch {
+    return null;
+  }
+};
+
+export const verifyFlutterwaveReturn = async (transactionId, txRef = '') => {
+  const token = await getAccessToken();
+  if (!token || !transactionId) return null;
+
+  try {
+    const qs = new URLSearchParams({ transaction_id: String(transactionId) });
+    if (txRef) qs.set('tx_ref', String(txRef));
+    const res = await fetch(`${API_BASE}/api/v1/billing/flutterwave/verify?${qs.toString()}`, {
+      headers: { Authorization: `Bearer ${token}` },
     });
+    if (!res.ok) return null;
+    const data = await res.json();
+    return recordVerifiedTransaction(data, txRef || `flw_${transactionId}`);
   } catch {
     return null;
   }
@@ -160,13 +194,13 @@ const verifyCouponWithBackend = async (rawCode) => {
   }
 };
 
-const startPaystackCheckout = async ({ planId, billingCycle, couponCode }) => {
+const startUnifiedCheckout = async ({ planId, billingCycle, couponCode, currency }) => {
   const token = await getAccessToken();
   if (!token) {
     throw new Error('Sign in to your account before starting checkout.');
   }
 
-  const res = await fetch(`${API_BASE}/api/v1/billing/paystack/initialize`, {
+  const res = await fetch(`${API_BASE}/api/v1/billing/checkout/initialize`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -176,6 +210,7 @@ const startPaystackCheckout = async ({ planId, billingCycle, couponCode }) => {
       plan: planId,
       billing_cycle: billingCycle,
       coupon_code: couponCode || null,
+      currency: currency === 'NGN' ? 'NGN' : 'USD',
       callback_url: window.location.origin,
     }),
   });
@@ -387,6 +422,7 @@ const CouponBar = ({ appliedCoupon, onApply, onRemove }) => {
    ============================================================================ */
 export function PlanPaywallModal({ isOpen, reason = 'onboarding', onClose, onPlanUpdated }) {
   const [cycle, setCycle] = useState('monthly');
+  const [checkoutCurrency, setCheckoutCurrency] = useState(() => detectDefaultCheckoutCurrency());
   const [billing, setBilling] = useState(() => getBillingState());
   const [processingPlan, setProcessingPlan] = useState(null);
   const [checkoutError, setCheckoutError] = useState('');
@@ -430,10 +466,11 @@ export function PlanPaywallModal({ isOpen, reason = 'onboarding', onClose, onPla
 
     setProcessingPlan(planObj.id);
     try {
-      await startPaystackCheckout({
+      await startUnifiedCheckout({
         planId: planObj.id,
         billingCycle: cycle,
         couponCode: activeCoupon?.code || null,
+        currency: checkoutCurrency,
       });
     } catch (err) {
       setCheckoutError(err?.message || 'Could not start checkout.');
@@ -496,7 +533,30 @@ export function PlanPaywallModal({ isOpen, reason = 'onboarding', onClose, onPla
             </p>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+            <div style={{ display: 'inline-flex', background: '#000000', border: '1px solid rgba(255,255,255,0.12)', borderRadius: '6px', padding: '2px', gap: '2px' }}>
+              {['USD', 'NGN'].map((curr) => (
+                <button
+                  key={curr}
+                  type="button"
+                  onClick={() => setCheckoutCurrency(curr)}
+                  style={{
+                    border: 'none',
+                    borderRadius: '4px',
+                    padding: '4px 8px',
+                    fontFamily: mono,
+                    fontSize: '9px',
+                    fontWeight: '700',
+                    cursor: 'pointer',
+                    background: checkoutCurrency === curr ? '#10b981' : 'transparent',
+                    color: checkoutCurrency === curr ? '#000000' : '#71717a',
+                  }}
+                >
+                  {curr}
+                </button>
+              ))}
+            </div>
+
             <div style={{ display: 'inline-flex', background: '#000000', border: '1px solid rgba(255,255,255,0.12)', borderRadius: '6px', padding: '2px', gap: '2px' }}>
               {['monthly', 'yearly'].map((c) => (
                 <button
@@ -674,6 +734,7 @@ export function PlanPaywallModal({ isOpen, reason = 'onboarding', onClose, onPla
 export default function BillingPage({ onNavigateToApi, embedded = false }) {
   const [billing, setBilling] = useState(() => getBillingState());
   const [billingCycle, setBillingCycle] = useState(billing.billingCycle || 'monthly');
+  const [checkoutCurrency, setCheckoutCurrency] = useState(() => detectDefaultCheckoutCurrency());
   const [activatingPlan, setActivatingPlan] = useState(null);
   const [statusBanner, setStatusBanner] = useState('');
   const [errorBanner, setErrorBanner] = useState('');
@@ -723,10 +784,11 @@ export default function BillingPage({ onNavigateToApi, embedded = false }) {
 
     setActivatingPlan(planObj.id);
     try {
-      await startPaystackCheckout({
+      await startUnifiedCheckout({
         planId: planObj.id,
         billingCycle,
         couponCode: activeCoupon?.code || null,
+        currency: checkoutCurrency,
       });
     } catch (err) {
       setErrorBanner(err?.message || 'Unable to launch checkout.');
@@ -920,32 +982,57 @@ export default function BillingPage({ onNavigateToApi, embedded = false }) {
                 Workspace Subscription Tiers
               </h2>
               <p style={{ fontSize: '11.5px', color: '#71717a', margin: 0 }}>
-                Select a monthly or annual plan. Secure global checkout.
+                Select a monthly or annual plan. Checkout currency: <strong style={{ color: '#e4e4e7' }}>{checkoutCurrency}</strong>.
               </p>
             </div>
 
-            <div style={{ display: 'inline-flex', background: '#080808', border: '1px solid rgba(255,255,255,0.1)', borderRadius: '7px', padding: '2px', gap: '2px' }}>
-              {['monthly', 'yearly'].map((c) => (
-                <button
-                  key={c}
-                  type="button"
-                  onClick={() => setBillingCycle(c)}
-                  style={{
-                    border: 'none',
-                    borderRadius: '5px',
-                    padding: '5px 10px',
-                    fontFamily: mono,
-                    fontSize: '9.5px',
-                    fontWeight: '700',
-                    textTransform: 'uppercase',
-                    cursor: 'pointer',
-                    background: billingCycle === c ? '#ffffff' : 'transparent',
-                    color: billingCycle === c ? '#000000' : '#71717a',
-                  }}
-                >
-                  {c === 'yearly' ? 'Yearly · Save 20%' : 'Monthly'}
-                </button>
-              ))}
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+              <div style={{ display: 'inline-flex', background: '#080808', border: '1px solid rgba(255,255,255,0.1)', borderRadius: '7px', padding: '2px', gap: '2px' }}>
+                {['USD', 'NGN'].map((curr) => (
+                  <button
+                    key={curr}
+                    type="button"
+                    onClick={() => setCheckoutCurrency(curr)}
+                    style={{
+                      border: 'none',
+                      borderRadius: '5px',
+                      padding: '5px 9px',
+                      fontFamily: mono,
+                      fontSize: '9.5px',
+                      fontWeight: '700',
+                      cursor: 'pointer',
+                      background: checkoutCurrency === curr ? '#10b981' : 'transparent',
+                      color: checkoutCurrency === curr ? '#000000' : '#71717a',
+                    }}
+                  >
+                    {curr}
+                  </button>
+                ))}
+              </div>
+
+              <div style={{ display: 'inline-flex', background: '#080808', border: '1px solid rgba(255,255,255,0.1)', borderRadius: '7px', padding: '2px', gap: '2px' }}>
+                {['monthly', 'yearly'].map((c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    onClick={() => setBillingCycle(c)}
+                    style={{
+                      border: 'none',
+                      borderRadius: '5px',
+                      padding: '5px 10px',
+                      fontFamily: mono,
+                      fontSize: '9.5px',
+                      fontWeight: '700',
+                      textTransform: 'uppercase',
+                      cursor: 'pointer',
+                      background: billingCycle === c ? '#ffffff' : 'transparent',
+                      color: billingCycle === c ? '#000000' : '#71717a',
+                    }}
+                  >
+                    {c === 'yearly' ? 'Yearly · Save 20%' : 'Monthly'}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
 

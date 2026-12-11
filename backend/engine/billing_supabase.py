@@ -2,6 +2,8 @@ import os
 import hmac
 import time
 import json
+import uuid
+import base64
 import hashlib
 import logging
 import asyncio
@@ -28,6 +30,21 @@ _NGN_FX_CACHE: Tuple[float, float] = (0.0, 0.0)
 
 def _current_month_key() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m")
+
+
+def _get_flw_secret_key() -> str:
+    return (
+        os.getenv("FLW_SECRET_KEY", "").strip()
+        or os.getenv("FLUTTERWAVE_SECRET_KEY", "").strip()
+    )
+
+
+def _get_flw_secret_hash() -> str:
+    return (
+        os.getenv("FLW_SECRET_HASH", "").strip()
+        or os.getenv("FLW_WEBHOOK_SECRET_HASH", "").strip()
+        or os.getenv("FLUTTERWAVE_SECRET_HASH", "").strip()
+    )
 
 
 def get_supabase_admin():
@@ -78,7 +95,7 @@ async def verify_supabase_user(authorization: Optional[str], required: bool = Tr
         return {
             "id": str(user.id),
             "email": str(getattr(user, "email", "") or ""),
-            "workspace_name": str(meta.get("workspace_name") or ""),
+            "workspace_name": str(meta.get("workspace_name") or meta.get("full_name") or meta.get("name") or ""),
         }
     except HTTPException:
         raise
@@ -262,6 +279,33 @@ def _validate_coupon_sync(raw_code: str) -> Dict[str, Any]:
     }
 
 
+async def _compute_server_plan_pricing(
+    raw_plan: str,
+    raw_cycle: str,
+    raw_coupon: Optional[str],
+) -> Tuple[str, str, float, Optional[str]]:
+    """Server-authoritative plan pricing & coupon calculation shared by Paystack and Flutterwave."""
+    plan_id = (raw_plan or "").strip().lower()
+    if plan_id not in ("pro", "premium"):
+        raise HTTPException(status_code=400, detail="Select 'pro' or 'premium' to start checkout.")
+
+    cycle = "yearly" if (raw_cycle or "").strip().lower() == "yearly" else "monthly"
+    plan_cfg = PLAN_CATALOG[plan_id]
+    base_usd = (plan_cfg["yearly_monthly_usd"] * 12.0) if cycle == "yearly" else plan_cfg["monthly_usd"]
+
+    applied_coupon_code: Optional[str] = None
+    discount_pct = 0
+    if raw_coupon and raw_coupon.strip():
+        c_check = await asyncio.to_thread(_validate_coupon_sync, raw_coupon)
+        if not c_check.get("valid"):
+            raise HTTPException(status_code=400, detail=c_check.get("message", "Invalid coupon code."))
+        applied_coupon_code = c_check["code"]
+        discount_pct = int(c_check["discount_pct"])
+
+    final_usd = round(base_usd * (1.0 - discount_pct / 100.0), 2)
+    return plan_id, cycle, final_usd, applied_coupon_code
+
+
 def _fulfill_paystack_charge_sync(
     user_id: str,
     email: str,
@@ -271,6 +315,7 @@ def _fulfill_paystack_charge_sync(
     customer_code: Optional[str] = None,
     subscription_code: Optional[str] = None,
 ) -> Dict[str, Any]:
+    """Shared Supabase plan fulfillment helper used by both Paystack and Flutterwave."""
     sb = get_supabase_admin()
     if sb is None:
         raise RuntimeError("Supabase client unavailable")
@@ -302,6 +347,186 @@ def _fulfill_paystack_charge_sync(
     return _ensure_and_reset_profile_sync(user_id, email)
 
 
+async def _init_paystack_session(
+    user: Dict[str, str],
+    plan_id: str,
+    cycle: str,
+    final_usd: float,
+    applied_coupon_code: Optional[str],
+    callback_origin: Optional[str],
+    force_currency: Optional[str] = None,
+) -> Dict[str, Any]:
+    paystack_secret = os.getenv("PAYSTACK_SECRET_KEY", "").strip()
+    if not paystack_secret:
+        raise HTTPException(status_code=503, detail="PAYSTACK_SECRET_KEY is not configured on the backend.")
+
+    paystack_currency = (force_currency or os.getenv("PAYSTACK_CURRENCY", "NGN")).strip().upper()
+    if paystack_currency == "USD":
+        charge_amount = final_usd
+        fx_used = 1.0
+    else:
+        paystack_currency = "NGN"
+        fx_used = await _get_live_usd_ngn_rate()
+        charge_amount = round(final_usd * fx_used, 2)
+
+    amount_subunit = max(100, int(round(charge_amount * 100)))
+    frontend_origin = (callback_origin or os.getenv("FRONTEND_APP_URL", "http://localhost:5173")).rstrip("/")
+    callback_url = f"{frontend_origin}/?paystack_callback=1"
+
+    body = {
+        "email": user["email"],
+        "amount": amount_subunit,
+        "currency": paystack_currency,
+        "callback_url": callback_url,
+        "metadata": {
+            "user_id": user["id"],
+            "plan": plan_id,
+            "billing_cycle": cycle,
+            "coupon_code": applied_coupon_code or "",
+            "usd_amount": final_usd,
+            "fx_rate": fx_used,
+        },
+    }
+
+    async with httpx.AsyncClient(timeout=12.0) as client:
+        r = await client.post(
+            "https://api.paystack.co/transaction/initialize",
+            headers={
+                "Authorization": f"Bearer {paystack_secret}",
+                "Content-Type": "application/json",
+            },
+            json=body,
+        )
+        data = r.json() if r.content else {}
+        if r.status_code != 200 or not data.get("status"):
+            err_msg = data.get("message") or f"Paystack initialize failed (HTTP {r.status_code})"
+            logger.error(f"Paystack init error: {err_msg}")
+            raise HTTPException(status_code=502, detail=err_msg)
+
+        tx_data = data.get("data") or {}
+        return {
+            "gateway": "paystack",
+            "authorization_url": tx_data.get("authorization_url"),
+            "access_code": tx_data.get("access_code"),
+            "reference": tx_data.get("reference"),
+            "currency": paystack_currency,
+            "amount_display": charge_amount,
+            "usd_amount": final_usd,
+        }
+
+
+async def _init_flutterwave_session(
+    user: Dict[str, str],
+    plan_id: str,
+    cycle: str,
+    final_usd: float,
+    applied_coupon_code: Optional[str],
+    callback_origin: Optional[str],
+) -> Dict[str, Any]:
+    flw_secret = _get_flw_secret_key()
+    if not flw_secret:
+        raise HTTPException(status_code=503, detail="FLW_SECRET_KEY is not configured on the backend.")
+
+    frontend_origin = (callback_origin or os.getenv("FRONTEND_APP_URL", "http://localhost:5173")).rstrip("/")
+    redirect_url = f"{frontend_origin}/?flw_callback=1"
+    tx_ref = f"1ntegr_flw_{plan_id}_{cycle}_{uuid.uuid4().hex[:12]}"
+
+    body = {
+        "tx_ref": tx_ref,
+        "amount": final_usd,
+        "currency": "USD",
+        "redirect_url": redirect_url,
+        "payment_options": "card,applepay,googlepay",
+        "customer": {
+            "email": user["email"],
+            "name": user.get("workspace_name") or user["email"],
+        },
+        "meta": {
+            "user_id": user["id"],
+            "plan": plan_id,
+            "billing_cycle": cycle,
+            "coupon_code": applied_coupon_code or "",
+            "usd_amount": final_usd,
+        },
+        "customizations": {
+            "title": "1ntegr",
+            "description": f"1ntegr {plan_id.upper()} Plan ({'Annual' if cycle == 'yearly' else 'Monthly'})",
+            "logo": f"{frontend_origin}/favicon-192x192.png",
+        },
+    }
+
+    async with httpx.AsyncClient(timeout=14.0) as client:
+        r = await client.post(
+            "https://api.flutterwave.com/v3/payments",
+            headers={
+                "Authorization": f"Bearer {flw_secret}",
+                "Content-Type": "application/json",
+            },
+            json=body,
+        )
+        data = r.json() if r.content else {}
+        link = (data.get("data") or {}).get("link")
+        if r.status_code != 200 or data.get("status") != "success" or not link:
+            err_msg = data.get("message") or f"Flutterwave initialize failed (HTTP {r.status_code})"
+            logger.error(f"Flutterwave init error: {err_msg}")
+            raise HTTPException(status_code=502, detail=err_msg)
+
+        return {
+            "gateway": "flutterwave",
+            "authorization_url": link,
+            "reference": tx_ref,
+            "currency": "USD",
+            "amount_display": final_usd,
+            "usd_amount": final_usd,
+        }
+
+
+async def _fetch_flutterwave_transaction(transaction_id: str) -> Dict[str, Any]:
+    flw_secret = _get_flw_secret_key()
+    if not flw_secret:
+        raise HTTPException(status_code=503, detail="FLW_SECRET_KEY missing.")
+
+    clean_id = str(transaction_id or "").strip()
+    if not clean_id:
+        raise HTTPException(status_code=400, detail="Missing Flutterwave transaction_id.")
+
+    async with httpx.AsyncClient(timeout=14.0) as client:
+        r = await client.get(
+            f"https://api.flutterwave.com/v3/transactions/{clean_id}/verify",
+            headers={"Authorization": f"Bearer {flw_secret}"},
+        )
+        data = r.json() if r.content else {}
+        if r.status_code != 200 or data.get("status") != "success":
+            raise HTTPException(
+                status_code=400,
+                detail=data.get("message") or "Unable to verify Flutterwave payment.",
+            )
+        return data.get("data") or {}
+
+
+def _extract_flw_meta(tx: Dict[str, Any]) -> Tuple[str, str, str, Optional[str], Optional[float]]:
+    meta = tx.get("meta") if isinstance(tx.get("meta"), dict) else {}
+    tx_ref = str(tx.get("tx_ref") or "")
+    ref_parts = tx_ref.split("_")
+    fallback_plan = ref_parts[2] if len(ref_parts) >= 4 and ref_parts[2] in ("pro", "premium") else "pro"
+    fallback_cycle = ref_parts[3] if len(ref_parts) >= 4 and ref_parts[3] in ("monthly", "yearly") else "monthly"
+
+    uid = str(meta.get("user_id") or "").strip()
+    plan = str(meta.get("plan") or fallback_plan).strip().lower()
+    if plan not in ("pro", "premium"):
+        plan = "pro"
+    cycle = str(meta.get("billing_cycle") or fallback_cycle).strip().lower()
+    if cycle not in ("monthly", "yearly"):
+        cycle = "monthly"
+    coupon_code = str(meta.get("coupon_code") or "").strip() or None
+    usd_amt = meta.get("usd_amount")
+    try:
+        usd_val = float(usd_amt) if usd_amt is not None else float(tx.get("amount") or 0.0)
+    except (TypeError, ValueError):
+        usd_val = float(tx.get("amount") or 0.0)
+    return uid, plan, cycle, coupon_code, usd_val
+
+
 # ============================================================================
 # PYDANTIC REQUEST SCHEMAS
 # ============================================================================
@@ -313,6 +538,14 @@ class PaystackInitRequest(BaseModel):
     plan: str = Field(..., description="'pro' or 'premium'")
     billing_cycle: str = Field(default="monthly", description="'monthly' or 'yearly'")
     coupon_code: Optional[str] = None
+    callback_url: Optional[str] = None
+
+
+class CheckoutInitRequest(BaseModel):
+    plan: str = Field(..., description="'pro' or 'premium'")
+    billing_cycle: str = Field(default="monthly", description="'monthly' or 'yearly'")
+    coupon_code: Optional[str] = None
+    currency: str = Field(default="USD", description="'NGN' (Paystack) or 'USD' (Flutterwave)")
     callback_url: Optional[str] = None
 
 
@@ -373,6 +606,10 @@ async def get_billing_profile(authorization: Optional[str] = Header(default=None
         "scan_limit": int(profile["scan_limit"]),
         "month_key": profile.get("quota_month_key", _current_month_key()),
         "api_access": api_access,
+        "gateways": {
+            "paystack_ngn": bool(os.getenv("PAYSTACK_SECRET_KEY", "").strip()),
+            "flutterwave_usd": bool(_get_flw_secret_key()),
+        },
     }
 
 
@@ -382,6 +619,54 @@ async def validate_coupon(payload: CouponValidateRequest):
     return await asyncio.to_thread(_validate_coupon_sync, payload.code)
 
 
+@billing_router.post("/checkout/initialize")
+async def initialize_unified_checkout(
+    payload: CheckoutInitRequest,
+    authorization: Optional[str] = Header(default=None),
+):
+    """
+    Unified Dual-Gateway Checkout Router:
+    - currency='NGN' -> Paystack (Nigeria NGN checkout)
+    - currency='USD' -> Flutterwave (Global USD checkout), falling back to Paystack if FLW_SECRET_KEY is unset.
+    """
+    user = await verify_supabase_user(authorization, required=True)
+    plan_id, cycle, final_usd, applied_coupon_code = await _compute_server_plan_pricing(
+        payload.plan, payload.billing_cycle, payload.coupon_code
+    )
+
+    requested_curr = (payload.currency or "USD").strip().upper()
+    if requested_curr == "NGN":
+        return await _init_paystack_session(
+            user=user,
+            plan_id=plan_id,
+            cycle=cycle,
+            final_usd=final_usd,
+            applied_coupon_code=applied_coupon_code,
+            callback_origin=payload.callback_url,
+            force_currency="NGN",
+        )
+
+    if _get_flw_secret_key():
+        return await _init_flutterwave_session(
+            user=user,
+            plan_id=plan_id,
+            cycle=cycle,
+            final_usd=final_usd,
+            applied_coupon_code=applied_coupon_code,
+            callback_origin=payload.callback_url,
+        )
+
+    logger.warning("FLW_SECRET_KEY not set — falling back USD checkout to Paystack.")
+    return await _init_paystack_session(
+        user=user,
+        plan_id=plan_id,
+        cycle=cycle,
+        final_usd=final_usd,
+        applied_coupon_code=applied_coupon_code,
+        callback_origin=payload.callback_url,
+    )
+
+
 @billing_router.post("/paystack/initialize")
 async def initialize_paystack_checkout(
     payload: PaystackInitRequest,
@@ -389,80 +674,17 @@ async def initialize_paystack_checkout(
 ):
     """Creates a server-priced Paystack checkout session with validated 30% coupon discount."""
     user = await verify_supabase_user(authorization, required=True)
-    paystack_secret = os.getenv("PAYSTACK_SECRET_KEY", "").strip()
-    if not paystack_secret:
-        raise HTTPException(status_code=503, detail="PAYSTACK_SECRET_KEY is not configured on the backend.")
-
-    plan_id = payload.plan.strip().lower()
-    if plan_id not in ("pro", "premium"):
-        raise HTTPException(status_code=400, detail="Select 'pro' or 'premium' to start Paystack checkout.")
-
-    cycle = "yearly" if payload.billing_cycle.strip().lower() == "yearly" else "monthly"
-    plan_cfg = PLAN_CATALOG[plan_id]
-    base_usd = (plan_cfg["yearly_monthly_usd"] * 12.0) if cycle == "yearly" else plan_cfg["monthly_usd"]
-
-    applied_coupon_code: Optional[str] = None
-    discount_pct = 0
-    if payload.coupon_code and payload.coupon_code.strip():
-        c_check = await asyncio.to_thread(_validate_coupon_sync, payload.coupon_code)
-        if not c_check.get("valid"):
-            raise HTTPException(status_code=400, detail=c_check.get("message", "Invalid coupon code."))
-        applied_coupon_code = c_check["code"]
-        discount_pct = int(c_check["discount_pct"])
-
-    final_usd = round(base_usd * (1.0 - discount_pct / 100.0), 2)
-    paystack_currency = os.getenv("PAYSTACK_CURRENCY", "NGN").strip().upper()
-    if paystack_currency == "USD":
-        charge_amount = final_usd
-        fx_used = 1.0
-    else:
-        paystack_currency = "NGN"
-        fx_used = await _get_live_usd_ngn_rate()
-        charge_amount = round(final_usd * fx_used, 2)
-
-    amount_subunit = max(100, int(round(charge_amount * 100)))
-    frontend_origin = (payload.callback_url or os.getenv("FRONTEND_APP_URL", "http://localhost:5173")).rstrip("/")
-    callback_url = f"{frontend_origin}/?paystack_callback=1"
-
-    body = {
-        "email": user["email"],
-        "amount": amount_subunit,
-        "currency": paystack_currency,
-        "callback_url": callback_url,
-        "metadata": {
-            "user_id": user["id"],
-            "plan": plan_id,
-            "billing_cycle": cycle,
-            "coupon_code": applied_coupon_code or "",
-            "usd_amount": final_usd,
-            "fx_rate": fx_used,
-        },
-    }
-
-    async with httpx.AsyncClient(timeout=12.0) as client:
-        r = await client.post(
-            "https://api.paystack.co/transaction/initialize",
-            headers={
-                "Authorization": f"Bearer {paystack_secret}",
-                "Content-Type": "application/json",
-            },
-            json=body,
-        )
-        data = r.json() if r.content else {}
-        if r.status_code != 200 or not data.get("status"):
-            err_msg = data.get("message") or f"Paystack initialize failed (HTTP {r.status_code})"
-            logger.error(f"Paystack init error: {err_msg}")
-            raise HTTPException(status_code=502, detail=err_msg)
-
-        tx_data = data.get("data") or {}
-        return {
-            "authorization_url": tx_data.get("authorization_url"),
-            "access_code": tx_data.get("access_code"),
-            "reference": tx_data.get("reference"),
-            "currency": paystack_currency,
-            "amount_display": charge_amount,
-            "usd_amount": final_usd,
-        }
+    plan_id, cycle, final_usd, applied_coupon_code = await _compute_server_plan_pricing(
+        payload.plan, payload.billing_cycle, payload.coupon_code
+    )
+    return await _init_paystack_session(
+        user=user,
+        plan_id=plan_id,
+        cycle=cycle,
+        final_usd=final_usd,
+        applied_coupon_code=applied_coupon_code,
+        callback_origin=payload.callback_url,
+    )
 
 
 @billing_router.get("/paystack/verify")
@@ -510,6 +732,7 @@ async def verify_paystack_transaction(
         )
         return {
             "verified": True,
+            "gateway": "paystack",
             "reference": reference.strip(),
             "plan": profile["plan"],
             "scan_limit": profile["scan_limit"],
@@ -570,6 +793,135 @@ async def handle_paystack_webhook(request: Request):
                 }).eq("paystack_customer_code", customer_code).execute()
             await asyncio.to_thread(_downgrade)
             logger.info(f"🔻 Paystack webhook downgraded customer {customer_code} to free")
+
+    return {"received": True}
+
+
+@billing_router.post("/flutterwave/initialize")
+async def initialize_flutterwave_checkout(
+    payload: PaystackInitRequest,
+    authorization: Optional[str] = Header(default=None),
+):
+    """Creates a server-priced Flutterwave USD checkout session with validated coupon discount."""
+    user = await verify_supabase_user(authorization, required=True)
+    plan_id, cycle, final_usd, applied_coupon_code = await _compute_server_plan_pricing(
+        payload.plan, payload.billing_cycle, payload.coupon_code
+    )
+    return await _init_flutterwave_session(
+        user=user,
+        plan_id=plan_id,
+        cycle=cycle,
+        final_usd=final_usd,
+        applied_coupon_code=applied_coupon_code,
+        callback_origin=payload.callback_url,
+    )
+
+
+@billing_router.get("/flutterwave/verify")
+async def verify_flutterwave_transaction(
+    transaction_id: str,
+    tx_ref: Optional[str] = None,
+    authorization: Optional[str] = Header(default=None),
+):
+    """Verifies a Flutterwave USD transaction after redirect and upgrades the user immediately."""
+    user = await verify_supabase_user(authorization, required=True)
+    tx = await _fetch_flutterwave_transaction(transaction_id)
+
+    status = str(tx.get("status") or "").strip().lower()
+    if status != "successful":
+        raise HTTPException(status_code=400, detail=f"Flutterwave payment status is '{status}', not successful.")
+
+    verified_ref = str(tx.get("tx_ref") or "").strip()
+    if tx_ref and verified_ref and verified_ref != tx_ref.strip():
+        raise HTTPException(status_code=400, detail="Transaction reference mismatch.")
+
+    meta_uid, plan, cycle, coupon_code, usd_amount = _extract_flw_meta(tx)
+    if meta_uid and meta_uid != user["id"]:
+        raise HTTPException(status_code=403, detail="Transaction does not belong to the signed-in account.")
+
+    charged_currency = str(tx.get("currency") or "").strip().upper()
+    charged_amount = float(tx.get("amount") or 0.0)
+    if charged_currency == "USD" and usd_amount and charged_amount + 0.05 < float(usd_amount):
+        raise HTTPException(status_code=400, detail="Charged amount is less than expected plan price.")
+
+    ref_to_record = verified_ref or f"flw_{transaction_id.strip()}"
+    profile = await asyncio.to_thread(
+        _fulfill_paystack_charge_sync,
+        user["id"],
+        user["email"],
+        plan,
+        ref_to_record,
+        coupon_code,
+        None,
+        None,
+    )
+    return {
+        "verified": True,
+        "gateway": "flutterwave",
+        "reference": ref_to_record,
+        "plan": profile["plan"],
+        "scan_limit": profile["scan_limit"],
+        "scans_used": int(profile.get("scans_used_month", 0) or 0),
+        "usd_amount": usd_amount,
+        "billing_cycle": cycle,
+        "coupon_code": coupon_code,
+    }
+
+
+@billing_router.post("/flutterwave/webhook")
+async def handle_flutterwave_webhook(request: Request):
+    """
+    Receives Flutterwave webhooks (supports both v3 `verif-hash` and v4 `flutterwave-signature`),
+    re-queries the Flutterwave Verify API, and activates the user's plan in Supabase.
+    """
+    secret_hash = _get_flw_secret_hash()
+    if not secret_hash:
+        raise HTTPException(status_code=503, detail="FLW_SECRET_HASH missing.")
+
+    raw_body = await request.body()
+    verif_hash = request.headers.get("verif-hash", "").strip()
+    v4_sig = request.headers.get("flutterwave-signature", "").strip()
+
+    is_valid = False
+    if verif_hash and hmac.compare_digest(verif_hash, secret_hash):
+        is_valid = True
+    elif v4_sig:
+        expected_v4 = base64.b64encode(
+            hmac.new(secret_hash.encode("utf-8"), raw_body, hashlib.sha256).digest()
+        ).decode("utf-8")
+        if hmac.compare_digest(v4_sig, expected_v4):
+            is_valid = True
+
+    if not is_valid:
+        raise HTTPException(status_code=401, detail="Invalid Flutterwave webhook signature.")
+
+    event_payload = json.loads(raw_body.decode("utf-8") or "{}")
+    event_type = str(event_payload.get("event") or event_payload.get("type") or "").strip().lower()
+    data_obj = event_payload.get("data") or {}
+
+    if event_type in ("charge.completed", "charge.succeeded"):
+        tx_id = data_obj.get("id")
+        if tx_id is not None:
+            try:
+                verified_tx = await _fetch_flutterwave_transaction(str(tx_id))
+                if str(verified_tx.get("status") or "").strip().lower() == "successful":
+                    uid, plan, _cycle, coupon_code, _usd = _extract_flw_meta(verified_tx)
+                    email = str((verified_tx.get("customer") or {}).get("email") or "").strip()
+                    ref = str(verified_tx.get("tx_ref") or f"flw_{tx_id}").strip()
+                    if uid and ref:
+                        await asyncio.to_thread(
+                            _fulfill_paystack_charge_sync,
+                            uid,
+                            email,
+                            plan,
+                            ref,
+                            coupon_code,
+                            None,
+                            None,
+                        )
+                        logger.info(f"✅ Flutterwave webhook activated '{plan}' for user {uid} (ref={ref})")
+            except Exception as e:
+                logger.error(f"Flutterwave webhook verification error (tx_id={tx_id}): {e}")
 
     return {"received": True}
 
