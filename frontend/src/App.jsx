@@ -20,7 +20,7 @@ const cleanAuthOrBareHash = () => {
 };
 
 export default function App() {
-  // 'landing' | 'login' | 'signup' | 'recovery' | 'platform'
+  // 'landing' | 'login' | 'signup' | 'recovery' | 'mfa' | 'platform'
   const [currentPage, setCurrentPage] = useState('landing');
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [authLoading, setAuthLoading] = useState(Boolean(supabase));
@@ -45,7 +45,7 @@ export default function App() {
     return () => window.removeEventListener('hashchange', onHashChange);
   }, []);
 
-  // Subscribe to live Supabase Auth session + handle OAuth, Password Recovery & Paystack redirects
+  // Subscribe to live Supabase Auth session + handle OAuth, 2FA (AAL2), Password Recovery & Paystack redirects
   useEffect(() => {
     if (!supabase) {
       setAuthLoading(false);
@@ -56,45 +56,69 @@ export default function App() {
     const handleSession = async (session, event = '') => {
       if (!mounted) return;
       const loggedIn = Boolean(session?.user);
-      setIsAuthenticated(loggedIn);
-      setAuthLoading(false);
+
+      if (!loggedIn) {
+        setIsAuthenticated(false);
+        setAuthLoading(false);
+        return;
+      }
 
       const isRecoveryEvent = event === 'PASSWORD_RECOVERY' || recoveryActiveRef.current;
-      if (isRecoveryEvent && loggedIn) {
+      if (isRecoveryEvent) {
         recoveryActiveRef.current = true;
+        setIsAuthenticated(true);
+        setAuthLoading(false);
         setShowAuthModal(false);
         window.history.replaceState({}, document.title, window.location.pathname);
         setCurrentPage('recovery');
         return;
       }
 
-      if (loggedIn) {
-        setShowAuthModal(false);
-        try {
-          sessionStorage.removeItem('sigma_auth_gate');
-        } catch {
-          // ignore storage restrictions
+      // Enforce 2FA challenge if the user has a verified TOTP factor (covers email/password, OAuth & reloads)
+      if (supabase.auth.mfa?.getAuthenticatorAssuranceLevel) {
+        const { data: aalData } = await supabase.auth.mfa
+          .getAuthenticatorAssuranceLevel()
+          .catch(() => ({ data: null }));
+        if (!mounted) return;
+        if (aalData?.nextLevel === 'aal2' && aalData?.currentLevel !== 'aal2') {
+          setIsAuthenticated(false);
+          setAuthLoading(false);
+          setShowAuthModal(false);
+          cleanAuthOrBareHash();
+          setCurrentPage('mfa');
+          return;
         }
+      }
 
-        const params = new URLSearchParams(window.location.search);
-        const ref = params.get('reference') || params.get('trxref');
-        const hasOAuthCode =
-          params.has('code') ||
-          window.location.hash.includes('access_token') ||
-          window.location.href.endsWith('#');
+      setIsAuthenticated(true);
+      setAuthLoading(false);
+      setShowAuthModal(false);
+      try {
+        sessionStorage.removeItem('sigma_auth_gate');
+      } catch {
+        // ignore storage restrictions
+      }
 
-        if (ref) {
-          await verifyPaystackReturn(ref);
+      const params = new URLSearchParams(window.location.search);
+      const ref = params.get('reference') || params.get('trxref');
+      const hasOAuthCode =
+        params.has('code') ||
+        window.location.hash.includes('access_token') ||
+        window.location.href.endsWith('#');
+
+      if (ref) {
+        await verifyPaystackReturn(ref);
+        window.history.replaceState({}, document.title, window.location.pathname);
+        setCurrentPage('platform');
+      } else {
+        if (hasOAuthCode) {
           window.history.replaceState({}, document.title, window.location.pathname);
-          setCurrentPage('platform');
-        } else {
-          if (hasOAuthCode) {
-            window.history.replaceState({}, document.title, window.location.pathname);
-          }
-          // Keep signed-in users inside the platform across refreshes and OAuth returns
-          setCurrentPage((prev) => (prev === 'landing' || prev === 'login' || prev === 'signup' ? 'platform' : prev));
-          await syncBillingFromBackend();
         }
+        // Keep signed-in users inside the platform across refreshes, OAuth returns & 2FA completion
+        setCurrentPage((prev) =>
+          prev === 'landing' || prev === 'login' || prev === 'signup' || prev === 'mfa' ? 'platform' : prev
+        );
+        await syncBillingFromBackend();
       }
     };
 
@@ -135,7 +159,7 @@ export default function App() {
       setShowAuthModal(false);
     }
     if (page === 'login' || page === 'signup') {
-      if (supabase && isAuthenticated) {
+      if (supabase) {
         await supabase.auth.signOut().catch(() => {});
       }
       setIsAuthenticated(false);
@@ -162,8 +186,8 @@ export default function App() {
       {/* 1. The Operated Website */}
       {currentPage === 'landing' && <Website onNavigate={handleNavigate} />}
 
-      {/* 2. The Auth & Password Recovery Flow */}
-      {(currentPage === 'login' || currentPage === 'signup' || currentPage === 'recovery') && (
+      {/* 2. The Auth, 2FA Verification & Password Recovery Flow */}
+      {(currentPage === 'login' || currentPage === 'signup' || currentPage === 'recovery' || currentPage === 'mfa') && (
         <AuthPage
           initialMode={currentPage}
           onNavigate={handleNavigate}

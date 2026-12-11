@@ -93,15 +93,32 @@ const AuthMatrixGrid = () => (
   </div>
 );
 
+const findVerifiedTotpFactorId = async () => {
+  if (!supabase?.auth?.mfa?.listFactors) return null;
+  const { data, error } = await supabase.auth.mfa.listFactors();
+  if (error) throw error;
+  const totpFactors = Array.isArray(data?.totp)
+    ? data.totp
+    : Array.isArray(data?.all)
+    ? data.all.filter((f) => f.factor_type === 'totp')
+    : [];
+  const verified = totpFactors.find((f) => f.status === 'verified');
+  return verified?.id || null;
+};
+
 export default function AuthPage({ initialMode = 'login', onNavigate, onAuthenticated, isModal = false }) {
-  // 'auth' | 'signup-success' | 'forgot' | 'forgot-sent' | 'recovery' | 'recovery-success'
-  const [authView, setAuthView] = useState(initialMode === 'recovery' ? 'recovery' : 'auth');
+  // 'auth' | 'signup-success' | 'forgot' | 'forgot-sent' | 'recovery' | 'recovery-success' | 'mfa'
+  const [authView, setAuthView] = useState(
+    initialMode === 'recovery' ? 'recovery' : initialMode === 'mfa' ? 'mfa' : 'auth'
+  );
   const [isLogin, setIsLogin] = useState(initialMode === 'login');
   const [workspaceName, setWorkspaceName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [mfaFactorId, setMfaFactorId] = useState('');
+  const [mfaCode, setMfaCode] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [authError, setAuthError] = useState('');
   const [registeredEmail, setRegisteredEmail] = useState('');
@@ -111,6 +128,8 @@ export default function AuthPage({ initialMode = 'login', onNavigate, onAuthenti
   useEffect(() => {
     if (initialMode === 'recovery') {
       setAuthView('recovery');
+    } else if (initialMode === 'mfa') {
+      setAuthView('mfa');
     } else {
       setAuthView('auth');
       setIsLogin(initialMode === 'login');
@@ -118,6 +137,20 @@ export default function AuthPage({ initialMode = 'login', onNavigate, onAuthenti
     setAuthError('');
     setResendStatus('');
   }, [initialMode]);
+
+  // Load verified TOTP factor whenever entering the 2FA verification step (handles OAuth & reloads)
+  useEffect(() => {
+    if (authView !== 'mfa' || !supabase) return;
+    let active = true;
+    findVerifiedTotpFactorId()
+      .then((id) => {
+        if (active && id) setMfaFactorId(id);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [authView]);
 
   const completeAuth = () => {
     if (onAuthenticated) {
@@ -165,6 +198,22 @@ export default function AuthPage({ initialMode = 'login', onNavigate, onAuthenti
           password,
         });
         if (error) throw error;
+
+        // Check if account requires 2FA verification (AAL2) before entering the platform
+        if (supabase.auth.mfa?.getAuthenticatorAssuranceLevel) {
+          const { data: aalData } = await supabase.auth.mfa
+            .getAuthenticatorAssuranceLevel()
+            .catch(() => ({ data: null }));
+          if (aalData?.nextLevel === 'aal2' && aalData?.currentLevel !== 'aal2') {
+            const factorId = await findVerifiedTotpFactorId().catch(() => null);
+            if (factorId) setMfaFactorId(factorId);
+            setPassword('');
+            setMfaCode('');
+            setAuthView('mfa');
+            return;
+          }
+        }
+
         completeAuth();
       } else {
         const cleanEmail = email.trim();
@@ -195,6 +244,62 @@ export default function AuthPage({ initialMode = 'login', onNavigate, onAuthenti
       setAuthError(err?.message || 'Authentication failed.');
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleVerifyMfa = async (e) => {
+    e.preventDefault();
+    setAuthError('');
+    if (!supabase?.auth?.mfa) {
+      setAuthError('Authentication service is not configured.');
+      return;
+    }
+    const cleanCode = mfaCode.replace(/\D/g, '').trim();
+    if (cleanCode.length !== 6) {
+      setAuthError('Enter the 6-digit code from your authenticator app.');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const factorId = mfaFactorId || (await findVerifiedTotpFactorId());
+      if (!factorId) {
+        throw new Error('No verified 2FA authenticator found for this account. Sign in again.');
+      }
+
+      const { data: challengeData, error: challengeErr } = await supabase.auth.mfa.challenge({
+        factorId,
+      });
+      if (challengeErr) throw challengeErr;
+
+      const { error: verifyErr } = await supabase.auth.mfa.verify({
+        factorId,
+        challengeId: challengeData.id,
+        code: cleanCode,
+      });
+      if (verifyErr) throw verifyErr;
+
+      setMfaCode('');
+      completeAuth();
+    } catch (err) {
+      setAuthError(err?.message || 'Invalid verification code. Check your authenticator app and try again.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleCancelMfa = async () => {
+    setAuthError('');
+    setMfaCode('');
+    setMfaFactorId('');
+    if (supabase) {
+      await supabase.auth.signOut().catch(() => {});
+    }
+    if (onNavigate) {
+      onNavigate('login');
+    } else {
+      setAuthView('auth');
+      setIsLogin(true);
     }
   };
 
@@ -387,7 +492,109 @@ export default function AuthPage({ initialMode = 'login', onNavigate, onAuthenti
       >
         <CornerReticles color="rgba(16, 185, 129, 0.55)" size={9} />
 
-        {authView === 'signup-success' ? (
+        {authView === 'mfa' ? (
+          /* ================================================================
+             TWO-FACTOR AUTHENTICATION (TOTP) VERIFICATION STEP
+             ================================================================ */
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '7px' }}>
+              <span
+                style={{
+                  width: '6px',
+                  height: '6px',
+                  borderRadius: '50%',
+                  background: '#10b981',
+                  boxShadow: '0 0 8px rgba(16, 185, 129, 0.85)',
+                }}
+              />
+              <span style={{ fontFamily: mono, fontSize: '9.5px', fontWeight: '700', color: '#10b981', letterSpacing: '0.1em' }}>
+                ACCESS // 2FA VERIFICATION
+              </span>
+            </div>
+
+            <div
+              style={{
+                width: '48px',
+                height: '48px',
+                borderRadius: '11px',
+                background: 'rgba(2, 44, 22, 0.6)',
+                border: '1px solid rgba(16, 185, 129, 0.45)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <IconShieldCheck size={22} />
+            </div>
+
+            <div>
+              <h2 style={{ fontSize: '23px', fontWeight: '700', letterSpacing: '-0.035em', margin: '0 0 6px 0', color: '#ffffff', lineHeight: 1.15 }}>
+                Two-factor verification
+              </h2>
+              <p style={{ fontSize: '13.5px', color: '#a1a1aa', margin: 0, lineHeight: 1.55 }}>
+                Enter the 6-digit code from your authenticator app to unlock your 1ntegr workspace.
+              </p>
+            </div>
+
+            <form style={{ display: 'flex', flexDirection: 'column', gap: '14px' }} onSubmit={handleVerifyMfa}>
+              <div>
+                <label className="auth-label">6-Digit Authenticator Code</label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  autoFocus
+                  maxLength={6}
+                  value={mfaCode}
+                  onChange={(e) => {
+                    setMfaCode(e.target.value.replace(/\D/g, '').slice(0, 6));
+                    if (authError) setAuthError('');
+                  }}
+                  placeholder="000000"
+                  className="auth-input auth-otp-input"
+                  required
+                />
+              </div>
+
+              {authError && (
+                <div style={{ fontFamily: mono, fontSize: '10.5px', color: '#fca5a5', background: 'rgba(127,29,29,0.22)', border: '1px solid rgba(248,113,113,0.35)', borderRadius: '6px', padding: '8px 10px' }}>
+                  // {authError}
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={submitting || mfaCode.length !== 6}
+                className="auth-btn-primary"
+                style={{ marginTop: '4px', opacity: submitting || mfaCode.length !== 6 ? 0.65 : 1 }}
+              >
+                {submitting ? 'Verifying Code...' : 'Verify & Enter Platform'}
+                <IconArrowRight size={15} />
+              </button>
+            </form>
+
+            <div style={{ textAlign: 'center', paddingTop: '12px', borderTop: '1px solid rgba(255,255,255,0.06)', fontSize: '12px', color: '#a1a1aa' }}>
+              <button
+                type="button"
+                onClick={handleCancelMfa}
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  padding: 0,
+                  color: '#a1a1aa',
+                  fontWeight: '500',
+                  fontFamily: sans,
+                  fontSize: '12px',
+                  cursor: 'pointer',
+                  textDecoration: 'underline',
+                  textUnderlineOffset: '3px',
+                }}
+              >
+                Sign out &amp; use another account
+              </button>
+            </div>
+          </div>
+        ) : authView === 'signup-success' ? (
           /* ================================================================
              DEDICATED ACCOUNT CREATED SUCCESS SCREEN
              ================================================================ */
@@ -1193,6 +1400,14 @@ export default function AuthPage({ initialMode = 'login', onNavigate, onAuthenti
           transition: border-color 0.18s ease, box-shadow 0.18s ease;
           box-sizing: border-box;
         }
+        .auth-otp-input {
+          padding: 12px 14px;
+          font-family: ${mono};
+          font-size: 20px;
+          font-weight: 700;
+          letter-spacing: 0.35em;
+          text-align: center;
+        }
         .auth-input::placeholder {
           color: #52525b;
         }
@@ -1241,6 +1456,9 @@ export default function AuthPage({ initialMode = 'login', onNavigate, onAuthenti
           }
           .auth-input {
             font-size: 16px !important;
+          }
+          .auth-otp-input {
+            font-size: 20px !important;
           }
         }
       `}</style>
