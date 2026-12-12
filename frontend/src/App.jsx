@@ -3,7 +3,11 @@ import Website from './pages/Website';
 import AuthPage from './components/AuthPage';
 import Dashboard from './pages/Dashboard';
 import { supabase } from './lib/supabaseClient';
-import { syncBillingFromBackend, verifyPaystackReturn } from './components/BillingPage';
+import {
+  syncBillingFromBackend,
+  verifyPaystackReturn,
+  verifyFlutterwaveReturn,
+} from './components/BillingPage';
 
 const cleanAuthOrBareHash = () => {
   const { pathname, search, hash, href } = window.location;
@@ -45,7 +49,7 @@ export default function App() {
     return () => window.removeEventListener('hashchange', onHashChange);
   }, []);
 
-  // Subscribe to live Supabase Auth session + handle OAuth, 2FA (AAL2), Password Recovery & Paystack redirects
+  // Subscribe to live Supabase Auth session + handle OAuth, 2FA (AAL2), Password Recovery & Payment redirects
   useEffect(() => {
     if (!supabase) {
       setAuthLoading(false);
@@ -100,14 +104,26 @@ export default function App() {
       }
 
       const params = new URLSearchParams(window.location.search);
-      const ref = params.get('reference') || params.get('trxref');
+      const paystackRef = params.get('reference') || params.get('trxref');
+      const flwTxId = params.get('transaction_id');
+      const flwTxRef = params.get('tx_ref') || '';
+      const flwStatus = (params.get('status') || '').toLowerCase();
+      const isFlwCallback = Boolean(params.get('flw_callback') || flwTxId || flwTxRef);
       const hasOAuthCode =
         params.has('code') ||
         window.location.hash.includes('access_token') ||
         window.location.href.endsWith('#');
 
-      if (ref) {
-        await verifyPaystackReturn(ref);
+      if (paystackRef) {
+        await verifyPaystackReturn(paystackRef);
+        window.history.replaceState({}, document.title, window.location.pathname);
+        setCurrentPage('platform');
+      } else if (isFlwCallback) {
+        if (flwTxId && (flwStatus === 'successful' || flwStatus === 'completed' || !flwStatus)) {
+          await verifyFlutterwaveReturn(flwTxId, flwTxRef);
+        } else {
+          await syncBillingFromBackend();
+        }
         window.history.replaceState({}, document.title, window.location.pathname);
         setCurrentPage('platform');
       } else {
