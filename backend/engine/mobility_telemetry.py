@@ -19,6 +19,10 @@ from engine.onnx_crowd_cv import (
     get_webcam_timeout_s,
     count_persons_in_frame,
 )
+try:
+    from engine.key_pool import get_pooled_key
+except ImportError:
+    from key_pool import get_pooled_key
 
 logger = logging.getLogger("StreetAI.Mobility")
 
@@ -249,10 +253,30 @@ class LiveMobilityTelemetry:
     _tomtom_tile_blocked_until: float = 0.0
     _tomtom_incidents_blocked_until: float = 0.0
 
+    @property
+    def tomtom_key(self) -> str:
+        if getattr(self, '_tomtom_key_override', None) is not None:
+            return self._tomtom_key_override
+        return get_pooled_key("TOMTOM_API_KEY", "TOMTOM_API_KEYS", "").strip()
+
+    @tomtom_key.setter
+    def tomtom_key(self, value):
+        self._tomtom_key_override = value
+
+    @property
+    def windy_key(self) -> str:
+        if getattr(self, '_windy_key_override', None) is not None:
+            return self._windy_key_override
+        return get_pooled_key("WINDY_API_KEY", "WINDY_API_KEYS", "").strip()
+
+    @windy_key.setter
+    def windy_key(self, value):
+        self._windy_key_override = value
+
     def __init__(self, redis_url: str = "redis://127.0.0.1:6379"):
-        self.tomtom_key = os.getenv("TOMTOM_API_KEY", "").strip()
+        self._tomtom_key_override = None
         self.telraam_key = os.getenv("TELRAAM_API_KEY", "").strip()
-        self.windy_key = os.getenv("WINDY_API_KEY", "").strip()
+        self._windy_key_override = None
         self.osrm_foot_base = "https://routing.openstreetmap.de/routed-foot/route/v1/driving"
         self.osrm_car_base = "https://routing.openstreetmap.de/routed-car/route/v1/driving"
         self.osrm_fallback_car = "https://router.project-osrm.org"

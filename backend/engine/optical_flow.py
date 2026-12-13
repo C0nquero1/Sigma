@@ -12,6 +12,10 @@ from engine.overture_engine import LiveInfrastructureEngine, GOOGLE_CONSENT_COOK
 from engine.temporal_engine import DynamicTemporalEngine
 from engine.llm_router import llm_router, wigle_pool
 from engine.live_occupancy_browser import live_occupancy_browser
+try:
+    from engine.key_pool import get_pooled_key
+except ImportError:
+    from key_pool import get_pooled_key
 
 logger = logging.getLogger("StreetAI.PhysicalConversion")
 
@@ -94,8 +98,18 @@ class LivePhysicalConversionEngine:
     5. Literal Observed Financial/CICO Terminals + WiGLE Commercial BSSIDs + Redis Edge POS.
     """
 
+    @property
+    def wigle_api_token(self) -> str:
+        if getattr(self, '_wigle_api_token_override', None) is not None:
+            return self._wigle_api_token_override
+        return get_pooled_key("WIGLE_API_TOKEN", "WIGLE_API_TOKENS", "").strip()
+
+    @wigle_api_token.setter
+    def wigle_api_token(self, value):
+        self._wigle_api_token_override = value
+
     def __init__(self, redis_url: Optional[str] = None):
-        self.wigle_api_token = os.getenv("WIGLE_API_TOKEN", "").strip()
+        self._wigle_api_token_override = None
         raw_redis = (redis_url or os.getenv("REDIS_URL") or "redis://127.0.0.1:6379").strip()
         clean_redis_url = raw_redis.replace("localhost", "127.0.0.1")
         self.cache = redis.from_url(

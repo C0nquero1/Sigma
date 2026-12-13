@@ -12,6 +12,10 @@ from typing import Dict, Any, List, Tuple, Optional
 from groq import Groq
 from engine.overture_engine import LiveInfrastructureEngine
 from engine.llm_router import llm_router, wigle_pool
+try:
+    from engine.key_pool import get_pooled_key
+except ImportError:
+    from key_pool import get_pooled_key
 
 logger = logging.getLogger("StreetAI.TelcoTelemetry")
 
@@ -57,9 +61,29 @@ class TripartiteGlobalGateway:
       real P2P/local settlement rails + observed local bank domains; purged fake `cico_nodes * 4`).
     - Measures real TCP handshake latency (ms) to local/central bank financial switches.
     """
+    @property
+    def wigle_api_token(self) -> str:
+        if getattr(self, '_wigle_api_token_override', None) is not None:
+            return self._wigle_api_token_override
+        return get_pooled_key("WIGLE_API_TOKEN", "WIGLE_API_TOKENS", "").strip()
+
+    @wigle_api_token.setter
+    def wigle_api_token(self, value):
+        self._wigle_api_token_override = value
+
+    @property
+    def groq_key(self) -> str:
+        if getattr(self, '_groq_key_override', None) is not None:
+            return self._groq_key_override
+        return get_pooled_key("GROQ_API_KEY", "GROQ_API_KEYS", "").strip()
+
+    @groq_key.setter
+    def groq_key(self, value):
+        self._groq_key_override = value
+
     def __init__(self):
-        self.wigle_api_token = os.getenv("WIGLE_API_TOKEN", "").strip()
-        self.groq_key = os.getenv("GROQ_API_KEY", "").strip()
+        self._wigle_api_token_override = None
+        self._groq_key_override = None
         self.groq_client = Groq(api_key=self.groq_key, max_retries=0, timeout=10.0) if self.groq_key else None
         self.binance_p2p_url = "https://p2p.binance.com/bapi/c2c/v2/friendly/c2c/adv/search"
         self.headers = {

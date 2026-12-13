@@ -5,10 +5,11 @@ import json
 import uuid
 import base64
 import hashlib
+import secrets
 import logging
 import asyncio
 from datetime import datetime, timezone
-from typing import Optional, Dict, Any, Tuple
+from typing import Optional, Dict, Any, Tuple, List
 
 import httpx
 from fastapi import APIRouter, HTTPException, Header, Request
@@ -158,9 +159,15 @@ async def enforce_user_scan_quota(authorization: Optional[str]) -> Optional[Dict
     if sb is None:
         return None
 
-    user = await verify_supabase_user(authorization, required=enforce)
-    if not user:
-        return None
+    bearer = _extract_bearer_token(authorization)
+    if bearer and bearer.startswith("1ntegr_live_"):
+        user = await asyncio.to_thread(_verify_api_key_sync, bearer)
+        if not user:
+            raise HTTPException(status_code=401, detail="Invalid, revoked, or unapproved API key.")
+    else:
+        user = await verify_supabase_user(authorization, required=enforce)
+        if not user:
+            return None
 
     profile = await asyncio.to_thread(
         _ensure_and_reset_profile_sync, user["id"], user["email"], user.get("workspace_name", "")
@@ -987,3 +994,431 @@ async def activate_api_grant_code(
     if not approved:
         raise HTTPException(status_code=403, detail="Invalid or unapproved activation code.")
     return {"approved": True}
+
+
+def _verify_api_key_sync(raw_key: str) -> Optional[Dict[str, Any]]:
+    sb = get_supabase_admin()
+    if sb is None:
+        return None
+    key_hash = hashlib.sha256(raw_key.encode("utf-8")).hexdigest()
+    res = (
+        sb.table("user_api_keys")
+        .select("id, user_id, name, key_prefix, is_active")
+        .eq("key_hash", key_hash)
+        .eq("is_active", True)
+        .limit(1)
+        .execute()
+    )
+    rows = res.data or []
+    if not rows:
+        return None
+    key_row = rows[0]
+    user_id = str(key_row["user_id"])
+
+    acc = (
+        sb.table("api_access_requests")
+        .select("id")
+        .eq("user_id", user_id)
+        .eq("status", "approved")
+        .limit(1)
+        .execute()
+    )
+    if not (acc.data or []):
+        return None
+
+    sb.table("user_api_keys").update({
+        "last_used_at": datetime.now(timezone.utc).isoformat()
+    }).eq("id", key_row["id"]).execute()
+
+    prof_res = sb.table("profiles").select("email, workspace_name").eq("id", user_id).limit(1).execute()
+    prof_row = (prof_res.data or [{}])[0]
+    return {
+        "id": user_id,
+        "email": str(prof_row.get("email") or ""),
+        "workspace_name": str(prof_row.get("workspace_name") or ""),
+        "api_key_id": str(key_row["id"]),
+    }
+
+
+class ApiKeyCreateRequest(BaseModel):
+    name: str = Field(default="Production Node", min_length=1, max_length=80)
+
+
+def _user_has_approved_api_access_sync(user_id: str) -> bool:
+    sb = get_supabase_admin()
+    if sb is None:
+        return False
+    res = (
+        sb.table("api_access_requests")
+        .select("id")
+        .eq("user_id", user_id)
+        .eq("status", "approved")
+        .limit(1)
+        .execute()
+    )
+    return bool(res.data)
+
+
+@billing_router.get("/keys")
+async def list_user_api_keys(authorization: Optional[str] = Header(default=None)):
+    """Lists active API keys (masked prefixes only) for the authenticated user."""
+    user = await verify_supabase_user(authorization, required=True)
+    sb = get_supabase_admin()
+    if sb is None:
+        raise HTTPException(status_code=503, detail="Supabase unavailable.")
+
+    def _fetch_sync():
+        res = (
+            sb.table("user_api_keys")
+            .select("id, name, key_prefix, is_active, created_at, last_used_at")
+            .eq("user_id", user["id"])
+            .eq("is_active", True)
+            .order("created_at", desc=True)
+            .execute()
+        )
+        return res.data or []
+
+    keys = await asyncio.to_thread(_fetch_sync)
+    return {"keys": keys}
+
+
+@billing_router.post("/keys")
+async def create_user_api_key(
+    payload: ApiKeyCreateRequest,
+    authorization: Optional[str] = Header(default=None),
+):
+    """Mints a unique `1ntegr_live_...` API key, stores SHA-256 hash in Supabase, and returns raw token once."""
+    user = await verify_supabase_user(authorization, required=True)
+    sb = get_supabase_admin()
+    if sb is None:
+        raise HTTPException(status_code=503, detail="Supabase unavailable.")
+
+    approved = await asyncio.to_thread(_user_has_approved_api_access_sync, user["id"])
+    if not approved:
+        raise HTTPException(status_code=403, detail="Enterprise API access approval required before minting keys.")
+
+    clean_name = payload.name.strip() or "Production Node"
+
+    def _mint_sync() -> Dict[str, Any]:
+        existing = (
+            sb.table("user_api_keys")
+            .select("id")
+            .eq("user_id", user["id"])
+            .eq("is_active", True)
+            .execute()
+        )
+        if len(existing.data or []) >= 10:
+            raise HTTPException(status_code=400, detail="Maximum of 10 active API keys reached. Revoke an unused key first.")
+
+        for _ in range(5):
+            raw_token = f"1ntegr_live_{secrets.token_hex(24)}"
+            key_hash = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+            key_prefix = f"{raw_token[:16]}...{raw_token[-4:]}"
+            try:
+                res = (
+                    sb.table("user_api_keys")
+                    .insert({
+                        "user_id": user["id"],
+                        "name": clean_name,
+                        "key_prefix": key_prefix,
+                        "key_hash": key_hash,
+                        "is_active": True,
+                    })
+                    .execute()
+                )
+                row = (res.data or [{}])[0]
+                return {
+                    "id": row.get("id"),
+                    "name": row.get("name", clean_name),
+                    "key_prefix": row.get("key_prefix", key_prefix),
+                    "token": raw_token,
+                    "is_active": True,
+                    "created_at": row.get("created_at") or datetime.now(timezone.utc).isoformat(),
+                    "last_used_at": None,
+                }
+            except Exception as exc:
+                if "duplicate" in str(exc).lower() or "unique" in str(exc).lower():
+                    continue
+                raise
+        raise HTTPException(status_code=500, detail="Key generation collision retry exhausted.")
+
+    created = await asyncio.to_thread(_mint_sync)
+    return {"key": created}
+
+
+@billing_router.delete("/keys/{key_id}")
+async def revoke_user_api_key(
+    key_id: str,
+    authorization: Optional[str] = Header(default=None),
+):
+    """Revokes an active API key owned by the authenticated user."""
+    user = await verify_supabase_user(authorization, required=True)
+    sb = get_supabase_admin()
+    if sb is None:
+        raise HTTPException(status_code=503, detail="Supabase unavailable.")
+
+    def _revoke_sync():
+        sb.table("user_api_keys").update({"is_active": False}).eq("id", key_id).eq("user_id", user["id"]).execute()
+
+    await asyncio.to_thread(_revoke_sync)
+    return {"revoked": True, "id": key_id}
+
+
+try:
+    from zoneinfo import ZoneInfo
+except Exception:
+    ZoneInfo = None  # type: ignore
+
+
+class PulseSettingsPayload(BaseModel):
+    businessName: str = ""
+    businessType: str = ""
+    branches: List[Dict[str, Any]] = Field(default_factory=list)
+    activeBranchId: str = "branch-hq"
+    notifPrefs: Dict[str, Any] = Field(default_factory=dict)
+
+
+def _parse_open_hour(operating_hours: str) -> int:
+    raw = str(operating_hours or "").strip()
+    if ":" in raw:
+        try:
+            hr = int(raw.split(":", 1)[0].strip()[-2:])
+            if 0 <= hr <= 23:
+                return hr
+        except Exception:
+            pass
+    return 8
+
+
+@billing_router.get("/pulse-settings")
+async def get_pulse_settings(authorization: Optional[str] = Header(default=None)):
+    """Loads persisted Daily Pulse settings and recent server-generated pulse notifications."""
+    user = await verify_supabase_user(authorization, required=True)
+    sb = get_supabase_admin()
+    if sb is None:
+        raise HTTPException(status_code=503, detail="Supabase unavailable.")
+
+    def _fetch_sync():
+        s_res = (
+            sb.table("business_pulse_settings")
+            .select("*")
+            .eq("user_id", user["id"])
+            .limit(1)
+            .execute()
+        )
+        n_res = (
+            sb.table("pulse_notifications")
+            .select("*")
+            .eq("user_id", user["id"])
+            .order("created_at", desc=True)
+            .limit(25)
+            .execute()
+        )
+        return (s_res.data or [None])[0], (n_res.data or [])
+
+    settings_row, notif_rows = await asyncio.to_thread(_fetch_sync)
+    return {"settings": settings_row, "notifications": notif_rows}
+
+
+@billing_router.put("/pulse-settings")
+async def upsert_pulse_settings(
+    payload: PulseSettingsPayload,
+    authorization: Optional[str] = Header(default=None),
+):
+    """Persists branch locations, operating hours, and notification channel preferences to Supabase."""
+    user = await verify_supabase_user(authorization, required=True)
+    sb = get_supabase_admin()
+    if sb is None:
+        raise HTTPException(status_code=503, detail="Supabase unavailable.")
+
+    def _upsert_sync():
+        existing_res = (
+            sb.table("business_pulse_settings")
+            .select("branches")
+            .eq("user_id", user["id"])
+            .limit(1)
+            .execute()
+        )
+        existing_branches = {}
+        if existing_res.data:
+            for b in existing_res.data[0].get("branches") or []:
+                if isinstance(b, dict) and b.get("id"):
+                    existing_branches[str(b["id"])] = b
+
+        merged_branches = []
+        for b in payload.branches:
+            if not isinstance(b, dict):
+                continue
+            bid = str(b.get("id") or "branch-hq")
+            prev_b = existing_branches.get(bid, {})
+            merged_b = dict(b)
+            if not merged_b.get("ianaTimezone") and prev_b.get("ianaTimezone"):
+                merged_b["ianaTimezone"] = prev_b["ianaTimezone"]
+            if not merged_b.get("lastMorningPulseDate") and prev_b.get("lastMorningPulseDate"):
+                merged_b["lastMorningPulseDate"] = prev_b["lastMorningPulseDate"]
+            merged_branches.append(merged_b)
+
+        row = {
+            "user_id": user["id"],
+            "business_name": payload.businessName.strip(),
+            "business_type": payload.businessType.strip(),
+            "branches": merged_branches,
+            "active_branch_id": payload.activeBranchId.strip() or "branch-hq",
+            "notif_prefs": payload.notifPrefs,
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }
+        sb.table("business_pulse_settings").upsert(row, on_conflict="user_id").execute()
+        return row
+
+    saved = await asyncio.to_thread(_upsert_sync)
+    return {"saved": True, "settings": saved}
+
+
+@billing_router.post("/pulse-notifications/read")
+async def mark_pulse_notifications_read(authorization: Optional[str] = Header(default=None)):
+    """Marks all server-generated pulse notifications as read for the authenticated user."""
+    user = await verify_supabase_user(authorization, required=True)
+    sb = get_supabase_admin()
+    if sb is None:
+        raise HTTPException(status_code=503, detail="Supabase unavailable.")
+
+    def _mark_sync():
+        sb.table("pulse_notifications").update({"is_read": True}).eq("user_id", user["id"]).eq("is_read", False).execute()
+
+    await asyncio.to_thread(_mark_sync)
+    return {"ok": True}
+
+
+async def evaluate_scheduled_daily_pulses(scan_runner, target_user_id: Optional[str] = None, force: bool = False) -> int:
+    """Evaluates due opening-hour Morning Pulse scans across persisted business branches."""
+    sb = get_supabase_admin()
+    if sb is None:
+        return 0
+
+    def _load_rows():
+        q = sb.table("business_pulse_settings").select("*")
+        if target_user_id:
+            q = q.eq("user_id", target_user_id)
+        return q.execute().data or []
+
+    rows = await asyncio.to_thread(_load_rows)
+    triggered_count = 0
+
+    for row in rows:
+        uid = str(row.get("user_id") or "").strip()
+        if not uid:
+            continue
+        prefs = row.get("notif_prefs") or {}
+        if not force and not prefs.get("morningPulse", True):
+            continue
+
+        branches = list(row.get("branches") or [])
+        if not branches:
+            continue
+
+        try:
+            profile = await asyncio.to_thread(_ensure_and_reset_profile_sync, uid, "", row.get("business_name") or "")
+        except Exception:
+            continue
+
+        plan = profile.get("plan", "free")
+        limit = PLAN_CATALOG.get(plan, PLAN_CATALOG["free"])["scan_limit"]
+        used = int(profile.get("scans_used_month", 0) or 0)
+        if plan != "premium" and used >= limit:
+            continue
+
+        row_dirty = False
+        for idx, branch in enumerate(branches):
+            if not isinstance(branch, dict):
+                continue
+            loc = str(branch.get("location") or "").strip()
+            if not loc:
+                continue
+
+            tz_name = str(branch.get("ianaTimezone") or "Africa/Lagos").strip()
+            tz = timezone.utc
+            if ZoneInfo is not None:
+                try:
+                    tz = ZoneInfo(tz_name)
+                except Exception:
+                    tz = ZoneInfo("Africa/Lagos")
+
+            local_now = datetime.now(tz)
+            local_date_str = local_now.strftime("%Y-%m-%d")
+            open_hr = _parse_open_hour(str(branch.get("operatingHours") or "08:00 - 20:00"))
+
+            if not force:
+                if branch.get("lastMorningPulseDate") == local_date_str:
+                    continue
+                if local_now.hour < open_hr:
+                    continue
+
+            biz_name = str(row.get("business_name") or "Business").strip()
+            biz_type = str(row.get("business_type") or "Retail & Consumer").strip()
+            prod = str(branch.get("products") or "").strip()
+            prod_part = f" focusing on {prod}" if prod else ""
+            prompt_str = (
+                f"Live daily business telemetry for {biz_name} ({biz_type}{prod_part}) in {loc}: "
+                f"real-time hourly cashflow, footfall, congestion, street FX, clearing prices and commercial actions"
+            )
+
+            try:
+                scan_data = await asyncio.wait_for(scan_runner(prompt_str, profile), timeout=90.0)
+            except Exception as exc:
+                logger.warning(f"Scheduled pulse scan failed for user={uid} branch={loc}: {exc}")
+                continue
+
+            if not isinstance(scan_data, dict) or scan_data.get("status") == "AMBIGUOUS_TARGET":
+                continue
+
+            fin = scan_data.get("financial_metrics") or {}
+            live_det = fin.get("live_deterministic") or {}
+            ml_proj = fin.get("ml_projected") or {}
+            planet = (scan_data.get("temporal_context") or {}).get("planetary_physics") or {}
+            ov = scan_data.get("city_overview") or {}
+
+            curr = str(fin.get("local_currency") or (fin.get("pricing_matrix") or {}).get("currency") or "USD").upper()
+            daily_cf = float(live_det.get("projected_daily_cashflow_local") or fin.get("daily_volume") or 0)
+            proj_24h = float(ml_proj.get("projected_24h_total_local") or daily_cf)
+            phase = str(live_det.get("realtime_market_phase") or "ACTIVE TRADING").replace("_", " ")
+            resolved_city = str(ov.get("city_name") or loc)
+            resolved_tz = str(planet.get("iana_timezone") or tz_name)
+            branch_id = str(branch.get("id") or "branch-hq")
+            sched_lbl = f"{open_hr:02d}:00 LOCAL"
+
+            notif_row = {
+                "user_id": uid,
+                "branch_id": branch_id,
+                "category": "MORNING PULSE",
+                "schedule": sched_lbl,
+                "title": f"Opening benchmark for {resolved_city}: {curr} {daily_cf:,.0f} daily flow",
+                "body": f"24H ML projection stands at {curr} {proj_24h:,.0f}. Current status: {phase}.",
+                "accent": True,
+                "is_read": False,
+                "pulse_date": local_date_str,
+            }
+
+            def _save_notif_sync():
+                sb.table("pulse_notifications").upsert(
+                    notif_row, on_conflict="user_id,branch_id,category,pulse_date"
+                ).execute()
+
+            await asyncio.to_thread(_save_notif_sync)
+            branches[idx] = {
+                **branch,
+                "ianaTimezone": resolved_tz,
+                "lastMorningPulseDate": local_date_str,
+            }
+            row_dirty = True
+            triggered_count += 1
+
+        if row_dirty:
+            def _save_branch_state():
+                sb.table("business_pulse_settings").update({
+                    "branches": branches,
+                    "updated_at": datetime.now(timezone.utc).isoformat(),
+                }).eq("user_id", uid).execute()
+
+            await asyncio.to_thread(_save_branch_state)
+
+    return triggered_count

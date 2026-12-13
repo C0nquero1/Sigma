@@ -3,6 +3,10 @@ import logging
 import asyncio
 from dotenv import load_dotenv
 from typing import Dict, Any, List, Optional
+try:
+    from engine.key_pool import get_pooled_key
+except ImportError:
+    from key_pool import get_pooled_key
 
 logger = logging.getLogger("StreetAI.FootTraffic")
 
@@ -14,9 +18,19 @@ class LiveCrowdPatternEngine:
     GBFS, Telraam, Public Webcam CV) and Physical Conversion (Google Maps + DDGS Dwell, CICO/Edge POS)
     with zero dropped keys and zero synthetic defaults.
     """
+    @property
+    def api_key(self) -> str:
+        if getattr(self, '_api_key_override', None) is not None:
+            return self._api_key_override
+        return get_pooled_key("TOMTOM_API_KEY", "TOMTOM_API_KEYS", "")
+
+    @api_key.setter
+    def api_key(self, value):
+        self._api_key_override = value
+
     def __init__(self, mobility_engine, conversion_engine):
         load_dotenv(override=True)
-        self.api_key = os.getenv("TOMTOM_API_KEY", "")
+        self._api_key_override = None
         self.mobility = mobility_engine
         self.conversion = conversion_engine
 

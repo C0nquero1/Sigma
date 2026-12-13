@@ -68,6 +68,8 @@ from engine.billing_supabase import (
     billing_router,
     enforce_user_scan_quota,
     record_user_scan_usage,
+    verify_supabase_user,
+    evaluate_scheduled_daily_pulses,
 )
 
 logging.basicConfig(level=logging.INFO)
@@ -318,17 +320,42 @@ async def _resolve_live_country_metadata(
     return result_tuple
 
 
+async def _scheduled_pulse_scan_runner(prompt_str: str, user_profile: Dict[str, Any]) -> Dict[str, Any]:
+    req = UserPromptRequest(prompt=prompt_str, force_refresh=False)
+    return await _execute_street_intelligence(req, user_profile)
+
+
+async def _daily_pulse_scheduler_loop():
+    await asyncio.sleep(45)
+    while True:
+        try:
+            count = await evaluate_scheduled_daily_pulses(_scheduled_pulse_scan_runner)
+            if count > 0:
+                logger.info(f"🌅 Daily Pulse Scheduler dispatched {count} branch pulse(s).")
+        except asyncio.CancelledError:
+            break
+        except Exception as exc:
+            logger.warning(f"⚠️ Daily Pulse Scheduler tick error: {exc}")
+        await asyncio.sleep(900)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     global ACTIVE_GROQ_MODEL
     ACTIVE_GROQ_MODEL = discover_active_groq_model(groq_api_key)
     llm_router.refresh_providers()
     _, has_gmaps_auth = _load_gmaps_cookies()
+    pulse_task = asyncio.create_task(_daily_pulse_scheduler_loop())
     logger.info(
         f"Intelligence Core operational | Groq Model: {ACTIVE_GROQ_MODEL} | "
-        f"LLM Router Routes: {len(llm_router.providers)} | GMaps Auth Session: {has_gmaps_auth}"
+        f"LLM Router Routes: {len(llm_router.providers)} | GMaps Auth Session: {has_gmaps_auth} | Daily Pulse Scheduler: Armed"
     )
     yield
+    pulse_task.cancel()
+    try:
+        await pulse_task
+    except asyncio.CancelledError:
+        pass
     spatial_resolver.close()
     logger.info("Intelligence Core shutting down...")
 
@@ -450,13 +477,27 @@ async def trigger_manual_pulse(
     return await process_street_intelligence(req, authorization=authorization)
 
 
+@app.post("/api/v1/billing/pulse-run-now")
+async def trigger_user_daily_pulse_now(authorization: Optional[str] = Header(default=None)):
+    user = await verify_supabase_user(authorization, required=True)
+    count = await evaluate_scheduled_daily_pulses(_scheduled_pulse_scan_runner, target_user_id=user["id"], force=True)
+    return {"triggered": count}
+
+
 @app.post("/api/v1/intelligence/scan")
 async def process_street_intelligence(
     request: UserPromptRequest,
     authorization: Optional[str] = Header(default=None),
 ):
-    start_time = time.time()
     user_profile = await enforce_user_scan_quota(authorization)
+    return await _execute_street_intelligence(request, user_profile)
+
+
+async def _execute_street_intelligence(
+    request: UserPromptRequest,
+    user_profile: Optional[Dict[str, Any]],
+):
+    start_time = time.time()
     try:
         # STEP 1: Compile Query & Resolve Verified Spatial Coordinates
         plan = await compile_user_prompt(request.prompt, groq_client, ACTIVE_GROQ_MODEL)
