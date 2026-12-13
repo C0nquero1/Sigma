@@ -1211,6 +1211,11 @@ export default function BusinessDashboard() {
   const [addBranchOpen, setAddBranchOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [unreadAlerts, setUnreadAlerts] = useState(true);
+  const [serverPulseNotifications, setServerPulseNotifications] = useState([]);
+  const notifPrefsRef = useRef(notifPrefs);
+  const profileRef = useRef(profile);
+  useEffect(() => { notifPrefsRef.current = notifPrefs; }, [notifPrefs]);
+  useEffect(() => { profileRef.current = profile; }, [profile]);
   const [browserPermission, setBrowserPermission] = useState(() =>
     typeof window !== 'undefined' && 'Notification' in window ? window.Notification.permission : 'unsupported'
   );
@@ -1225,6 +1230,31 @@ export default function BusinessDashboard() {
   const scanData = branchScans[activeBranchId] || null;
   const completedActions = branchCompletedActions[activeBranchId] || {};
 
+  const syncPulseSettingsToServer = useCallback(async (nextProfile, nextPrefs) => {
+    try {
+      const token = await getAccessToken();
+      if (!token) return;
+      const prof = nextProfile || profileRef.current;
+      const prefs = nextPrefs || notifPrefsRef.current;
+      await fetch(`${API_BASE}/api/v1/billing/pulse-settings`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          businessName: prof?.businessName || '',
+          businessType: prof?.businessType || '',
+          branches: Array.isArray(prof?.branches) ? prof.branches : [],
+          activeBranchId: prof?.activeBranchId || prof?.branches?.[0]?.id || 'branch-hq',
+          notifPrefs: prefs || DEFAULT_NOTIF_PREFS,
+        }),
+      });
+    } catch {
+      // ignore offline sync errors
+    }
+  }, []);
+
   const persistProfile = useCallback((nextProfile) => {
     try {
       localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(nextProfile));
@@ -1232,7 +1262,77 @@ export default function BusinessDashboard() {
       // ignore storage limits
     }
     setProfile(nextProfile);
-  }, []);
+    syncPulseSettingsToServer(nextProfile, null);
+  }, [syncPulseSettingsToServer]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const hydratePulseFromServer = async () => {
+      try {
+        const token = await getAccessToken();
+        if (!token) return;
+        const res = await fetch(`${API_BASE}/api/v1/billing/pulse-settings`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (!res.ok || cancelled) return;
+        const data = await res.json().catch(() => ({}));
+        const srvSettings = data?.settings;
+        const srvNotifs = Array.isArray(data?.notifications) ? data.notifications : [];
+
+        if (srvNotifs.length > 0 && !cancelled) {
+          setServerPulseNotifications(
+            srvNotifs.map((n) => ({
+              id: `srv-${n.id}`,
+              category: n.category || 'MORNING PULSE',
+              schedule: n.schedule || 'SCHEDULED',
+              accent: n.accent !== false,
+              title: n.title || '',
+              body: n.body || '',
+              isRead: Boolean(n.is_read),
+            }))
+          );
+          if (srvNotifs.some((n) => !n.is_read)) {
+            setUnreadAlerts(true);
+          }
+        }
+
+        if (srvSettings && !cancelled) {
+          if (srvSettings.notif_prefs && typeof srvSettings.notif_prefs === 'object') {
+            const mergedPrefs = { ...DEFAULT_NOTIF_PREFS, ...srvSettings.notif_prefs };
+            setNotifPrefs(mergedPrefs);
+            try { localStorage.setItem(NOTIF_PREFS_STORAGE_KEY, JSON.stringify(mergedPrefs)); } catch {}
+          }
+          if (!profileRef.current && Array.isArray(srvSettings.branches) && srvSettings.branches.length > 0) {
+            const primary = srvSettings.branches[0];
+            const restored = {
+              businessName: srvSettings.business_name || 'Business Workspace',
+              businessType: srvSettings.business_type || BUSINESS_TYPES[0],
+              location: primary.location || '',
+              products: primary.products || '',
+              operatingHours: primary.operatingHours || '08:00 - 20:00',
+              dailyTarget: primary.dailyTarget || '',
+              focusGoal: 'Maximize peak footfall conversion, dynamic clearing prices & restock timing',
+              branches: srvSettings.branches,
+              activeBranchId: srvSettings.active_branch_id || primary.id,
+            };
+            try { localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(restored)); } catch {}
+            setProfile(restored);
+            setViewMode('loading');
+          } else if (profileRef.current && (!Array.isArray(srvSettings.branches) || srvSettings.branches.length === 0)) {
+            syncPulseSettingsToServer(profileRef.current, notifPrefsRef.current);
+          }
+        } else if (profileRef.current && !cancelled) {
+          syncPulseSettingsToServer(profileRef.current, notifPrefsRef.current);
+        }
+      } catch {
+        // ignore network errors
+      }
+    };
+    hydratePulseFromServer();
+    return () => {
+      cancelled = true;
+    };
+  }, [syncPulseSettingsToServer]);
 
   const buildBusinessPrompt = (biz, branch) => {
     const loc = branch?.location || biz.location;
@@ -1381,6 +1481,7 @@ export default function BusinessDashboard() {
     setNotifPrefs((prev) => {
       const next = { ...prev, [key]: !prev[key] };
       try { localStorage.setItem(NOTIF_PREFS_STORAGE_KEY, JSON.stringify(next)); } catch {}
+      syncPulseSettingsToServer(null, next);
       return next;
     });
   };
@@ -1398,6 +1499,7 @@ export default function BusinessDashboard() {
         setNotifPrefs((prev) => {
           const next = { ...prev, browserPush: true };
           try { localStorage.setItem(NOTIF_PREFS_STORAGE_KEY, JSON.stringify(next)); } catch {}
+          syncPulseSettingsToServer(null, next);
           return next;
         });
       }
@@ -1875,11 +1977,28 @@ export default function BusinessDashboard() {
       <NotificationsDrawer
         isOpen={notifOpen}
         onClose={() => setNotifOpen(false)}
-        alerts={liveNotifications}
+        alerts={[
+          ...liveNotifications,
+          ...serverPulseNotifications.filter(
+            (sn) => !liveNotifications.some((ln) => ln.category === sn.category)
+          ),
+        ]}
         prefs={notifPrefs}
         onTogglePref={handleToggleNotifPref}
         onToggleBrowserPush={handleToggleBrowserPush}
-        onMarkAllRead={() => setUnreadAlerts(false)}
+        onMarkAllRead={async () => {
+          setUnreadAlerts(false);
+          setServerPulseNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
+          try {
+            const token = await getAccessToken();
+            if (token) {
+              await fetch(`${API_BASE}/api/v1/billing/pulse-notifications/read`, {
+                method: 'POST',
+                headers: { Authorization: `Bearer ${token}` },
+              });
+            }
+          } catch {}
+        }}
         branchLabel={activeBranch?.label || telemetry.resolvedCity}
         browserPermission={browserPermission}
       />

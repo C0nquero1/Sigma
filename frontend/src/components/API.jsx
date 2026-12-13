@@ -13,6 +13,7 @@ import {
   Activity,
   ShieldAlert,
   Lock,
+  Trash2,
 } from 'lucide-react';
 import { API_ACCESS_STORAGE_KEY, syncBillingFromBackend } from './BillingPage';
 import { getAccessToken } from '../lib/supabaseClient';
@@ -55,14 +56,10 @@ export default function APIView() {
   const [verifyingGrant, setVerifyingGrant] = useState(false);
 
   // Live Keys, Webhooks & Real Telemetry Logs (Zero Fake Numbers)
-  const [keys, setKeys] = useState(() => {
-    try {
-      const saved = localStorage.getItem(API_KEYS_STORAGE_KEY);
-      return saved ? JSON.parse(saved) : [];
-    } catch {
-      return [];
-    }
-  });
+  const [keys, setKeys] = useState([]);
+  const [keysLoading, setKeysLoading] = useState(false);
+  const [keyError, setKeyError] = useState('');
+  const [newlyMintedToken, setNewlyMintedToken] = useState(null);
   const [webhooks, setWebhooks] = useState(() => {
     try {
       const saved = localStorage.getItem(API_HOOKS_STORAGE_KEY);
@@ -225,28 +222,87 @@ export default function APIView() {
     setTimeout(() => setCopiedId(null), 2000);
   };
 
-  const generateKey = () => {
+  useEffect(() => {
+    if (accessState.status !== 'approved') return;
+    let cancelled = false;
+    const loadServerKeys = async () => {
+      setKeysLoading(true);
+      setKeyError('');
+      try {
+        localStorage.removeItem(API_KEYS_STORAGE_KEY);
+      } catch {}
+      try {
+        const token = await getAccessToken();
+        if (!token) return;
+        const res = await fetch(`${API_BASE}/api/v1/billing/keys`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!cancelled && res.ok && Array.isArray(data.keys)) {
+          setKeys(data.keys);
+        }
+      } catch {
+        if (!cancelled) setKeyError('Unable to load API keys from server.');
+      } finally {
+        if (!cancelled) setKeysLoading(false);
+      }
+    };
+    loadServerKeys();
+    return () => {
+      cancelled = true;
+    };
+  }, [accessState.status]);
+
+  const generateKey = async () => {
     if (isGenerating || accessState.status !== 'approved') return;
     setIsGenerating(true);
-    setTimeout(() => {
-      const randomHex = Array.from(crypto.getRandomValues(new Uint8Array(12)))
-        .map((b) => b.toString(16).padStart(2, '0'))
-        .join('');
-      const newKey = {
-        id: `key_${Date.now()}`,
-        name: `Production Node ${keys.length + 1}`,
-        token: `1ntegr_live_${randomHex}`,
-        created: new Date().toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' }),
-        lastUsed: 'Ready',
-        type: 'Live',
-      };
-      const nextKeys = [newKey, ...keys];
-      setKeys(nextKeys);
-      try {
-        localStorage.setItem(API_KEYS_STORAGE_KEY, JSON.stringify(nextKeys));
-      } catch {}
+    setKeyError('');
+    try {
+      const token = await getAccessToken();
+      if (!token) throw new Error('Sign in to mint an API key.');
+      const res = await fetch(`${API_BASE}/api/v1/billing/keys`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ name: `Production Node ${keys.length + 1}` }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.key) {
+        throw new Error(data?.detail || 'Failed to mint API key.');
+      }
+      setNewlyMintedToken({
+        id: data.key.id,
+        name: data.key.name,
+        token: data.key.token,
+      });
+      setKeys((prev) => [data.key, ...prev]);
+    } catch (err) {
+      setKeyError(err?.message || 'Unable to generate API key.');
+    } finally {
       setIsGenerating(false);
-    }, 500);
+    }
+  };
+
+  const revokeKey = async (keyId) => {
+    setKeyError('');
+    try {
+      const token = await getAccessToken();
+      if (!token) throw new Error('Sign in to revoke an API key.');
+      const res = await fetch(`${API_BASE}/api/v1/billing/keys/${encodeURIComponent(keyId)}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data?.detail || 'Unable to revoke API key.');
+      }
+      setKeys((prev) => prev.filter((k) => k.id !== keyId));
+      if (newlyMintedToken?.id === keyId) setNewlyMintedToken(null);
+    } catch (err) {
+      setKeyError(err?.message || 'Failed to revoke key.');
+    }
   };
 
   const handleAddWebhook = (e) => {
@@ -598,30 +654,57 @@ export default function APIView() {
                     </button>
                   </div>
 
-                  {keys.length === 0 ? (
+                  {keyError && (
+                    <div style={{ marginBottom: '10px', fontFamily: mono, fontSize: '10px', color: '#fca5a5', background: 'rgba(127, 29, 29, 0.25)', border: '1px solid rgba(248, 113, 113, 0.35)', borderRadius: '6px', padding: '8px 10px' }}>
+                      // {keyError}
+                    </div>
+                  )}
+
+                  {newlyMintedToken && (
+                    <div style={{ marginBottom: '12px', padding: '12px 14px', borderRadius: '8px', background: 'rgba(6, 78, 59, 0.28)', border: '1px solid rgba(16, 185, 129, 0.55)', display: 'flex', flexDirection: 'column', gap: '7px' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontFamily: mono, fontSize: '9.5px', color: '#6ee7b7', fontWeight: '700' }}>
+                        <span>NEW SECRET KEY ({newlyMintedToken.name}) · COPY NOW (SHOWN ONCE)</span>
+                        <button type="button" onClick={() => setNewlyMintedToken(null)} style={{ background: 'transparent', border: 'none', color: '#a7f3d0', cursor: 'pointer', fontFamily: mono, fontSize: '9.5px' }}>DISMISS</button>
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', background: '#000000', padding: '8px 11px', borderRadius: '6px', border: '1px solid rgba(16, 185, 129, 0.4)' }}>
+                        <span style={{ flex: 1, fontSize: '11.5px', color: '#10b981', fontFamily: mono, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{newlyMintedToken.token}</span>
+                        <button type="button" onClick={() => handleCopy('minted-once', newlyMintedToken.token)} style={{ background: 'transparent', border: 'none', color: copiedId === 'minted-once' ? '#10b981' : '#ffffff', cursor: 'pointer', padding: '3px', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                          {copiedId === 'minted-once' ? <Check size={13} /> : <Copy size={13} />}
+                          <span style={{ fontSize: '10px', fontFamily: mono }}>{copiedId === 'minted-once' ? 'Copied' : 'Copy Secret'}</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {keysLoading ? (
+                    <div style={{ padding: '16px', border: '1px dashed rgba(255,255,255,0.1)', borderRadius: '7px', textAlign: 'center', fontFamily: mono, fontSize: '10px', color: '#71717a' }}>
+                      // Syncing active credentials from Supabase...
+                    </div>
+                  ) : keys.length === 0 ? (
                     <div style={{ padding: '16px', border: '1px dashed rgba(255,255,255,0.1)', borderRadius: '7px', textAlign: 'center', fontFamily: mono, fontSize: '10px', color: '#71717a' }}>
                       // No API tokens minted yet. Click &quot;Generate Token&quot; to issue your first credential.
                     </div>
                   ) : (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
                       {keys.map((key) => {
-                        const isVisible = visibleKey === key.id;
-                        const isCopied = copiedId === key.id;
-                        const displayToken = isVisible ? key.token : key.token.replace(/(1ntegr_live_|sigma_live_)(.*)/, '$1••••••••••••••••••••');
+                        const prefix = key.key_prefix || '1ntegr_live_••••••••';
+                        const createdStr = key.created_at
+                          ? new Date(key.created_at).toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' })
+                          : 'Active';
+                        const lastUsedStr = key.last_used_at
+                          ? new Date(key.last_used_at).toLocaleString('en-US', { month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit' })
+                          : 'Never used';
                         return (
                           <div key={key.id} style={{ padding: '12px 14px', borderRadius: '8px', background: '#0a0a0a', border: '1px solid rgba(255,255,255,0.07)', display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                               <span style={{ fontSize: '12.5px', fontWeight: '600', color: '#ffffff' }}>{key.name}</span>
-                              <span style={{ fontSize: '10px', color: '#71717a', fontFamily: mono }}>Created {key.created}</span>
+                              <span style={{ fontSize: '10px', color: '#71717a', fontFamily: mono }}>Created {createdStr} · {lastUsedStr}</span>
                             </div>
                             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', background: '#000000', padding: '8px 11px', borderRadius: '6px', border: '1px solid rgba(255,255,255,0.08)' }}>
-                              <span style={{ flex: 1, fontSize: '11.5px', color: '#10b981', fontFamily: mono, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{displayToken}</span>
-                              <button type="button" onClick={() => setVisibleKey(isVisible ? null : key.id)} style={{ background: 'transparent', border: 'none', color: '#a1a1aa', cursor: 'pointer', padding: '3px', display: 'flex' }}>
-                                {isVisible ? <EyeOff size={14} /> : <Eye size={14} />}
-                              </button>
-                              <button type="button" onClick={() => handleCopy(key.id, key.token)} style={{ background: 'transparent', border: 'none', color: isCopied ? '#10b981' : '#a1a1aa', cursor: 'pointer', padding: '3px', display: 'flex', alignItems: 'center', gap: '4px' }}>
-                                {isCopied ? <Check size={13} /> : <Copy size={13} />}
-                                <span style={{ fontSize: '10px', fontFamily: mono }}>{isCopied ? 'Copied' : 'Copy'}</span>
+                              <span style={{ flex: 1, fontSize: '11.5px', color: '#10b981', fontFamily: mono, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{prefix}</span>
+                              <button type="button" onClick={() => revokeKey(key.id)} title="Revoke key" style={{ background: 'transparent', border: '1px solid rgba(248, 113, 113, 0.25)', borderRadius: '5px', color: '#fca5a5', cursor: 'pointer', padding: '3px 7px', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                                <Trash2 size={12} />
+                                <span style={{ fontSize: '9.5px', fontFamily: mono }}>Revoke</span>
                               </button>
                             </div>
                           </div>
