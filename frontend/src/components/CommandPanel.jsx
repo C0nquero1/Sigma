@@ -372,10 +372,19 @@ export default function CommandPanel({
     ? Math.max(0, Math.min((sensorSteps[activeStageIdx]?.substeps?.length || 1) - 1, livePipeline.substepIdx ?? 0))
     : pacedSubIdx;
 
+  const scrollContainerRef = useRef(null);
   const chatEndRef = useRef(null);
+  const isEmptyState = chatHistory.length === 0 && !isSearching && !isDataGenerated && !scanError;
+
   useEffect(() => {
+    if (isEmptyState) {
+      if (scrollContainerRef.current) {
+        scrollContainerRef.current.scrollTop = 0;
+      }
+      return;
+    }
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [chatHistory, isSearching, activeStageIdx, activeSubIdx, isDataGenerated]);
+  }, [isEmptyState, chatHistory, isSearching, activeStageIdx, activeSubIdx, isDataGenerated]);
 
   // Clear prompt box and reset sensor pipeline state when a scan starts
   useEffect(() => {
@@ -794,6 +803,7 @@ export default function CommandPanel({
         />
       ) : (
         <div
+          ref={scrollContainerRef}
           className="cmd-scroll"
           style={{ flex: 1, overflowY: 'auto', padding: '0 22px 16px 22px', display: 'flex', flexDirection: 'column', zIndex: 10 }}
         >
@@ -1457,7 +1467,11 @@ export default function CommandPanel({
             max-width: 320px !important;
           }
           .cmd-empty-state {
-            padding-top: 20px !important;
+            margin-top: 6px !important;
+            margin-bottom: 0 !important;
+            justify-content: flex-start !important;
+            padding-top: 14px !important;
+            padding-bottom: 24px !important;
           }
           .cmd-presets-grid {
             max-width: 100% !important;
