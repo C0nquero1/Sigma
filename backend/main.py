@@ -360,6 +360,8 @@ async def lifespan(app: FastAPI):
     logger.info("Intelligence Core shutting down...")
 
 
+from engine.welcome_email import router as welcome_router
+
 app = FastAPI(lifespan=lifespan)
 
 _raw_origins = os.getenv("ALLOWED_ORIGINS", "*").strip()
@@ -373,6 +375,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 app.include_router(billing_router)
+app.include_router(welcome_router)
 
 
 class UserPromptRequest(BaseModel):
