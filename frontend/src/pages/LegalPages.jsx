@@ -1,4 +1,5 @@
 import React, { useEffect, useRef } from 'react';
+import BrandMark from '../components/BrandMark';
 
 const sans = "'Inter', 'SF Pro Display', -apple-system, BlinkMacSystemFont, sans-serif";
 const mono = "'JetBrains Mono', 'Geist Mono', ui-monospace, SFMono-Regular, monospace";
@@ -97,24 +98,21 @@ export default function LegalPages({ page = 'privacy', onNavigate }) {
               letterSpacing: '-0.03em',
             }}
           >
-            <span
+            <div
               style={{
-                width: '24px',
-                height: '24px',
+                width: '30px',
+                height: '30px',
+                border: '1px solid rgba(255,255,255,0.22)',
+                background: '#070908',
                 borderRadius: '6px',
-                border: '1px solid rgba(16,185,129,0.45)',
-                background: '#06140f',
-                color: '#10b981',
-                display: 'inline-flex',
-                alignItems: 'center',
+                display: 'flex',
                 justifyContent: 'center',
-                fontFamily: mono,
-                fontSize: '12px',
-                fontWeight: '700',
+                alignItems: 'center',
+                color: '#fff',
               }}
             >
-              1
-            </span>
+              <BrandMark size={16} />
+            </div>
             <span>1ntegr</span>
           </a>
 
