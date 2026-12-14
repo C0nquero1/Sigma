@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import Website from './pages/Website';
+import LegalPages from './pages/LegalPages';
 import AuthPage from './components/AuthPage';
 import Dashboard from './pages/Dashboard';
 import { supabase } from './lib/supabaseClient';
@@ -24,8 +25,15 @@ const cleanAuthOrBareHash = () => {
 };
 
 export default function App() {
-  // 'landing' | 'login' | 'signup' | 'recovery' | 'mfa' | 'platform'
-  const [currentPage, setCurrentPage] = useState('landing');
+  // 'landing' | 'login' | 'signup' | 'recovery' | 'mfa' | 'platform' | 'privacy' | 'terms'
+  const [currentPage, setCurrentPage] = useState(() => {
+    if (typeof window !== 'undefined') {
+      const p = window.location.pathname.replace(/\/+$/, '');
+      if (p === '/privacy') return 'privacy';
+      if (p === '/terms') return 'terms';
+    }
+    return 'landing';
+  });
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [authLoading, setAuthLoading] = useState(Boolean(supabase));
   const [showAuthModal, setShowAuthModal] = useState(false);
@@ -45,8 +53,18 @@ export default function App() {
         window.history.replaceState({}, document.title, window.location.pathname + window.location.search);
       }
     };
+    const onPopState = () => {
+      const p = window.location.pathname.replace(/\/+$/, '');
+      if (p === '/privacy') setCurrentPage('privacy');
+      else if (p === '/terms') setCurrentPage('terms');
+      else setCurrentPage((prev) => (prev === 'privacy' || prev === 'terms' ? 'landing' : prev));
+    };
     window.addEventListener('hashchange', onHashChange);
-    return () => window.removeEventListener('hashchange', onHashChange);
+    window.addEventListener('popstate', onPopState);
+    return () => {
+      window.removeEventListener('hashchange', onHashChange);
+      window.removeEventListener('popstate', onPopState);
+    };
   }, []);
 
   // Subscribe to live Supabase Auth session + handle OAuth, 2FA (AAL2), Password Recovery & Payment redirects
@@ -181,6 +199,15 @@ export default function App() {
       setIsAuthenticated(false);
       setShowAuthModal(false);
     }
+    if (typeof window !== 'undefined') {
+      if (page === 'privacy' && window.location.pathname !== '/privacy') {
+        window.history.pushState({}, '', '/privacy');
+      } else if (page === 'terms' && window.location.pathname !== '/terms') {
+        window.history.pushState({}, '', '/terms');
+      } else if (page !== 'privacy' && page !== 'terms' && (window.location.pathname === '/privacy' || window.location.pathname === '/terms')) {
+        window.history.pushState({}, '', '/');
+      }
+    }
     setCurrentPage(page);
   };
 
@@ -199,8 +226,11 @@ export default function App() {
 
   return (
     <div className="sigma-app-root" style={{ width: '100vw', height: '100vh', overflow: 'hidden', background: '#000' }}>
-      {/* 1. The Operated Website */}
+      {/* 1. The Operated Website & Legal Pages */}
       {currentPage === 'landing' && <Website onNavigate={handleNavigate} />}
+      {(currentPage === 'privacy' || currentPage === 'terms') && (
+        <LegalPages page={currentPage} onNavigate={handleNavigate} />
+      )}
 
       {/* 2. The Auth, 2FA Verification & Password Recovery Flow */}
       {(currentPage === 'login' || currentPage === 'signup' || currentPage === 'recovery' || currentPage === 'mfa') && (

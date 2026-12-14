@@ -1534,6 +1534,34 @@ export default function Website({ onNavigate }) {
                 </a>
               ))}
             </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+              <span style={{ fontFamily: mono, fontSize: '9.5px', color: '#fff', fontWeight: '700', letterSpacing: '0.08em' }}>
+                LEGAL
+              </span>
+              <a
+                href="/privacy"
+                onClick={(e) => {
+                  e.preventDefault();
+                  onNavigate('privacy');
+                }}
+                style={{ fontSize: '12px', color: '#a1a1aa', textDecoration: 'none' }}
+                className="nav-link-hover"
+              >
+                Privacy Policy
+              </a>
+              <a
+                href="/terms"
+                onClick={(e) => {
+                  e.preventDefault();
+                  onNavigate('terms');
+                }}
+                style={{ fontSize: '12px', color: '#a1a1aa', textDecoration: 'none' }}
+                className="nav-link-hover"
+              >
+                Terms of Service
+              </a>
+            </div>
           </div>
         </div>
       </footer>
