@@ -808,7 +808,7 @@ class LiveMobilityTelemetry:
             ipv4_transport = httpx.AsyncHTTPTransport(local_address="0.0.0.0")
             async with httpx.AsyncClient(
                 transport=ipv4_transport,
-                timeout=httpx.Timeout(3.5, connect=2.5),
+                timeout=httpx.Timeout(7.5, connect=3.0),
             ) as wigle_client:
                 for _ in range(wigle_pool.count):
                     raw_token = (wigle_pool.next_key() or "").strip().strip('"').strip("'")
@@ -825,7 +825,8 @@ class LiveMobilityTelemetry:
                             headers={"Authorization": auth_header, "Accept": "application/json"},
                         )
                         if res.status_code in (401, 402, 429):
-                            wigle_pool.mark_cooldown(raw_token, 3600.0)
+                            cd_sec = 21600.0 if res.status_code == 429 else 3600.0
+                            wigle_pool.mark_cooldown(raw_token, cd_sec)
                             logger.warning(f"⚡ WiGLE key hit HTTP {res.status_code}; rotating to next account key.")
                             continue
                         if res.status_code == 200:
@@ -838,7 +839,11 @@ class LiveMobilityTelemetry:
                                     f"📡 WiGLE RF Survey Locked ({lat:.4f},{lon:.4f}): {wigle_bssids} commercial BSSIDs."
                                 )
                                 break
-                            logger.warning(f"⚠️ WiGLE returned success=False: {data.get('message')}")
+                            msg = str(data.get("message") or "")
+                            logger.warning(f"⚠️ WiGLE returned success=False: {msg}")
+                            if any(w in msg.lower() for w in ("too many", "auth", "limit", "denied")):
+                                wigle_pool.mark_cooldown(raw_token, 21600.0)
+                                continue
                             break
                     except (httpx.TimeoutException, httpx.ConnectError) as e:
                         _WIGLE_UNREACHABLE_UNTIL = time.monotonic() + 300.0
