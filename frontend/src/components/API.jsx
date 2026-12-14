@@ -490,7 +490,7 @@ export default function APIView() {
                     </button>
 
                     <a
-                      href={`mailto:team@1ntegr.com?subject=${encodeURIComponent(
+                      href={`mailto:support@1ntegr.app?subject=${encodeURIComponent(
                         `1ntegr Enterprise API License Inquiry (${accessState.requestId || 'NEW'})`
                       )}&body=${encodeURIComponent(
                         `Organization: ${orgName}\nWork Email: ${contactEmail}\nRequest ID: ${accessState.requestId || 'Pending'}\nExpected Volume: ${expectedVolume}\nUse Case: ${useCase}`

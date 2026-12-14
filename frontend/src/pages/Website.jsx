@@ -1425,6 +1425,16 @@ export default function Website({ onNavigate }) {
               </div>
             ))}
           </div>
+          <p style={{ textAlign: 'center', fontSize: '12px', color: '#a1a1aa', marginTop: '20px', marginBottom: 0 }}>
+            Still have questions? Reach the <span style={{ color: '#fff', fontWeight: '600' }}>1ntegr</span> support team at{' '}
+            <a
+              href="mailto:support@1ntegr.app"
+              style={{ color: '#10b981', textDecoration: 'underline', textUnderlineOffset: '3px' }}
+            >
+              support@1ntegr.app
+            </a>
+            .
+          </p>
         </div>
       </section>
 
@@ -1467,6 +1477,16 @@ export default function Website({ onNavigate }) {
             </div>
             <p style={{ fontSize: '12px', color: '#71717a', maxWidth: '270px', lineHeight: '1.55', margin: 0 }}>
               Real-time physical commercial intelligence. Verified cash velocity, live buyers, and Living Citations.
+            </p>
+            <p style={{ fontSize: '12px', color: '#a1a1aa', marginTop: '14px', marginBottom: 0, lineHeight: '1.55' }}>
+              Need help? Reach the <span style={{ color: '#fff', fontWeight: '600' }}>1ntegr</span> support team at{' '}
+              <a
+                href="mailto:support@1ntegr.app"
+                style={{ color: '#10b981', textDecoration: 'underline', textUnderlineOffset: '3px' }}
+              >
+                support@1ntegr.app
+              </a>
+              .
             </p>
           </div>
 

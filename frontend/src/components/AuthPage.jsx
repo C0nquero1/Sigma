@@ -1323,6 +1323,25 @@ export default function AuthPage({ initialMode = 'login', onNavigate, onAuthenti
             </div>
           </>
         )}
+        <div
+          style={{
+            marginTop: '18px',
+            paddingTop: '14px',
+            borderTop: '1px solid rgba(255,255,255,0.08)',
+            textAlign: 'center',
+            fontSize: '11.5px',
+            color: '#71717a',
+          }}
+        >
+          Need help? Reach the <span style={{ color: '#d4d4d8', fontWeight: '600' }}>1ntegr</span> support team at{' '}
+          <a
+            href="mailto:support@1ntegr.app"
+            style={{ color: '#10b981', textDecoration: 'underline', textUnderlineOffset: '3px' }}
+          >
+            support@1ntegr.app
+          </a>
+          .
+        </div>
       </div>
 
       <style>{`
