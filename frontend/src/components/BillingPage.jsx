@@ -424,20 +424,42 @@ export function PlanPaywallModal({ isOpen, reason = 'onboarding', onClose, onPla
   const [cycle, setCycle] = useState('monthly');
   const [checkoutCurrency, setCheckoutCurrency] = useState(() => detectDefaultCheckoutCurrency());
   const [billing, setBilling] = useState(() => getBillingState());
+  const [billingLoaded, setBillingLoaded] = useState(false);
   const [processingPlan, setProcessingPlan] = useState(null);
   const [checkoutError, setCheckoutError] = useState('');
 
   useEffect(() => {
-    if (isOpen) {
-      setCheckoutError('');
-      syncBillingFromBackend().then((synced) => setBilling(synced));
+    let active = true;
+    if (!isOpen) {
+      setBillingLoaded(false);
+      return undefined;
     }
-  }, [isOpen]);
+    setCheckoutError('');
+    setBillingLoaded(false);
+    syncBillingFromBackend().then((synced) => {
+      if (!active) return;
+      const hasQuota =
+        synced.plan === 'premium' ||
+        Number(synced.scansUsed || 0) < Number(synced.scanLimit || 0);
+      if (reason !== 'manual' && hasQuota) {
+        if (onClose) onClose();
+        return;
+      }
+      setBilling(synced);
+      setBillingLoaded(true);
+    });
+    return () => {
+      active = false;
+    };
+  }, [isOpen, reason]);
 
-  if (!isOpen) return null;
+  if (!isOpen || !billingLoaded) return null;
 
   const isExhausted = reason === 'exhausted';
   const activeCoupon = billing.coupon;
+  const currentPlanLabel =
+    billing.plan === 'premium' ? 'Premium' : billing.plan === 'pro' ? 'Pro' : 'Free';
+  const currentLimitLabel = billing.plan === 'premium' ? 'Unlimited' : billing.scanLimit;
 
   const handleApplyCoupon = (couponObj) => {
     const next = saveBillingState({ ...billing, coupon: couponObj });
@@ -518,18 +540,20 @@ export function PlanPaywallModal({ isOpen, reason = 'onboarding', onClose, onPla
           <div>
             <div style={{ fontFamily: mono, fontSize: '9px', color: '#10b981', fontWeight: '700', letterSpacing: '0.12em', marginBottom: '4px' }}>
               {isExhausted
-                ? `MONTHLY QUOTA REACHED // ${billing.scansUsed}/${billing.scanLimit} SCANS USED`
-                : 'WORKSPACE ACCESS // SELECT YOUR PLAN'}
+                ? `MONTHLY QUOTA REACHED // ${currentPlanLabel.toUpperCase()} PLAN · ${billing.scansUsed}/${currentLimitLabel} SCANS USED`
+                : `CURRENT PLAN: ${currentPlanLabel.toUpperCase()} // ${billing.scansUsed}/${currentLimitLabel} SCANS USED`}
             </div>
             <h2 className="bil-modal-title" style={{ fontSize: '20px', fontWeight: '700', letterSpacing: '-0.03em', margin: '0 0 4px 0' }}>
               {isExhausted
-                ? 'You have used your 2 free scans for this month'
-                : 'Choose how you read physical reality'}
+                ? `You have used your ${billing.scanLimit} ${currentPlanLabel} scans for this month`
+                : `You are currently on the ${currentPlanLabel} plan`}
             </h2>
             <p style={{ fontSize: '12px', color: '#a1a1aa', margin: 0, lineHeight: 1.45 }}>
               {isExhausted
-                ? 'Upgrade to Pro or Premium to continue running real-time corridor scans immediately, or wait for your monthly reset.'
-                : 'Start with 2 free scans every month, or unlock daily Business Intel and unlimited scans. API access is licensed separately.'}
+                ? billing.plan === 'pro'
+                  ? 'Upgrade to Premium to unlock unlimited real-time corridor scans immediately, or wait for your monthly reset.'
+                  : 'Upgrade to Pro or Premium to continue running real-time corridor scans immediately, or wait for your monthly reset.'
+                : 'Upgrade anytime to unlock higher monthly capacity or daily Business Intel. API access is licensed separately.'}
             </p>
           </div>
 
@@ -584,18 +608,26 @@ export function PlanPaywallModal({ isOpen, reason = 'onboarding', onClose, onPla
             <button
               type="button"
               onClick={onClose}
+              aria-label="Close billing modal"
+              title="Close"
               style={{
                 background: 'transparent',
                 border: '1px solid rgba(255,255,255,0.14)',
                 borderRadius: '6px',
                 color: '#a1a1aa',
-                padding: '5px 8px',
-                fontFamily: mono,
-                fontSize: '9px',
+                width: '28px',
+                height: '28px',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                padding: 0,
                 cursor: 'pointer',
               }}
             >
-              CLOSE
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <line x1="18" y1="6" x2="6" y2="18" />
+                <line x1="6" y1="6" x2="18" y2="18" />
+              </svg>
             </button>
           </div>
         </div>

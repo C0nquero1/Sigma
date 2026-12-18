@@ -7,7 +7,7 @@ import DeepAnalysisTab from '../components/DeepAnalysisTab';
 import BusinessDashboard from '../components/BusinessDashboard';
 import API from '../components/API';
 import ExportData from '../components/ExportData';
-import BillingPage, { PlanPaywallModal, hasRemainingScans, recordScanUsage } from '../components/BillingPage';
+import BillingPage, { PlanPaywallModal, hasRemainingScans, recordScanUsage, syncBillingFromBackend } from '../components/BillingPage';
 import Website from './Website';
 import SettingsPage from '../components/SettingsPage';
 import BrandMark from '../components/BrandMark';
@@ -39,6 +39,7 @@ export default function Dashboard({ onNavigate, isAuthenticated = true }) {
   const [searchQuery, setSearchQuery] = useState('');
   const [activeTourNode, setActiveTourNode] = useState(null);
   const [paywallReason, setPaywallReason] = useState(null); // null | 'onboarding' | 'exhausted'
+  const [billingLoaded, setBillingLoaded] = useState(false);
 
   const resetChatSession = () => {
     setChatHistory([]);
@@ -65,10 +66,12 @@ export default function Dashboard({ onNavigate, isAuthenticated = true }) {
     }
   }, [isMobile, mobilePane]);
 
-  // Trigger plan paywall ONLY AFTER authentication completes + clear session state on sign-out
+  // Hydrate real billing state after auth; auto-show paywall ONLY when quota is exhausted
   useEffect(() => {
+    let active = true;
     if (!isAuthenticated) {
       setPaywallReason(null);
+      setBillingLoaded(false);
       setChatHistory([]);
       setScanData(null);
       setScanError(null);
@@ -76,17 +79,24 @@ export default function Dashboard({ onNavigate, isAuthenticated = true }) {
       setResolvedLocation(null);
       setSearchQuery('');
       setContextHub('System Initialized');
-      return;
+      return undefined;
     }
-    try {
-      const seen = sessionStorage.getItem('sigma_paywall_seen');
-      if (!seen) {
-        sessionStorage.setItem('sigma_paywall_seen', '1');
-        setPaywallReason('onboarding');
-      }
-    } catch {
-      // ignore storage restrictions
-    }
+    setBillingLoaded(false);
+    syncBillingFromBackend()
+      .then((synced) => {
+        if (!active) return;
+        setBillingLoaded(true);
+        const exhausted =
+          synced.plan !== 'premium' &&
+          Number(synced.scansUsed || 0) >= Number(synced.scanLimit || 0);
+        setPaywallReason(exhausted ? 'exhausted' : null);
+      })
+      .catch(() => {
+        if (active) setBillingLoaded(true);
+      });
+    return () => {
+      active = false;
+    };
   }, [isAuthenticated]);
 
   // CRITICAL FIX: Automatically close Deep Analysis when navigating away
@@ -97,8 +107,18 @@ export default function Dashboard({ onNavigate, isAuthenticated = true }) {
   }, [activePage]);
 
   const executeIntelligenceScan = async (promptText, candidateToForce = null) => {
-    // Enforce monthly scan quota before calling backend
-    if (!hasRemainingScans()) {
+    // Enforce monthly scan quota using hydrated billing state before calling backend
+    if (!billingLoaded) {
+      const synced = await syncBillingFromBackend();
+      setBillingLoaded(true);
+      const hasQuota =
+        synced.plan === 'premium' ||
+        Number(synced.scansUsed || 0) < Number(synced.scanLimit || 0);
+      if (!hasQuota) {
+        setPaywallReason('exhausted');
+        return;
+      }
+    } else if (!hasRemainingScans()) {
       setPaywallReason('exhausted');
       return;
     }
@@ -168,7 +188,7 @@ export default function Dashboard({ onNavigate, isAuthenticated = true }) {
     >
       {/* Plan Paywall Modal (Post-Auth Onboarding + Monthly Scan Limit Exhausted) */}
       <PlanPaywallModal
-        isOpen={isAuthenticated && Boolean(paywallReason)}
+        isOpen={isAuthenticated && billingLoaded && Boolean(paywallReason)}
         reason={paywallReason || 'onboarding'}
         onClose={() => setPaywallReason(null)}
       />

@@ -1201,7 +1201,7 @@ export default function AuthPage({ initialMode = 'login', onNavigate, onAuthenti
             <form style={{ display: 'flex', flexDirection: 'column', gap: '14px' }} onSubmit={handleEmailSubmit}>
               {!isLogin && (
                 <div>
-                  <label className="auth-label">Workspace Name</label>
+                  <label className="auth-label">Name</label>
                   <div className="input-group">
                     <span className="input-icon">
                       <IconWorkspace size={15} />

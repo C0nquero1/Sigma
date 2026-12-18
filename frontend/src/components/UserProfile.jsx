@@ -1,17 +1,96 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
+import { supabase } from '../lib/supabaseClient';
 
 const sans = "'Inter', 'SF Pro Display', -apple-system, BlinkMacSystemFont, sans-serif";
 const mono = "'JetBrains Mono', 'Geist Mono', ui-monospace, SFMono-Regular, monospace";
 
+const extractProfileName = (user) => {
+  if (!user) return '';
+  const meta = user.user_metadata || {};
+  const raw =
+    meta.full_name ||
+    meta.name ||
+    meta.workspace_name ||
+    meta.given_name ||
+    meta.preferred_username ||
+    meta.user_name ||
+    '';
+  const trimmed = String(raw).trim();
+  if (trimmed) return trimmed;
+  if (user.email) {
+    const local = String(user.email).split('@')[0] || '';
+    return local ? local.charAt(0).toUpperCase() + local.slice(1) : '';
+  }
+  return '';
+};
+
+const getInitials = (name, email) => {
+  const clean = String(name || '').trim();
+  if (clean) {
+    const parts = clean.split(/\s+/).filter(Boolean);
+    if (parts.length >= 2) return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+    return clean.slice(0, 2).toUpperCase();
+  }
+  const em = String(email || '').trim();
+  if (em) return em.split('@')[0].slice(0, 2).toUpperCase();
+  return '--';
+};
+
 export default function UserProfile({ navExpanded, setActivePage }) {
   const [isHovered, setIsHovered] = useState(false);
+  const [userInfo, setUserInfo] = useState({ name: '', email: '', loaded: false });
+
+  useEffect(() => {
+    let mounted = true;
+
+    const applyUser = (user) => {
+      if (!mounted) return;
+      if (!user) {
+        setUserInfo({ name: '', email: '', loaded: true });
+        return;
+      }
+      setUserInfo({
+        name: extractProfileName(user),
+        email: String(user.email || '').trim(),
+        loaded: true,
+      });
+    };
+
+    if (!supabase) {
+      setUserInfo({ name: '', email: '', loaded: true });
+      return undefined;
+    }
+
+    supabase.auth.getSession().then(({ data }) => {
+      if (data?.session?.user) applyUser(data.session.user);
+    }).catch(() => {});
+
+    supabase.auth.getUser().then(({ data }) => {
+      applyUser(data?.user || null);
+    }).catch(() => {
+      if (mounted) setUserInfo((prev) => ({ ...prev, loaded: true }));
+    });
+
+    const { data: authListener } = supabase.auth.onAuthStateChange((_event, session) => {
+      applyUser(session?.user || null);
+    });
+
+    return () => {
+      mounted = false;
+      authListener?.subscription?.unsubscribe();
+    };
+  }, []);
+
+  const displayName = userInfo.name || (userInfo.loaded ? 'Account' : '...');
+  const displayEmail = userInfo.email || '';
+  const initials = userInfo.name || userInfo.email ? getInitials(userInfo.name, userInfo.email) : '--';
 
   return (
     <div
       onClick={() => setActivePage('Settings')}
       onMouseEnter={() => setIsHovered(true)}
       onMouseLeave={() => setIsHovered(false)}
-      title={!navExpanded ? 'Founder · Account Settings' : undefined}
+      title={!navExpanded ? `${displayName} · Account Settings` : undefined}
       style={{
         display: 'flex',
         alignItems: 'center',
@@ -47,7 +126,7 @@ export default function UserProfile({ navExpanded, setActivePage }) {
               transition: 'border-color 0.18s ease',
             }}
           >
-            FD
+            {initials}
           </div>
           {/* Refined Live Presence Indicator */}
           <div
@@ -75,10 +154,12 @@ export default function UserProfile({ navExpanded, setActivePage }) {
                 fontFamily: sans,
                 letterSpacing: '-0.015em',
                 whiteSpace: 'nowrap',
+                textOverflow: 'ellipsis',
+                overflow: 'hidden',
                 lineHeight: 1.25,
               }}
             >
-              Founder
+              {displayName}
             </span>
             <span
               style={{
@@ -91,7 +172,7 @@ export default function UserProfile({ navExpanded, setActivePage }) {
                 marginTop: '2px',
               }}
             >
-              admin@streetai.io
+              {displayEmail}
             </span>
           </div>
         )}
