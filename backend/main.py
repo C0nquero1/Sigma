@@ -680,6 +680,7 @@ async def _execute_street_intelligence(
         planet_phys = temporal_payload.get("planetary_physics", {})
         is_day = bool(planet_phys.get("is_day", True))
         local_hr = int(planet_phys.get("local_hour", 12))
+        local_min = int(planet_phys.get("local_minute", temp_mob.get("local_minute", 0)) or 0)
         rain_mm = float(planet_phys.get("precipitation_mm", 0.0) or 0.0)
 
         # Step 5: Execute Zero-Simulation Cohort Cash Velocity & Double-Entry Treasury Float
@@ -695,6 +696,7 @@ async def _execute_street_intelligence(
             sector_breakdown=sector_breakdown,
             empirical_scope=empirical_scope,
             local_hour=local_hr,
+            local_minute=local_min,
             precipitation_mm=rain_mm,
             pricing_payload=pricing_payload,
             temporal_payload=temporal_payload,
@@ -1050,6 +1052,7 @@ async def stream_street_intelligence(websocket: WebSocket):
                 planet_phys = temporal_payload.get("planetary_physics", {})
                 is_day = bool(planet_phys.get("is_day", True))
                 local_hr = int(planet_phys.get("local_hour", 12))
+                local_min = int(planet_phys.get("local_minute", temp_mob.get("local_minute", 0)) or 0)
                 rain_mm = float(planet_phys.get("precipitation_mm", 0.0) or 0.0)
 
                 metrics = metrics_engine.execute_plan(
@@ -1064,6 +1067,7 @@ async def stream_street_intelligence(websocket: WebSocket):
                     sector_breakdown=sector_breakdown,
                     empirical_scope=empirical_scope,
                     local_hour=local_hr,
+                    local_minute=local_min,
                     precipitation_mm=rain_mm,
                     pricing_payload=pricing_payload,
                     temporal_payload=temporal_payload,

@@ -25,14 +25,22 @@ class MetricExecutionEngine:
         clock_open_ratio: Optional[float],
         osm_schedules_count: int = 0,
         congestion_idx: float = 1.0,
+        local_minute: int = 0,
+        open_min: int = 0,
+        close_min: int = 0,
     ) -> Tuple[str, bool]:
+        cur_m = local_hour * 60 + max(0, min(59, int(local_minute)))
+        open_m = open_hr * 60 + max(0, min(59, int(open_min)))
+        close_m = close_hr * 60 + (0 if close_hr >= 24 else max(0, min(59, int(close_min))))
         in_window = (
-            (open_hr <= local_hour < close_hr)
-            if close_hr > open_hr
-            else (local_hour >= open_hr or local_hour < close_hr)
+            True
+            if open_m == close_m
+            else (open_m <= cur_m < close_m)
+            if close_m > open_m
+            else (cur_m >= open_m or cur_m < close_m)
         )
         in_core_daytime = (
-            close_hr > open_hr and (open_hr < local_hour < close_hr - 1)
+            close_m > open_m and ((open_m + 60) <= cur_m < (close_m - 60))
         )
         observed_open_flag: Optional[bool] = (
             (clock_open_ratio >= 0.20) if clock_open_ratio is not None else None
@@ -41,26 +49,29 @@ class MetricExecutionEngine:
         # Preserve explicit live evening extensions (e.g. night markets active past nominal close_hr)
         if not in_window:
             evening_live_open = (
-                close_hr > open_hr
-                and close_hr <= local_hour <= 23
+                close_m > open_m
+                and close_m <= cur_m <= (23 * 60 + 59)
                 and clock_open_ratio is not None
-                and clock_open_ratio >= 0.35
+                and (
+                    clock_open_ratio >= 0.35
+                    or (clock_open_ratio >= 0.15 and cur_m <= min(23 * 60 + 59, close_m + 240))
+                )
             )
             if evening_live_open:
                 return "CLOSING_HOUR", True
 
         if clock_open_ratio is not None and clock_open_ratio < 0.20:
             if not in_core_daytime or (osm_schedules_count >= 3 and congestion_idx < 1.35):
-                raw_phase = "CLOSED_PRE_OPEN" if local_hour <= open_hr else "AFTER_HOURS_CLOSED"
+                raw_phase = "CLOSED_PRE_OPEN" if cur_m <= open_m else "AFTER_HOURS_CLOSED"
             else:
                 raw_phase = "ACTIVE_TRADING"
         elif not in_window:
-            raw_phase = "CLOSED_PRE_OPEN" if local_hour < open_hr else "AFTER_HOURS_CLOSED"
-        elif local_hour == open_hr:
+            raw_phase = "CLOSED_PRE_OPEN" if cur_m < open_m else "AFTER_HOURS_CLOSED"
+        elif open_m != close_m and ((cur_m - open_m) % 1440) < 60:
             raw_phase = "OPENING_HOUR"
-        elif close_hr > open_hr and local_hour == close_hr - 1:
+        elif close_m > open_m and (close_m - 60) <= cur_m < close_m:
             raw_phase = "CLOSING_HOUR"
-        elif peak_start <= peak_end and (peak_start <= local_hour <= peak_end):
+        elif peak_start <= peak_end and (peak_start * 60 <= cur_m <= peak_end * 60 + 59):
             raw_phase = "PEAK_TRADING_WINDOW"
         else:
             raw_phase = "ACTIVE_TRADING"
@@ -72,6 +83,9 @@ class MetricExecutionEngine:
             close_hour=close_hr,
             is_open_now=observed_open_flag,
             live_traffic_active=(congestion_idx > 1.15),
+            local_minute=local_minute,
+            open_minute=open_min,
+            close_minute=close_min,
         )
         is_open = phase not in ("AFTER_HOURS_CLOSED", "CLOSED_PRE_OPEN")
         return phase, is_open
@@ -96,10 +110,22 @@ class MetricExecutionEngine:
         forex_payload: Optional[Dict[str, Any]] = None,
         gateway_payload: Optional[Dict[str, Any]] = None,
         capacity_payload: Optional[Dict[str, Any]] = None,
+        local_minute: Optional[int] = None,
     ) -> Dict[str, Any]:
         sectors = sector_breakdown or []
         pricing_info = pricing_payload or {}
         temp_mob = (temporal_payload or {}).get("mobile_device_telemetry", {})
+        planet_phys = (temporal_payload or {}).get("planetary_physics", {})
+        if local_minute is None:
+            raw_min = planet_phys.get("local_minute", temp_mob.get("local_minute", 0))
+            local_min = max(0, min(59, int(raw_min or 0)))
+        else:
+            local_min = max(0, min(59, int(local_minute)))
+        local_time_hhmm = str(
+            planet_phys.get("local_time_hhmm")
+            or temp_mob.get("local_time_hhmm")
+            or f"{local_hour:02d}:{local_min:02d}"
+        )
         raw_crowd = (crowd_payload or {}).get("raw_physical_telemetry", {})
         forex_info = forex_payload or {}
         gw_info = gateway_payload or {}
@@ -125,7 +151,9 @@ class MetricExecutionEngine:
         # 2. Scope Parameters
         if empirical_scope:
             open_hr = int(empirical_scope.get("open_hour", 8))
+            open_min = max(0, min(59, int(empirical_scope.get("open_minute", 0) or 0)))
             close_hr = int(empirical_scope.get("close_hour", 19))
+            close_min = 0 if close_hr >= 24 else max(0, min(59, int(empirical_scope.get("close_minute", 0) or 0)))
             peak_start = int(empirical_scope.get("peak_start_hour", 10))
             peak_end = int(empirical_scope.get("peak_end_hour", 15))
             active_hrs = max(1.0, float(empirical_scope.get("active_operating_hours", 11.0)))
@@ -142,7 +170,7 @@ class MetricExecutionEngine:
             base_conv_pct = float(empirical_scope.get("buyer_conversion_rate_baseline_pct", 0.0) or 0.0)
             buys_per_visitor = max(1.0, float(empirical_scope.get("purchases_per_visitor", 1.5) or 1.5))
         else:
-            open_hr, close_hr, peak_start, peak_end = 8, 19, 10, 15
+            open_hr, open_min, close_hr, close_min, peak_start, peak_end = 8, 0, 19, 0, 10, 15
             active_hrs = 11.0
             scoped_stalls = 0
             total_stalls_complex = 0
@@ -169,6 +197,9 @@ class MetricExecutionEngine:
             clock_open_ratio,
             osm_schedules_count=osm_schedules_count,
             congestion_idx=congestion_idx,
+            local_minute=local_min,
+            open_min=open_min,
+            close_min=close_min,
         )
 
         # 3. Verified Weather & Event Modulator (damps unconfirmed social buzz to <= +5% physical lift)
@@ -320,8 +351,11 @@ class MetricExecutionEngine:
         if exact_unit_price > 0:
             effective_stall_ticket = round(exact_unit_price, 2)
             effective_visitor_spend = round(exact_unit_price * buys_per_visitor, 2)
-            if live_price_coverage_pct < 50.0 and emp_spend_scope > 0 and (effective_visitor_spend > emp_spend_scope * 4.0):
-                effective_visitor_spend = round(math.sqrt(effective_visitor_spend * emp_spend_scope), 2)
+            if live_price_coverage_pct < 50.0 and emp_spend_scope > 0 and (
+                effective_visitor_spend > emp_spend_scope * 2.0 or effective_visitor_spend < emp_spend_scope * 0.5
+            ):
+                live_w = max(0.20, min(0.50, live_price_coverage_pct / 100.0))
+                effective_visitor_spend = round((effective_visitor_spend ** live_w) * (emp_spend_scope ** (1.0 - live_w)), 2)
                 effective_stall_ticket = round(effective_visitor_spend / max(1.0, buys_per_visitor), 2)
         else:
             effective_visitor_spend = round(emp_spend_scope, 2)
@@ -411,7 +445,9 @@ class MetricExecutionEngine:
         verification_scorecard = {
             "realtime_market_phase": realtime_phase,
             "local_hour_observed": local_hour,
-            "operating_window_local": f"{open_hr:02d}:00-{close_hr:02d}:00",
+            "local_minute_observed": local_min,
+            "local_time_observed_hhmm": local_time_hhmm,
+            "operating_window_local": f"{open_hr:02d}:{open_min:02d}-{close_hr:02d}:{close_min:02d}",
             "is_physically_open_now": is_open_now,
             "is_instantaneous_flow_verified": is_instantaneous_flow_verified,
             "is_footfall_sensor_modeled": is_footfall_sensor_modeled,
@@ -443,7 +479,7 @@ class MetricExecutionEngine:
         }
 
         logger.info(
-            f"💰 Empirical Cash Velocity Locked [{realtime_phase} @ {local_hour:02d}:00 local | Hours {open_hr:02d}:00-{close_hr:02d}:00 | {visitor_provenance}] | "
+            f"💰 Empirical Cash Velocity Locked [{realtime_phase} @ {local_time_hhmm} local | Hours {open_hr:02d}:{open_min:02d}-{close_hr:02d}:{close_min:02d} | {visitor_provenance}] | "
             f"Trading Benchmark Visitors: {hourly_visitors_trading:,}/hr ({daily_visitors_trading:,}/day) | "
             f"LIVE NOW Visitors: {instantaneous_visitors_hr:,}/hr | "
             f"Active Buyers (Trading / LIVE NOW): {active_buyers_trading_window:,} / {active_buyers_now_clock:,} "

@@ -68,6 +68,28 @@ def _infer_hours_from_osm_tags(oh_list: List[str]) -> Tuple[Optional[int], Optio
     return None, None
 
 
+def _infer_hours_and_minutes_from_osm_tags(
+    oh_list: List[str],
+) -> Tuple[Optional[int], Optional[int], Optional[int], Optional[int]]:
+    opens_m: List[int] = []
+    closes_m: List[int] = []
+    for oh in oh_list:
+        for m in re.finditer(r"(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})", oh or ""):
+            sh, sm, eh, em = int(m.group(1)), int(m.group(2)), int(m.group(3)), int(m.group(4))
+            if 0 <= sh <= 23 and 0 <= sm <= 59 and 0 <= eh <= 24 and 0 <= em <= 59:
+                om, cm = sh * 60 + sm, eh * 60 + em
+                if cm > om:
+                    opens_m.append(om)
+                    closes_m.append(cm)
+    if opens_m and closes_m:
+        opens_m.sort()
+        closes_m.sort()
+        om = opens_m[len(opens_m) // 2]
+        cm = closes_m[len(closes_m) // 2]
+        return om // 60, om % 60, min(24, cm // 60), (0 if cm // 60 >= 24 else cm % 60)
+    return None, None, None, None
+
+
 def _ddgs_corpus_search_sync(query: str, max_results: int = 8) -> List[str]:
     """Pulls clean open-web municipal & census snippets via DuckDuckGo (`ddgs`)."""
     try:
@@ -328,13 +350,13 @@ class EmpiricalScopeEngine:
         commodity: str,
         spatial_snapshot: Dict[str, Any],
     ) -> Dict[str, Any]:
-        clean_comm = (commodity or "general_merchandise").strip().lower()
+        clean_comm = re.sub(r"[^a-z0-9]+", "_", (commodity or "general_merchandise").strip().lower()).strip("_") or "general_merchandise"
         cache_key = f"scope_v4:{round(lat, 3)}:{round(lon, 3)}:{local_currency}:{clean_comm}"
         if cache_key in self._scope_cache:
             return self._scope_cache[cache_key]
 
         persisted = llm_router.get_cached(cache_key)
-        if isinstance(persisted, dict) and persisted.get("is_visitors_corpus_documented") is True:
+        if isinstance(persisted, dict) and (persisted.get("is_visitors_corpus_documented") is True or int(persisted.get("registered_stalls_complex", 0) or 0) > 0):
             self._scope_cache[cache_key] = persisted
             return persisted
 
@@ -347,7 +369,7 @@ class EmpiricalScopeEngine:
             search_target = wiki_geo[0]["title"]
 
         geom_obs = self._measure_observed_3d_osm_geometry(lat, lon, spatial_snapshot)
-        osm_open_hr, osm_close_hr = _infer_hours_from_osm_tags(
+        osm_open_hr, osm_open_min, osm_close_hr, osm_close_min = _infer_hours_and_minutes_from_osm_tags(
             spatial_snapshot.get("osm_opening_hours_observed", [])
         )
         corpus = await self._gather_whole_internet_empirical_corpus(
@@ -418,11 +440,17 @@ class EmpiricalScopeEngine:
 
         open_hr = osm_open_hr if osm_open_hr is not None else _safe_int(parsed.get("open_hour"), 8)
         close_hr = osm_close_hr if osm_close_hr is not None else _safe_int(parsed.get("close_hour"), 19)
+        open_min = osm_open_min if osm_open_min is not None else 0
+        close_min = osm_close_min if osm_close_min is not None else 0
         if close_hr > open_hr and (close_hr - open_hr) < 6:
-            open_hr, close_hr = 8, 19
+            open_hr, close_hr, open_min, close_min = 8, 19, 0, 0
         open_hr = max(0, min(23, open_hr))
         close_hr = max(1, min(24, close_hr))
-        active_hours = float(close_hr - open_hr) if close_hr > open_hr else float((24 - open_hr) + close_hr)
+        open_min = max(0, min(59, int(open_min)))
+        close_min = 0 if close_hr >= 24 else max(0, min(59, int(close_min)))
+        open_m = open_hr * 60 + open_min
+        close_m = close_hr * 60 + close_min
+        active_hours = ((close_m - open_m) if close_m > open_m else ((1440 - open_m) + close_m)) / 60.0
         active_hours = max(4.0, min(24.0, active_hours))
 
         llm_visitors = _safe_int(parsed.get("daily_visitors_complex"), 0)
@@ -468,7 +496,9 @@ class EmpiricalScopeEngine:
             "is_visitors_corpus_documented": is_visitors_documented,
             "active_operating_hours": active_hours,
             "open_hour": open_hr,
+            "open_minute": open_min,
             "close_hour": close_hr,
+            "close_minute": close_min,
             "hours_source": "OSM_OPENING_HOURS_TAGS" if osm_open_hr is not None else "CORPUS_OR_DEFAULT_WINDOW",
             "peak_start_hour": peak_start,
             "peak_end_hour": peak_end,
@@ -489,7 +519,7 @@ class EmpiricalScopeEngine:
             f"👁️ Empirical Scope Locked for '{search_target}' [{clean_comm}]: "
             f"{buildings} buildings | {scoped_stalls:,}/{stalls:,} stalls ({stalls_source}) | "
             f"Documented Footfall: {hourly_visitors_scoped:,}/hr ({daily_visitors_scoped:,}/day, Doc={is_visitors_documented}) | "
-            f"Hours: {open_hr:02d}:00-{close_hr:02d}:00 ({scope_data['hours_source']}) | "
+            f"Hours: {open_hr:02d}:{open_min:02d}-{close_hr:02d}:{close_min:02d} ({scope_data['hours_source']}) | "
             f"Corpus Spend Ref: {local_currency} {visitor_spend_mid:,.2f}"
         )
 

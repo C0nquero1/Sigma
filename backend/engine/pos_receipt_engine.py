@@ -1,3 +1,5 @@
+import math
+import statistics
 import httpx
 import logging
 import asyncio
@@ -14,11 +16,15 @@ class RealLifePOSReceiptEngine:
     Fuses strictly empirical checkout records:
       1. Open Prices API (`/api/v1/proofs?type=RECEIPT`):
          Real photographed paper POS receipts (`receipt_price_total`, `receipt_price_count`).
+         Sample-size gated so 1-3 random national receipts are flagged `LOW_SAMPLE_NATIONAL`
+         instead of being promoted to corridor truth, while remaining usable at n >= 4.
       2. Google Maps Shopper-Reported Spend Midpoints & Recent Review Momentum (reuses cached payload).
       3. National Public Payment Switch Open Data (e.g., BCB Pix OData for Brazil).
     Returns `None` / `verified: False` for any metric not empirically observed on the ground.
     """
     OPEN_PRICES_BASE = "https://prices.openfoodfacts.org/api/v1"
+    MIN_RECEIPTS_FOR_ANCHOR = 4
+    HIGH_CONFIDENCE_RECEIPTS = 5
 
     def __init__(self):
         self.headers = {
@@ -32,9 +38,10 @@ class RealLifePOSReceiptEngine:
         c_up = currency.upper().strip()
         cc_up = (country_code or "").upper().strip()
 
-        receipt_totals: List[float] = []
-        receipt_item_counts: List[int] = []
-        scope_tag = f"NATIONAL_CURRENCY_RECEIPTS_{c_up}"
+        country_totals: List[float] = []
+        country_items: List[int] = []
+        untagged_totals: List[float] = []
+        untagged_items: List[int] = []
 
         try:
             query_params: Dict[str, Any] = {
@@ -47,29 +54,71 @@ class RealLifePOSReceiptEngine:
             if r_pr.status_code == 200:
                 for pr in r_pr.json().get("items", []) or []:
                     loc_obj = pr.get("location") or {}
-                    pr_cc = str(loc_obj.get("osm_address_country_code") or "").upper()
+                    pr_cc = str(loc_obj.get("osm_address_country_code") or "").upper().strip()
                     if cc_up and pr_cc and pr_cc != cc_up:
                         continue
+
                     tot = pr.get("receipt_price_total")
                     cnt = pr.get("receipt_price_count")
-                    if isinstance(tot, (int, float)) and float(tot) > 0:
-                        receipt_totals.append(float(tot))
-                    if isinstance(cnt, int) and 1 <= cnt <= 60:
-                        receipt_item_counts.append(cnt)
+                    valid_tot = (
+                        isinstance(tot, (int, float))
+                        and not isinstance(tot, bool)
+                        and math.isfinite(float(tot))
+                        and float(tot) > 0
+                    )
+                    valid_cnt = (
+                        isinstance(cnt, int)
+                        and not isinstance(cnt, bool)
+                        and 1 <= cnt <= 60
+                    )
+
+                    if cc_up and pr_cc == cc_up:
+                        if valid_tot:
+                            country_totals.append(float(tot))
+                        if valid_cnt:
+                            country_items.append(cnt)
+                    else:
+                        if valid_tot:
+                            untagged_totals.append(float(tot))
+                        if valid_cnt:
+                            untagged_items.append(cnt)
         except Exception as e:
             logger.debug(f"Open Prices receipt proofs pivot ({c_up}): {e}")
 
-        receipt_totals.sort()
-        receipt_item_counts.sort()
-        med_total = round(receipt_totals[len(receipt_totals) // 2], 2) if receipt_totals else None
+        use_country_matched = bool(country_totals)
+        receipt_totals = country_totals if use_country_matched else untagged_totals
+        receipt_item_counts = country_items if use_country_matched else untagged_items
+        n_receipts = len(receipt_totals)
+
+        med_total = round(float(statistics.median(receipt_totals)), 2) if n_receipts else None
         med_items = round(sum(receipt_item_counts) / len(receipt_item_counts), 2) if receipt_item_counts else None
+
+        if n_receipts == 0:
+            scope_tag = "NO_PUBLIC_RECEIPTS"
+            receipt_confidence = "NO_PUBLIC_RECEIPTS"
+            sample_sufficient = False
+        elif n_receipts < self.MIN_RECEIPTS_FOR_ANCHOR:
+            scope_tag = f"NATIONAL_CURRENCY_RECEIPTS_{c_up}" if use_country_matched else f"CURRENCY_ONLY_RECEIPTS_{c_up}"
+            receipt_confidence = "LOW_SAMPLE_NATIONAL"
+            sample_sufficient = False
+        elif n_receipts < self.HIGH_CONFIDENCE_RECEIPTS:
+            scope_tag = f"NATIONAL_CURRENCY_RECEIPTS_{c_up}" if use_country_matched else f"CURRENCY_ONLY_RECEIPTS_{c_up}"
+            receipt_confidence = "MODERATE_SAMPLE_NATIONAL"
+            sample_sufficient = True
+        else:
+            scope_tag = f"NATIONAL_CURRENCY_RECEIPTS_{c_up}" if use_country_matched else f"CURRENCY_ONLY_RECEIPTS_{c_up}"
+            receipt_confidence = "VERIFIED_NATIONAL_SAMPLE" if use_country_matched else "MODERATE_SAMPLE_CURRENCY"
+            sample_sufficient = True
 
         return {
             "nearby_receipt_stores": 0,
-            "receipt_proofs_count": len(receipt_totals),
+            "receipt_proofs_count": n_receipts,
+            "country_matched_receipts_count": len(country_totals),
             "median_receipt_basket_local": med_total,
             "avg_items_per_receipt": med_items,
-            "receipt_scope": scope_tag if receipt_totals else "NO_PUBLIC_RECEIPTS",
+            "receipt_scope": scope_tag,
+            "receipt_confidence": receipt_confidence,
+            "receipt_sample_sufficient": sample_sufficient,
         }
 
     async def _fetch_public_payment_switch_macro(
@@ -123,7 +172,7 @@ class RealLifePOSReceiptEngine:
         country_code: str,
         local_hour: int = 12,
     ) -> Dict[str, Any]:
-        ck = f"pos_emp_v2:{round(lat, 3)}:{round(lon, 3)}:{currency.upper()}:{venue_name.lower()[:30]}"
+        ck = f"pos_emp_v3:{round(lat, 3)}:{round(lon, 3)}:{currency.upper()}:{venue_name.lower()[:30]}"
         cached = llm_router.get_cached(ck)
         if isinstance(cached, dict):
             return cached
@@ -137,12 +186,20 @@ class RealLifePOSReceiptEngine:
 
         gmaps_spend = gmaps_meta.get("reported_spend_midpoint_local")
         receipt_basket = receipts.get("median_receipt_basket_local")
-        observed_basket = gmaps_spend if gmaps_spend is not None else receipt_basket
-        basket_source = (
-            "GMAPS_SHOPPER_REPORTED_SPEND"
-            if gmaps_spend is not None
-            else (receipts["receipt_scope"] if receipt_basket is not None else "UNOBSERVED_NO_PUBLIC_POS")
-        )
+        receipt_count = int(receipts.get("receipt_proofs_count", 0) or 0)
+        receipt_confidence = str(receipts.get("receipt_confidence") or "NO_PUBLIC_RECEIPTS")
+        receipt_sample_sufficient = bool(receipts.get("receipt_sample_sufficient", False))
+
+        if gmaps_spend is not None:
+            observed_basket = gmaps_spend
+            basket_source = "GMAPS_SHOPPER_REPORTED_SPEND"
+        elif receipt_basket is not None and receipt_sample_sufficient:
+            observed_basket = receipt_basket
+            basket_source = receipts["receipt_scope"]
+        else:
+            observed_basket = None
+            basket_source = receipt_confidence if receipt_count > 0 else "UNOBSERVED_NO_PUBLIC_POS"
+
         verified = observed_basket is not None or switch_macro is not None
 
         payload = {
@@ -150,7 +207,11 @@ class RealLifePOSReceiptEngine:
             "observed_basket_total_local": observed_basket,
             "observed_items_per_receipt": receipts.get("avg_items_per_receipt"),
             "basket_source": basket_source,
-            "open_prices_receipts_count": receipts.get("receipt_proofs_count", 0),
+            "receipt_confidence": receipt_confidence,
+            "receipt_sample_sufficient": receipt_sample_sufficient,
+            "open_prices_median_receipt_local": receipt_basket,
+            "open_prices_receipts_count": receipt_count,
+            "open_prices_country_matched_count": receipts.get("country_matched_receipts_count", 0),
             "open_prices_nearby_stores": receipts.get("nearby_receipt_stores", 0),
             "gmaps_reported_spend_samples": gmaps_meta.get("reported_spend_samples", 0),
             "gmaps_recent_review_mentions": gmaps_meta.get("recent_review_mentions", 0),
@@ -160,8 +221,15 @@ class RealLifePOSReceiptEngine:
         if verified:
             logger.info(
                 f"🧾 Empirical POS Anchor Locked [{venue_name}]: Basket={currency.upper()} {observed_basket} "
-                f"({basket_source} | OpenPrices Receipts: {payload['open_prices_receipts_count']} | "
+                f"({basket_source} | Confidence: {receipt_confidence} | "
+                f"OpenPrices Receipts: {payload['open_prices_receipts_count']} | "
                 f"Avg Items/Receipt: {payload['observed_items_per_receipt']})"
+            )
+        elif receipt_count > 0:
+            logger.info(
+                f"🧾 Open Prices Low-Sample Held [{venue_name}]: n={receipt_count}/{self.MIN_RECEIPTS_FOR_ANCHOR} "
+                f"({receipt_confidence}, raw median={currency.upper()} {receipt_basket}, "
+                f"Avg Items/Receipt: {payload['observed_items_per_receipt']}) — kept visible, not promoted to anchor"
             )
 
         llm_router.set_cached(ck, payload, ttl_seconds=3600 if verified else 900)

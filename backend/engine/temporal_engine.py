@@ -46,14 +46,22 @@ def _get_exact_local_datetime(lat: float, lon: float) -> Tuple[datetime, str]:
         if _TZ_FINDER is None:
             _TZ_FINDER = TimezoneFinder(in_memory=True)
         tz_name = _TZ_FINDER.timezone_at(lat=lat, lng=lon)
+        if not tz_name and hasattr(_TZ_FINDER, "timezone_at_land"):
+            tz_name = _TZ_FINDER.timezone_at_land(lat=lat, lng=lon)
         if tz_name:
             return utc_now.astimezone(ZoneInfo(tz_name)), tz_name
-    except Exception:
-        pass
+        logger.warning(f"TimezoneFinder returned None for ({lat}, {lon}); falling back to SOLAR_LON_APPROX")
+    except Exception as e:
+        logger.warning(f"TimezoneFinder/ZoneInfo lookup failed for ({lat}, {lon}): {e}")
     return utc_now + timedelta(hours=round(lon / 15.0)), "SOLAR_LON_APPROX"
 
 
-def _evaluate_osm_opening_hours_string(oh_str: str, local_weekday: int, local_hour: int) -> Optional[bool]:
+def _evaluate_osm_opening_hours_string(
+    oh_str: str,
+    local_weekday: int,
+    local_hour: int,
+    local_minute: int = 0,
+) -> Optional[bool]:
     s = (oh_str or "").strip()
     if not s:
         return None
@@ -63,12 +71,19 @@ def _evaluate_osm_opening_hours_string(oh_str: str, local_weekday: int, local_ho
             return None
         return True
 
+    cur_f = local_hour + (max(0, min(59, int(local_minute))) / 60.0)
     rules = [r.strip() for r in s.split(";") if r.strip()]
     matched_any_rule = False
     is_open = False
 
     for rule in rules:
         low = rule.lower()
+        # Skip holiday/calendar-date exceptions (e.g. "PH off", "Dec 25 off") instead of closing every day
+        if re.search(r"\b(ph|sh|easter|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\b", low):
+            continue
+        if re.search(r"\b\d{1,2}/\d{1,2}\b", low):
+            continue
+
         applies_today = False
         day_ranges = re.findall(r"\b(mo|tu|we|th|fr|sa|su)\s*-\s*(mo|tu|we|th|fr|sa|su)\b", low)
         single_days = re.findall(r"\b(mo|tu|we|th|fr|sa|su)\b", low)
@@ -91,17 +106,25 @@ def _evaluate_osm_opening_hours_string(oh_str: str, local_weekday: int, local_ho
         if not applies_today:
             continue
 
-        if "off" in low or "closed" in low:
-            matched_any_rule = True
-            is_open = False
+        time_spans = re.findall(r"(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})", low)
+        if re.search(r"\b(?:off|closed)\b", low):
+            if time_spans:
+                for sh, sm, eh, em in time_spans:
+                    start_f = int(sh) + int(sm) / 60.0
+                    end_f = int(eh) + int(em) / 60.0
+                    in_off = (start_f <= cur_f < end_f) if end_f >= start_f else (cur_f >= start_f or cur_f < end_f)
+                    if in_off:
+                        matched_any_rule = True
+                        is_open = False
+            else:
+                matched_any_rule = True
+                is_open = False
             continue
 
-        time_spans = re.findall(r"(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})", low)
         for sh, sm, eh, em in time_spans:
             matched_any_rule = True
             start_f = int(sh) + int(sm) / 60.0
             end_f = int(eh) + int(em) / 60.0
-            cur_f = local_hour + 0.5
             if end_f >= start_f:
                 if start_f <= cur_f < end_f:
                     is_open = True
@@ -112,13 +135,23 @@ def _evaluate_osm_opening_hours_string(oh_str: str, local_weekday: int, local_ho
     return is_open if matched_any_rule else None
 
 
-def _is_within_trading_window(local_hour: int, open_hour: int, close_hour: int) -> bool:
-    """Handles both standard daytime windows (07-19) and overnight markets (18-02)."""
-    if open_hour == close_hour:
+def _is_within_trading_window(
+    local_hour: int,
+    open_hour: int,
+    close_hour: int,
+    local_minute: int = 0,
+    open_minute: int = 0,
+    close_minute: int = 0,
+) -> bool:
+    """Handles both standard daytime windows (07:30-18:30) and overnight markets (18:00-02:00)."""
+    cur_m = local_hour * 60 + max(0, min(59, int(local_minute)))
+    open_m = open_hour * 60 + max(0, min(59, int(open_minute)))
+    close_m = close_hour * 60 + max(0, min(59, int(close_minute)))
+    if open_m == close_m:
         return True
-    if open_hour < close_hour:
-        return open_hour <= local_hour < close_hour
-    return local_hour >= open_hour or local_hour < close_hour
+    if open_m < close_m:
+        return open_m <= cur_m < close_m
+    return cur_m >= open_m or cur_m < close_m
 
 
 def enforce_clock_phase_invariant(
@@ -128,27 +161,35 @@ def enforce_clock_phase_invariant(
     close_hour: int,
     is_open_now: Optional[bool],
     live_traffic_active: bool = False,
+    local_minute: int = 0,
+    open_minute: int = 0,
+    close_minute: int = 0,
 ) -> str:
     """
-    Hard temporal invariant:
-      - An hour strictly inside [open_hour, close_hour) can NEVER be labeled AFTER_HOURS_CLOSED.
-      - An hour strictly before open_hour (00:00 .. open_hour-1) is CLOSED_PRE_OPEN.
+    Hard temporal invariant (minute-precise):
+      - Any time strictly inside [open, close) can NEVER be labeled AFTER_HOURS_CLOSED.
+      - Any time strictly before open is CLOSED_PRE_OPEN.
       - First 1-2 hours inside window with Google/OSM is_open_now=False -> OPENING_RAMP.
     """
-    in_window = _is_within_trading_window(local_hour, open_hour, close_hour)
+    in_window = _is_within_trading_window(
+        local_hour, open_hour, close_hour, local_minute, open_minute, close_minute
+    )
+    cur_m = local_hour * 60 + max(0, min(59, int(local_minute)))
+    open_m = open_hour * 60 + max(0, min(59, int(open_minute)))
+    close_m = close_hour * 60 + max(0, min(59, int(close_minute)))
 
     if in_window:
         if phase in ("AFTER_HOURS_CLOSED", "CLOSED_PRE_OPEN"):
-            hours_since_open = (local_hour - open_hour) % 24
-            hours_until_close = (close_hour - local_hour) % 24
-            if hours_until_close <= 1:
+            mins_since_open = (cur_m - open_m) % 1440
+            mins_until_close = (close_m - cur_m) % 1440
+            if mins_until_close <= 60:
                 return "CLOSING_HOUR"
-            if hours_since_open <= 1 and is_open_now is False:
+            if mins_since_open < 120 and is_open_now is False:
                 return "OPENING_RAMP"
             return "ACTIVE_TRADING"
         return phase
 
-    if open_hour < close_hour and local_hour < open_hour:
+    if open_m < close_m and cur_m < open_m:
         return "CLOSED_PRE_OPEN"
     return "AFTER_HOURS_CLOSED"
 
@@ -573,20 +614,13 @@ class DynamicTemporalEngine:
                 if res.status_code == 200:
                     current = res.json().get("current", {})
                     if current:
-                        t_str = str(current.get("time") or "")
-                        local_hr = approx_local_dt.hour
-                        local_wd = approx_local_dt.weekday()
-                        if "T" in t_str:
-                            try:
-                                parsed_dt = datetime.fromisoformat(t_str)
-                                local_hr = parsed_dt.hour
-                                local_wd = parsed_dt.weekday()
-                            except Exception:
-                                pass
                         return {
                             "is_day": current.get("is_day", 1) == 1,
-                            "local_hour": local_hr,
-                            "local_weekday": local_wd,
+                            "local_hour": approx_local_dt.hour,
+                            "local_minute": approx_local_dt.minute,
+                            "local_weekday": approx_local_dt.weekday(),
+                            "local_time_hhmm": approx_local_dt.strftime("%H:%M"),
+                            "local_time_iso": approx_local_dt.isoformat(timespec="seconds"),
                             "iana_timezone": iana_tz,
                             "precipitation_mm": float(current.get("precipitation", 0.0)),
                             "ambient_temperature_c": float(current.get("temperature_2m", 0.0)),
@@ -605,7 +639,10 @@ class DynamicTemporalEngine:
                         return {
                             "is_day": 6 <= approx_local_dt.hour <= 18,
                             "local_hour": approx_local_dt.hour,
+                            "local_minute": approx_local_dt.minute,
                             "local_weekday": approx_local_dt.weekday(),
+                            "local_time_hhmm": approx_local_dt.strftime("%H:%M"),
+                            "local_time_iso": approx_local_dt.isoformat(timespec="seconds"),
                             "iana_timezone": iana_tz,
                             "precipitation_mm": float(nxt1.get("precipitation_amount", 0.0)),
                             "ambient_temperature_c": float(inst.get("air_temperature", 0.0)),
@@ -617,7 +654,10 @@ class DynamicTemporalEngine:
         return {
             "is_day": 6 <= approx_local_dt.hour <= 18,
             "local_hour": approx_local_dt.hour,
+            "local_minute": approx_local_dt.minute,
             "local_weekday": approx_local_dt.weekday(),
+            "local_time_hhmm": approx_local_dt.strftime("%H:%M"),
+            "local_time_iso": approx_local_dt.isoformat(timespec="seconds"),
             "iana_timezone": iana_tz,
             "precipitation_mm": 0.0,
             "ambient_temperature_c": None,
@@ -638,6 +678,8 @@ class DynamicTemporalEngine:
         )
 
         local_hour = int(solar_data.get("local_hour", 12))
+        local_minute = int(solar_data.get("local_minute", 0))
+        local_time_hhmm = str(solar_data.get("local_time_hhmm") or f"{local_hour:02d}:{local_minute:02d}")
         local_weekday = int(solar_data.get("local_weekday", 0))
         rain_mm = float(solar_data.get("precipitation_mm", 0.0) or 0.0)
         is_overnight = local_hour >= 22 or local_hour < 6
@@ -646,7 +688,7 @@ class DynamicTemporalEngine:
         osm_oh_list = snapshot.get("osm_opening_hours_observed", [])
         osm_evaluated_count = 0
         for oh_str in osm_oh_list:
-            ev = _evaluate_osm_opening_hours_string(oh_str, local_weekday, local_hour)
+            ev = _evaluate_osm_opening_hours_string(oh_str, local_weekday, local_hour, local_minute=local_minute)
             if ev is not None:
                 observed_states.append(ev)
                 osm_evaluated_count += 1
@@ -669,7 +711,7 @@ class DynamicTemporalEngine:
                 elif "closed" in ht or "opens " in ht:
                     observed_states.append(False)
 
-        if observed_states and (osm_evaluated_count >= 1 or len(observed_states) >= 3):
+        if observed_states and (osm_evaluated_count >= 2 or len(observed_states) >= 3):
             clock_open_ratio: Optional[float] = round(
                 sum(1 for st in observed_states if st) / len(observed_states), 3
             )
@@ -692,8 +734,15 @@ class DynamicTemporalEngine:
         b_sub_ratio = occ_social.get("browser_sub_open_ratio")
         b_sub_cnt = int(occ_social.get("browser_sub_observed", 0) or 0)
         if b_open is False:
-            clock_open_ratio = 0.0
-            schedule_source = f"GMAPS_LIVE_BADGE ({occ_social.get('browser_hours_text') or 'Closed'})"
+            if b_sub_ratio is not None and float(b_sub_ratio) > 0 and b_sub_cnt >= 3:
+                clock_open_ratio = round(float(b_sub_ratio), 3)
+                schedule_source = (
+                    f"GMAPS_LIVE_SUBMERCHANT_RATIO ({int(round(float(b_sub_ratio) * 100))}% of {b_sub_cnt} inner shops open | "
+                    f"main pin: {occ_social.get('browser_hours_text') or 'Closed'})"
+                )
+            elif len(observed_states) < 2 or clock_open_ratio is None or clock_open_ratio < 0.40:
+                clock_open_ratio = 0.0
+                schedule_source = f"GMAPS_LIVE_BADGE ({occ_social.get('browser_hours_text') or 'Closed'})"
         elif b_open is True and b_sub_ratio is not None and b_sub_cnt >= 3 and len(observed_states) < 3:
             clock_open_ratio = float(b_sub_ratio)
             schedule_source = (
@@ -727,8 +776,10 @@ class DynamicTemporalEngine:
         if clock_open_ratio is not None:
             if clock_open_ratio >= 0.30:
                 operating_state = "OPEN_ACTIVE_TRADING"
+            elif clock_open_ratio >= 0.15:
+                operating_state = "CLOSING_HOUR"
             else:
-                operating_state = "CLOSED_PRE_OPEN" if local_hour < 10 else "AFTER_HOURS_CLOSED"
+                operating_state = "CLOSED_PRE_OPEN" if local_hour < 12 else "AFTER_HOURS_CLOSED"
         else:
             operating_state = "DAYLIGHT_TRADING_WINDOW" if solar_data.get("is_day", True) else "NIGHT_CYCLE_UNVERIFIED_HOURS"
 
@@ -748,6 +799,8 @@ class DynamicTemporalEngine:
             "osm_opening_hours_evaluated": osm_evaluated_count,
             "schedule_observations_count": len(observed_states),
             "schedule_provenance": schedule_source,
+            "local_minute": local_minute,
+            "local_time_hhmm": local_time_hhmm,
             "live_event_pulse_multiplier": social_mult,
             "gdelt_articles_14d": occ_social["gdelt_articles_14d"],
             "bluesky_posts_14d": occ_social["bluesky_posts_14d"],
@@ -761,7 +814,7 @@ class DynamicTemporalEngine:
                 f"Verified GMaps Histogram (Observed={is_occ_observed}) + {schedule_source} + "
                 f"Bluesky/Mastodon/GDELT/DDGS 14d Pulse ({occ_social['gdelt_articles_14d']} GDELT, "
                 f"{occ_social['bluesky_posts_14d']} Bluesky, {occ_social.get('mastodon_posts_14d', 0)} Mastodon, "
-                f"{occ_social['news_articles_indexed']} news) + {solar_data['weather_source']} ({local_hour:02d}:00 {operating_state})"
+                f"{occ_social['news_articles_indexed']} news) + {solar_data['weather_source']} ({local_time_hhmm} {operating_state})"
             ),
         }
 
@@ -769,7 +822,7 @@ class DynamicTemporalEngine:
         logger.info(
             f"⏱️ Empirical Temporal Reality Locked | Venue: {venue_anchor} | "
             f"Observed Occupancy: {obs_current_occ}% now / {obs_trading_occ}% trading (Status: {occ_social['live_occupancy_status_text']}) | "
-            f"Clock @ {local_hour:02d}:00 [{operating_state}] Open: {open_pct_log} ({osm_evaluated_count} OSM schedules) | "
+            f"Clock @ {local_time_hhmm} [{operating_state}] Open: {open_pct_log} ({osm_evaluated_count} OSM schedules) | "
             f"14d Event Pulse: {social_mult}x (GDELT: {occ_social['gdelt_articles_14d']}, Bluesky: {occ_social['bluesky_posts_14d']}, "
             f"Mastodon: {occ_social.get('mastodon_posts_14d', 0)}, News: {occ_social['news_articles_indexed']}) | "
             f"Weather: {solar_data['weather_source']} (Rain: {rain_mm}mm)"

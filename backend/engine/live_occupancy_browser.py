@@ -788,16 +788,38 @@ class LiveOccupancyBrowser:
             finally:
                 cls._last_pw_ts = time.monotonic()
                 if ctx is not None:
+                    if not hasattr(cls, "_cleanup_tasks"):
+                        cls._cleanup_tasks = set()
+                    ctx_to_close = ctx
+
+                    async def _teardown_ctx(target_ctx: Any) -> None:
+                        try:
+                            for pg in list(target_ctx.pages):
+                                try:
+                                    await asyncio.wait_for(pg.unroute_all(behavior="ignoreErrors"), timeout=2.0)
+                                except Exception:
+                                    pass
+                                try:
+                                    await asyncio.wait_for(pg.close(), timeout=2.0)
+                                except Exception:
+                                    pass
+                        except Exception:
+                            pass
+                        try:
+                            await asyncio.wait_for(target_ctx.close(), timeout=4.0)
+                        except Exception:
+                            pass
+
                     try:
-                        for pg in list(ctx.pages):
-                            try:
-                                await pg.unroute_all(behavior="ignoreErrors")
-                            except Exception:
-                                pass
-                    except Exception:
-                        pass
-                    try:
-                        await ctx.close()
+                        await _teardown_ctx(ctx_to_close)
+                    except asyncio.CancelledError:
+                        try:
+                            t = asyncio.create_task(_teardown_ctx(ctx_to_close))
+                            cls._cleanup_tasks.add(t)
+                            t.add_done_callback(cls._cleanup_tasks.discard)
+                        except Exception:
+                            pass
+                        raise
                     except Exception:
                         pass
 

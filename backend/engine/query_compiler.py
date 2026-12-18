@@ -20,6 +20,62 @@ HEADERS = {
     "Accept-Language": "en-US,en;q=0.9",
 }
 
+_MARKET_QUALIFIER_GROUP = (
+    r"(?:marketplace|market|bazaar|bazar|souk|souq|mercato|mercado|mercadillo|"
+    r"pasar|mall|plaza|arcade|emporium|supermarket|hypermarket|mart|galleria|"
+    r"agora|feira|feirinha|hall)"
+)
+_GENERAL_POI_QUALIFIER_GROUP = (
+    r"(?:station|terminal|depot|junction|complex|hub|centre|center|square)"
+)
+_STREET_QUALIFIER_GROUP = (
+    r"(?:street|road|avenue|boulevard|lane|drive|way|alley|allee|rue|calle|"
+    r"avenida|rua|jalan)"
+)
+_PREFIX_POI_GROUP = (
+    r"(?:mercado|mercato|mercadillo|souk|souq|bazaar|bazar|plaza|mall|galleria|"
+    r"pasar|feira|feirinha|galerie|galeria)"
+)
+
+_MARKET_PAT = re.compile(rf"\b{_MARKET_QUALIFIER_GROUP}\b", re.IGNORECASE)
+_STREET_PAT = re.compile(rf"\b{_STREET_QUALIFIER_GROUP}\b", re.IGNORECASE)
+_POI_QUALIFIER_PAT = re.compile(
+    rf"\b(?:{_MARKET_QUALIFIER_GROUP}|{_GENERAL_POI_QUALIFIER_GROUP}|{_STREET_QUALIFIER_GROUP})\b",
+    re.IGNORECASE,
+)
+
+_BROAD_ADMIN_VALS = {
+    "neighbourhood", "neighborhood", "suburb", "quarter", "city", "town",
+    "village", "district", "administrative", "county", "state", "municipality",
+    "region", "country", "borough", "hamlet", "locality", "subadmin",
+    "postal", "postalcode",
+}
+_NOISE_POI_VALS = {
+    "bus_stop", "platform", "station_entrance", "parking", "atm", "toilets",
+    "taxi", "pharmacy", "bank", "waste_basket", "bench", "telephone",
+}
+_NOISE_NAME_PAT = re.compile(
+    r"\b(?:bus\s+stop|taxi\s+stand|parking\s+lot|car\s+park|atm|pharmacy|roundabout|footbridge|overpass)\b",
+    re.IGNORECASE,
+)
+_STOP_AND_NOISE_WORDS = {
+    "in", "at", "of", "for", "near", "around", "on", "by", "the", "and", "or",
+    "to", "from", "with", "is", "are", "was", "were", "a", "an", "my", "this",
+    "that", "daily", "hourly", "weekly", "monthly", "cashflow", "cash", "flow",
+    "revenue", "sales", "price", "prices", "pricing", "cost", "volume",
+    "footfall", "traffic", "data", "report", "scan", "check", "analyze",
+    "analyse", "analysis", "estimate", "what", "how", "much", "show", "get",
+    "give", "me", "today", "now", "live", "economy", "informal", "velocity",
+}
+_IGNORED_Q_TOKENS = {
+    "marketplace", "market", "bazaar", "bazar", "souk", "souq", "mercato",
+    "mercado", "mercadillo", "pasar", "mall", "plaza", "arcade", "emporium",
+    "supermarket", "hypermarket", "mart", "galleria", "agora", "feira",
+    "feirinha", "hall", "street", "road", "avenue", "boulevard", "lane",
+    "drive", "way", "alley", "allee", "rue", "calle", "avenida", "rua",
+    "jalan", "near", "the", "and", "for", "city", "town",
+}
+
 
 class SpatialDirective(BaseModel):
     model_config = ConfigDict(extra="allow")
@@ -55,6 +111,207 @@ def _haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     dl = math.radians(lon2 - lon1)
     a = math.sin(dp / 2.0) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2.0) ** 2
     return 2.0 * r * math.atan2(math.sqrt(a), math.sqrt(1.0 - a))
+
+
+def _restore_venue_qualifier(
+    raw_prompt: str,
+    raw_loc_query: str,
+    subdistrict: str,
+    city: str,
+    intent_type: str,
+) -> str:
+    """
+    Deterministic guardrail: prevents LLM extraction from truncating venue nouns
+    (e.g., 'Wuse Market' -> 'Wuse', 'Grand Bazaar' -> 'Grand', 'Oxford Street' -> 'Oxford').
+    Leaves pure district/city prompts ('Wuse, Abuja', 'Kano') untouched.
+    """
+    sub = (subdistrict or "").strip()
+    if not sub or _POI_QUALIFIER_PAT.search(sub):
+        return sub
+
+    sub_low = sub.lower()
+    city_low = (city or "").strip().lower()
+    city_tokens = (
+        set(re.findall(r"[a-zA-Z0-9\u00C0-\u024F]{2,}", city_low))
+        if city_low and city_low != sub_low
+        else set()
+    )
+
+    # Check 1: Preserve qualifier if LLM kept it in raw_location_query
+    if raw_loc_query:
+        head = raw_loc_query.split(",", 1)[0].strip()
+        head_words = head.split()
+        if (
+            1 < len(head_words) <= 6
+            and re.search(rf"\b{re.escape(sub)}\b", head, re.IGNORECASE)
+            and _POI_QUALIFIER_PAT.search(head)
+            and not any(w.lower() in _STOP_AND_NOISE_WORDS for w in head_words)
+        ):
+            return head
+
+    # Check 2: Recover qualifier tightly attached to subdistrict in raw_prompt
+    prompt_text = (raw_prompt or "").strip()
+    if not prompt_text:
+        return sub
+
+    # Avoid expanding bare city names on long commodity price sentences ("Abuja market prices for rice")
+    if sub_low == city_low and intent_type == "commodity_pricing" and len(prompt_text.split()) > 4:
+        return sub
+
+    # Suffix pattern: "Wuse Market", "Wuse Zone 5 Market", "Oxford Street"
+    suf_group = rf"(?:{_MARKET_QUALIFIER_GROUP}|{_GENERAL_POI_QUALIFIER_GROUP}|{_STREET_QUALIFIER_GROUP})"
+    suf_pat = re.compile(
+        rf"\b({re.escape(sub)}((?:\s+[A-Za-z0-9\u00C0-\u024F&'\-]+){{0,2}}?)\s+{suf_group})\b",
+        re.IGNORECASE,
+    )
+    for m in suf_pat.finditer(prompt_text):
+        mid_words = [w.lower() for w in m.group(2).split() if w.strip()]
+        if any(w in _STOP_AND_NOISE_WORDS or w in city_tokens for w in mid_words):
+            continue
+        candidate = m.group(1).strip()
+        if 1 < len(candidate.split()) <= 5:
+            return candidate
+
+    # Prefix pattern: "Mercado Central", "Mall of the Emirates", "Souk El Had", "Plaza Mayor"
+    pre_pat = re.compile(
+        rf"\b({_PREFIX_POI_GROUP}\s+(?:of\s+(?:the\s+)?|de\s+(?:la\s+|los\s+)?|el\s+)?{re.escape(sub)})\b",
+        re.IGNORECASE,
+    )
+    m_pre = pre_pat.search(prompt_text)
+    if m_pre:
+        candidate = m_pre.group(1).strip()
+        if 1 < len(candidate.split()) <= 5:
+            return candidate
+
+    return sub
+
+
+def _extract_query_tokens(q_text: str) -> set:
+    q_low = (q_text or "").lower()
+    return {
+        w for w in re.findall(r"[a-zA-Z0-9\u00C0-\u024F]{3,}", q_low)
+        if w not in _IGNORED_Q_TOKENS
+    }
+
+
+def _score_and_classify_candidate(
+    primary_name: str,
+    full_label: str,
+    osm_key: str,
+    osm_val: str,
+    lat_f: float,
+    lon_f: float,
+    clean_q: str,
+    q_tokens: set,
+    wants_market: bool,
+    wants_street: bool,
+    city_anchor: Optional[Tuple[float, float]],
+    arcgis_addr_type: str = "",
+) -> Tuple[int, bool]:
+    """
+    Scores any geocoder candidate (Photon, LocationIQ, ArcGIS, Nominatim) and returns
+    (score, is_specific_poi_match). Prevents district polygons and bus stops/ATMs
+    from outranking or short-circuiting real markets/malls/streets.
+    """
+    q_low = (clean_q or "").lower().strip()
+    n_low = (primary_name or "").lower().strip()
+    full_low = (full_label or n_low).lower().strip()
+    k_low = (osm_key or "").lower().strip()
+    v_low = (osm_val or "").lower().strip()
+    arc_low = (arcgis_addr_type or "").lower().strip()
+
+    score = 0
+    tok_hits = sum(1 for tok in q_tokens if tok in n_low) if q_tokens else 0
+    full_tok_hits = sum(1 for tok in q_tokens if tok in full_low) if q_tokens else 0
+    has_q_tok = (not q_tokens) or (tok_hits > 0)
+
+    if n_low and n_low == q_low:
+        score += 12
+    elif q_low and q_low in n_low:
+        score += 7
+
+    score += tok_hits * 4
+    if tok_hits == 0 and full_tok_hits > 0:
+        score += full_tok_hits
+
+    has_market_noun = bool(_MARKET_PAT.search(n_low))
+    has_street_noun = bool(_STREET_PAT.search(n_low))
+    has_any_poi_noun = bool(_POI_QUALIFIER_PAT.search(n_low))
+    is_broad_admin = (v_low in _BROAD_ADMIN_VALS) or (
+        arc_low in ("locality", "subadmin", "admin", "postal", "postalcode")
+    )
+
+    # Penalize ancillary micro-objects unless user explicitly asked for them
+    if (
+        v_low in _NOISE_POI_VALS
+        and not re.search(rf"\b{re.escape(v_low.replace('_', ' '))}\b", q_low)
+    ):
+        score -= 8
+    if _NOISE_NAME_PAT.search(n_low) and not _NOISE_NAME_PAT.search(q_low):
+        score -= 8
+
+    if wants_market:
+        if has_q_tok and v_low in ("marketplace", "mall", "department_store", "supermarket"):
+            score += 10
+        elif has_q_tok and (v_low in ("commercial", "retail") or k_low == "shop"):
+            score += 5
+        if has_q_tok and has_market_noun:
+            score += 10
+        if is_broad_admin and not has_market_noun:
+            score -= 10
+    elif wants_street:
+        if has_q_tok and k_low == "highway" and v_low not in _NOISE_POI_VALS:
+            score += 10
+        if has_q_tok and has_street_noun:
+            score += 6
+        if is_broad_admin:
+            score -= 8
+    else:
+        if v_low in ("neighbourhood", "neighborhood", "suburb", "quarter", "commercial", "retail"):
+            score += 3
+
+    if v_low in ("monument", "memorial", "city", "administrative", "county", "state"):
+        score -= 5
+
+    if city_anchor:
+        d_km = _haversine_km(city_anchor[0], city_anchor[1], lat_f, lon_f)
+        if d_km <= 5.0:
+            score += 8
+        elif d_km <= 12.0:
+            score += 4
+        elif d_km > 25.0:
+            score -= 12
+        elif d_km > 18.0:
+            score -= 7
+
+    # Classify whether this candidate is truly a specific POI match
+    is_specific = True
+    if wants_market:
+        if _NOISE_NAME_PAT.search(n_low) and not _NOISE_NAME_PAT.search(q_low):
+            is_specific = False
+        elif v_low in _NOISE_POI_VALS and not re.search(rf"\b{re.escape(v_low.replace('_', ' '))}\b", q_low):
+            is_specific = False
+        elif is_broad_admin and not has_market_noun:
+            is_specific = False
+        elif not has_q_tok:
+            is_specific = False
+        elif (
+            v_low in ("marketplace", "mall", "department_store", "supermarket", "retail", "commercial")
+            or has_market_noun
+            or (arc_low == "poi" and has_any_poi_noun)
+        ):
+            is_specific = True
+        else:
+            is_specific = False
+    elif wants_street:
+        if not has_q_tok or is_broad_admin:
+            is_specific = False
+        elif (k_low == "highway" and v_low not in _NOISE_POI_VALS) or has_street_noun or arc_low == "streetname":
+            is_specific = True
+        else:
+            is_specific = False
+
+    return score, is_specific
 
 
 async def _resolve_city_anchor(
@@ -134,18 +391,19 @@ async def _pre_verify_physical_location(
     country_iso2: Optional[str] = None,
 ) -> Optional[Tuple[float, float, Optional[str]]]:
     """
-    100% Zero-SerpAPI 4-Tier Live Physical Geocoder (30-day SQLite cached):
+    100% Zero-SerpAPI 4-Tier Live Physical Geocoder (30-day SQLite cached for exact POI locks;
+    1-hour cached for broad district fallbacks so temporary API misses never pin a district):
       Tier 1: Photon Komoot OSM (city-center proximity & POI-type ranked)
-      Tier 1B: LocationIQ Forward Geocoding
-      Tier 2: Esri ArcGIS World GeocodeServer (immune to Photon 503 bursts)
-      Tier 3: Open-Meteo Global GeoNames
-      Tier 4: OpenStreetMap Nominatim
+      Tier 1B: LocationIQ Forward Geocoding (POI-ranked)
+      Tier 2: Esri ArcGIS World GeocodeServer (POI-ranked)
+      Tier 4: OpenStreetMap Nominatim (POI-ranked, runs before broad district fallback)
+      Tier 3: Open-Meteo Global GeoNames (last resort city/town fallback)
     """
     clean_q = (target_query or "").strip()
     if not clean_q:
         return None
 
-    cache_key = f"geo_v4:{clean_q.lower()}_{(city_hint or '').lower()}_{(country_iso2 or '').lower()}"
+    cache_key = f"geo_v5:{clean_q.lower()}_{(city_hint or '').lower()}_{(country_iso2 or '').lower()}"
     if cache_key in LOCATION_CACHE:
         return LOCATION_CACHE[cache_key]
 
@@ -156,6 +414,11 @@ async def _pre_verify_physical_location(
         return res_tuple
 
     city_anchor = await _resolve_city_anchor(city_hint or clean_q, country_iso2)
+    q_low = clean_q.lower()
+    q_tokens = _extract_query_tokens(clean_q)
+    wants_market = bool(_MARKET_PAT.search(q_low))
+    wants_street = bool(_STREET_PAT.search(q_low))
+    is_poi_query = wants_market or wants_street
 
     def _within_city(lat_c: float, lon_c: float) -> bool:
         if not city_anchor:
@@ -167,138 +430,130 @@ async def _pre_verify_physical_location(
         full_q = f"{clean_q}, {city_hint}"
     full_q_cc = f"{full_q}, {country_iso2.upper()}" if (country_iso2 and len(country_iso2) == 2) else full_q
 
-    def _pick_best_photon_feature(features: list, query_text: str) -> Optional[dict]:
-        """
-        Ranks Photon OSM candidates so specific markets, streets, and neighborhoods
-        near the target city center outrank monuments and distant suburban namesakes.
-        """
-        if not features:
-            return None
-        q_low = (query_text or "").lower()
-        q_tokens = {
-            w for w in re.findall(r"[a-zA-Z0-9\u00C0-\u024F]{3,}", q_low)
-            if w not in ("market", "street", "road", "near", "the", "and")
-        }
-        wants_market = any(k in q_low for k in ("market", "bazaar", "souk", "emporium", "mercato", "pasar", "mall", "plaza"))
-        wants_street = any(k in q_low for k in ("street", "road", "rue", "avenida", "calle", "rua", "jalan", "allee", "lane"))
-
-        best_feat = features[0]
-        best_score = -999
-        for feat in features:
-            props = feat.get("properties") or {}
-            coords = (feat.get("geometry") or {}).get("coordinates") or []
-            osm_key = str(props.get("osm_key") or "").lower()
-            osm_val = str(props.get("osm_value") or "").lower()
-            name_low = str(props.get("name") or "").lower()
-            score = 0
-
-            if q_tokens:
-                score += sum(3 for tok in q_tokens if tok in name_low)
-            if wants_market and (osm_val in ("marketplace", "mall", "department_store", "commercial", "retail") or osm_key == "shop"):
-                score += 8
-            if wants_street and osm_key == "highway":
-                score += 8
-            if osm_val in ("monument", "memorial", "city", "administrative", "county", "state"):
-                score -= 5
-            if osm_val in ("neighbourhood", "suburb", "quarter", "commercial", "retail"):
-                score += 3
-
-            # City-center proximity bonus (prevents suburban street namesakes 20km+ away from winning)
-            if city_anchor and len(coords) >= 2:
-                d_km = _haversine_km(city_anchor[0], city_anchor[1], float(coords[1]), float(coords[0]))
-                if d_km <= 5.0:
-                    score += 8
-                elif d_km <= 12.0:
-                    score += 4
-                elif d_km > 25.0:
-                    score -= 12
-                elif d_km > 18.0:
-                    score -= 7
-
-            if score > best_score:
-                best_score = score
-                best_feat = feat
-        return best_feat
+    def _dedupe(items: List[Optional[str]]) -> List[str]:
+        out: List[str] = []
+        seen = set()
+        for it in items:
+            s = (it or "").strip()
+            if s and s.lower() not in seen:
+                seen.add(s.lower())
+                out.append(s)
+        return out
 
     stripped_q = re.sub(r"^(?:calle|avenida|av\.?|rua|rue)\s+", "", clean_q, flags=re.IGNORECASE).strip()
-    photon_variants = [full_q, clean_q]
-    if stripped_q and stripped_q.lower() != clean_q.lower() and city_hint:
-        photon_variants.append(f"{stripped_q}, {city_hint}")
-    if city_hint:
-        photon_variants.append(city_hint)
+    poi_variants = _dedupe([
+        full_q,
+        clean_q,
+        f"{stripped_q}, {city_hint}" if (stripped_q and stripped_q.lower() != clean_q.lower() and city_hint) else None,
+    ])
+    full_variants_cc = _dedupe([full_q_cc, full_q, clean_q])
 
-    best_distant_fallback: Optional[Tuple[float, float, Optional[str], float, str]] = None
+    # Tuple format: (lat, lon, cc_val, d_km, source_name, score)
+    best_distant_poi: Optional[Tuple[float, float, Optional[str], float, str, int]] = None
+    best_broad_fallback: Optional[Tuple[float, float, Optional[str], float, str, int]] = None
+    best_distant_fallback: Optional[Tuple[float, float, Optional[str], float, str, int]] = None
+
+    def _better(cur, cand) -> bool:
+        if cur is None:
+            return True
+        return (cand[5], -cand[3]) > (cur[5], -cur[3])
+
+    def _commit(lat_f: float, lon_f: float, cc_val: Optional[str], source_name: str, ttl: int, tag: str = "") -> Tuple[float, float, Optional[str]]:
+        res_tuple = (round(lat_f, 6), round(lon_f, 6), cc_val)
+        LOCATION_CACHE[cache_key] = res_tuple
+        llm_router.set_cached(cache_key, list(res_tuple), ttl_seconds=ttl)
+        suffix = f" [{tag}]" if tag else ""
+        logger.info(f"📍 Physical Reality Locked: '{clean_q}' -> ({lat_f:.4f}, {lon_f:.4f}) via {source_name}{suffix}")
+        return res_tuple
 
     def _record_or_accept(
-        lat_f: float, lon_f: float, cc_val: Optional[str], source_name: str
+        lat_f: float,
+        lon_f: float,
+        cc_val: Optional[str],
+        source_name: str,
+        score: int = 0,
+        is_specific_poi: bool = True,
     ) -> Optional[Tuple[float, float, Optional[str]]]:
-        nonlocal best_distant_fallback
+        nonlocal best_distant_poi, best_broad_fallback, best_distant_fallback
         if not _within_city(lat_f, lon_f):
             return None
         d_km = _haversine_km(city_anchor[0], city_anchor[1], lat_f, lon_f) if city_anchor else 0.0
+        cand = (round(lat_f, 6), round(lon_f, 6), cc_val, d_km, source_name, score)
+        if is_specific_poi:
+            if not city_anchor or d_km <= 12.0:
+                return _commit(lat_f, lon_f, cc_val, source_name, ttl=2592000, tag="POI" if is_poi_query else "")
+            if _better(best_distant_poi, cand):
+                best_distant_poi = cand
+            return None
         if not city_anchor or d_km <= 12.0:
-            res_tuple = (round(lat_f, 6), round(lon_f, 6), cc_val)
-            LOCATION_CACHE[cache_key] = res_tuple
-            llm_router.set_cached(cache_key, list(res_tuple), ttl_seconds=2592000)
-            logger.info(f"📍 Physical Reality Locked: '{clean_q}' -> ({lat_f:.4f}, {lon_f:.4f}) via {source_name}")
-            return res_tuple
-        if best_distant_fallback is None or d_km < best_distant_fallback[3]:
-            best_distant_fallback = (round(lat_f, 6), round(lon_f, 6), cc_val, d_km, source_name)
+            if _better(best_broad_fallback, cand):
+                best_broad_fallback = cand
+        else:
+            if _better(best_distant_fallback, cand):
+                best_distant_fallback = cand
         return None
 
     async with httpx.AsyncClient(timeout=6.5, headers=HEADERS) as client:
         # ------------------------------------------------------------------
-        # TIER 1: Photon Komoot OpenStreetMap API (City-Biased & Proximity-Gated)
+        # TIER 1: Photon Komoot OpenStreetMap API (City-Biased & POI-Ranked)
         # ------------------------------------------------------------------
+        photon_variants = poi_variants if is_poi_query else _dedupe(poi_variants + [city_hint])
         for variant in photon_variants:
-            if not variant:
-                continue
             try:
-                photon_params: Dict[str, Any] = {"q": variant, "limit": 8}
+                photon_params: Dict[str, Any] = {"q": variant, "limit": 10}
                 if city_anchor:
                     photon_params["lat"] = round(city_anchor[0], 5)
                     photon_params["lon"] = round(city_anchor[1], 5)
                 r = await client.get("https://photon.komoot.io/api/", params=photon_params)
                 if r.status_code == 200:
-                    valid_feats: List[Dict[str, Any]] = []
+                    scored_feats = []
                     for feat in r.json().get("features", []) or []:
                         coords = (feat.get("geometry") or {}).get("coordinates") or []
                         props = feat.get("properties") or {}
-                        if len(coords) >= 2:
-                            lon_f, lat_f = float(coords[0]), float(coords[1])
-                            cc_feat = (props.get("countrycode") or country_iso2 or "").upper() or None
-                            if country_iso2 and len(country_iso2) == 2 and cc_feat and cc_feat != country_iso2.upper():
-                                continue
-                            if _within_city(lat_f, lon_f):
-                                valid_feats.append(feat)
-
-                    chosen = _pick_best_photon_feature(valid_feats, clean_q)
-                    if chosen:
-                        coords = chosen["geometry"]["coordinates"]
-                        props = chosen.get("properties") or {}
+                        if len(coords) < 2:
+                            continue
                         lon_f, lat_f = float(coords[0]), float(coords[1])
                         cc_feat = (props.get("countrycode") or country_iso2 or "").upper() or None
-                        accepted = _record_or_accept(lat_f, lon_f, cc_feat, "Photon OSM")
+                        if country_iso2 and len(country_iso2) == 2 and cc_feat and cc_feat != country_iso2.upper():
+                            continue
+                        if not _within_city(lat_f, lon_f):
+                            continue
+                        sc, spec = _score_and_classify_candidate(
+                            primary_name=str(props.get("name") or ""),
+                            full_label=f"{props.get('name') or ''} {props.get('street') or ''} {props.get('district') or ''} {props.get('city') or ''}",
+                            osm_key=str(props.get("osm_key") or ""),
+                            osm_val=str(props.get("osm_value") or ""),
+                            lat_f=lat_f,
+                            lon_f=lon_f,
+                            clean_q=clean_q,
+                            q_tokens=q_tokens,
+                            wants_market=wants_market,
+                            wants_street=wants_street,
+                            city_anchor=city_anchor,
+                        )
+                        scored_feats.append((spec, sc, lat_f, lon_f, cc_feat))
+                    scored_feats.sort(key=lambda x: (1 if x[0] else 0, x[1]), reverse=True)
+                    if scored_feats:
+                        spec, sc, lat_f, lon_f, cc_feat = scored_feats[0]
+                        accepted = _record_or_accept(lat_f, lon_f, cc_feat, "Photon OSM", score=sc, is_specific_poi=spec)
                         if accepted:
                             return accepted
             except Exception as e:
                 logger.debug(f"Photon geocode pivot ({variant}): {e}")
 
         # ------------------------------------------------------------------
-        # TIER 1B: LocationIQ Forward Geocoding
+        # TIER 1B: LocationIQ Forward Geocoding (POI-Ranked)
         # ------------------------------------------------------------------
         liq_key = locationiq_pool.next_key()
         if liq_key:
-            for variant in [full_q_cc, full_q, clean_q]:
-                if not variant:
-                    continue
+            for variant in full_variants_cc:
                 try:
                     liq_params: Dict[str, Any] = {
                         "key": liq_key,
                         "q": variant,
                         "format": "json",
                         "addressdetails": 1,
-                        "limit": 5,
+                        "limit": 6,
                     }
                     if country_iso2 and len(country_iso2) == 2:
                         liq_params["countrycodes"] = country_iso2.lower()
@@ -308,26 +563,46 @@ async def _pre_verify_physical_location(
                         liq_key = locationiq_pool.next_key() or liq_key
                         continue
                     if r_liq.status_code == 200 and isinstance(r_liq.json(), list):
+                        scored_liq = []
                         for item in r_liq.json():
                             lat_f, lon_f = float(item["lat"]), float(item["lon"])
+                            if not _within_city(lat_f, lon_f):
+                                continue
                             cc_item = (item.get("address", {}).get("country_code") or country_iso2 or "").upper() or None
-                            accepted = _record_or_accept(lat_f, lon_f, cc_item, "LocationIQ")
+                            disp = str(item.get("display_name") or "")
+                            prim = disp.split(",", 1)[0].strip()
+                            sc, spec = _score_and_classify_candidate(
+                                primary_name=prim,
+                                full_label=disp,
+                                osm_key=str(item.get("class") or ""),
+                                osm_val=str(item.get("type") or ""),
+                                lat_f=lat_f,
+                                lon_f=lon_f,
+                                clean_q=clean_q,
+                                q_tokens=q_tokens,
+                                wants_market=wants_market,
+                                wants_street=wants_street,
+                                city_anchor=city_anchor,
+                            )
+                            scored_liq.append((spec, sc, lat_f, lon_f, cc_item))
+                        scored_liq.sort(key=lambda x: (1 if x[0] else 0, x[1]), reverse=True)
+                        if scored_liq:
+                            spec, sc, lat_f, lon_f, cc_item = scored_liq[0]
+                            accepted = _record_or_accept(lat_f, lon_f, cc_item, "LocationIQ", score=sc, is_specific_poi=spec)
                             if accepted:
                                 return accepted
                 except Exception as e:
                     logger.debug(f"LocationIQ geocode pivot ({variant}): {e}")
 
         # ------------------------------------------------------------------
-        # TIER 2: Esri ArcGIS World GeocodeServer
+        # TIER 2: Esri ArcGIS World GeocodeServer (POI-Ranked)
         # ------------------------------------------------------------------
-        for variant in [full_q_cc, full_q, clean_q]:
-            if not variant:
-                continue
+        for variant in full_variants_cc:
             try:
                 arc_params: Dict[str, Any] = {
                     "SingleLine": variant,
-                    "maxLocations": 5,
-                    "outFields": "Country",
+                    "maxLocations": 6,
+                    "outFields": "Country,Addr_type,Match_addr",
                     "f": "json",
                 }
                 if city_anchor:
@@ -337,30 +612,106 @@ async def _pre_verify_physical_location(
                     params=arc_params,
                 )
                 if r_arc.status_code == 200:
+                    scored_arc = []
                     for cand in r_arc.json().get("candidates", []):
                         loc = cand.get("location", {})
                         c_lat, c_lon = loc.get("y"), loc.get("x")
-                        if c_lat is not None and c_lon is not None:
-                            accepted = _record_or_accept(float(c_lat), float(c_lon), country_iso2, "Esri ArcGIS")
-                            if accepted:
-                                return accepted
+                        if c_lat is None or c_lon is None:
+                            continue
+                        lat_f, lon_f = float(c_lat), float(c_lon)
+                        if not _within_city(lat_f, lon_f):
+                            continue
+                        attrs = cand.get("attributes") or {}
+                        match_addr = str(attrs.get("Match_addr") or cand.get("address") or "")
+                        addr_type = str(attrs.get("Addr_type") or "")
+                        prim = match_addr.split(",", 1)[0].strip()
+                        sc, spec = _score_and_classify_candidate(
+                            primary_name=prim,
+                            full_label=match_addr,
+                            osm_key="",
+                            osm_val="",
+                            lat_f=lat_f,
+                            lon_f=lon_f,
+                            clean_q=clean_q,
+                            q_tokens=q_tokens,
+                            wants_market=wants_market,
+                            wants_street=wants_street,
+                            city_anchor=city_anchor,
+                            arcgis_addr_type=addr_type,
+                        )
+                        scored_arc.append((spec, sc, lat_f, lon_f))
+                    scored_arc.sort(key=lambda x: (1 if x[0] else 0, x[1]), reverse=True)
+                    if scored_arc:
+                        spec, sc, lat_f, lon_f = scored_arc[0]
+                        accepted = _record_or_accept(lat_f, lon_f, country_iso2, "Esri ArcGIS", score=sc, is_specific_poi=spec)
+                        if accepted:
+                            return accepted
             except Exception as e:
                 logger.debug(f"ArcGIS geocode pivot ({variant}): {e}")
 
-        if best_distant_fallback is not None:
-            lat_f, lon_f, cc_val, _, src_name = best_distant_fallback
-            res_tuple = (lat_f, lon_f, cc_val)
-            LOCATION_CACHE[cache_key] = res_tuple
-            llm_router.set_cached(cache_key, list(res_tuple), ttl_seconds=2592000)
-            logger.info(f"📍 Physical Reality Locked (Extended Metro): '{clean_q}' -> ({lat_f:.4f}, {lon_f:.4f}) via {src_name}")
-            return res_tuple
+    # ------------------------------------------------------------------
+    # TIER 4: OpenStreetMap Nominatim API (runs BEFORE broad district fallback)
+    # ------------------------------------------------------------------
+    nom_variants = poi_variants if is_poi_query else _dedupe(poi_variants + [city_hint])
+    async with NOMINATIM_LOCK:
+        async with httpx.AsyncClient(timeout=7.0, headers=HEADERS) as client:
+            for variant in nom_variants:
+                try:
+                    params: Dict[str, Any] = {"q": variant, "format": "json", "addressdetails": 1, "limit": 5}
+                    if country_iso2 and len(country_iso2) == 2:
+                        params["countrycodes"] = country_iso2.lower()
+                    r = await client.get("https://nominatim.openstreetmap.org/search", params=params)
+                    await asyncio.sleep(1.0)
+                    if r.status_code == 200 and isinstance(r.json(), list):
+                        scored_nom = []
+                        for item in r.json():
+                            lat_f, lon_f = float(item["lat"]), float(item["lon"])
+                            if not _within_city(lat_f, lon_f):
+                                continue
+                            cc_item = (item.get("address", {}).get("country_code") or country_iso2 or "").upper() or None
+                            disp = str(item.get("display_name") or "")
+                            prim = str(item.get("name") or disp.split(",", 1)[0]).strip()
+                            sc, spec = _score_and_classify_candidate(
+                                primary_name=prim,
+                                full_label=disp,
+                                osm_key=str(item.get("class") or ""),
+                                osm_val=str(item.get("type") or ""),
+                                lat_f=lat_f,
+                                lon_f=lon_f,
+                                clean_q=clean_q,
+                                q_tokens=q_tokens,
+                                wants_market=wants_market,
+                                wants_street=wants_street,
+                                city_anchor=city_anchor,
+                            )
+                            scored_nom.append((spec, sc, lat_f, lon_f, cc_item))
+                        scored_nom.sort(key=lambda x: (1 if x[0] else 0, x[1]), reverse=True)
+                        if scored_nom:
+                            spec, sc, lat_f, lon_f, cc_item = scored_nom[0]
+                            accepted = _record_or_accept(lat_f, lon_f, cc_item, "Nominatim OSM", score=sc, is_specific_poi=spec)
+                            if accepted:
+                                return accepted
+                except Exception:
+                    pass
 
-        # ------------------------------------------------------------------
-        # TIER 3: Open-Meteo Global GeoNames Spatial Database
-        # ------------------------------------------------------------------
-        for variant in [clean_q, city_hint]:
-            if not variant:
-                continue
+    # Fallback precedence: Extended Metro POI > Local Broad District > Extended Metro Broad
+    if best_distant_poi is not None:
+        lat_f, lon_f, cc_val, _, src_name, _ = best_distant_poi
+        return _commit(lat_f, lon_f, cc_val, src_name, ttl=2592000, tag="Extended Metro POI")
+
+    if best_broad_fallback is not None:
+        lat_f, lon_f, cc_val, _, src_name, _ = best_broad_fallback
+        return _commit(lat_f, lon_f, cc_val, src_name, ttl=3600, tag="BROAD_FALLBACK")
+
+    if best_distant_fallback is not None:
+        lat_f, lon_f, cc_val, _, src_name, _ = best_distant_fallback
+        return _commit(lat_f, lon_f, cc_val, src_name, ttl=3600, tag="Extended Metro")
+
+    # ------------------------------------------------------------------
+    # TIER 3: Open-Meteo Global GeoNames Spatial Database (last resort)
+    # ------------------------------------------------------------------
+    async with httpx.AsyncClient(timeout=6.5, headers=HEADERS) as client:
+        for variant in _dedupe([clean_q, city_hint]):
             try:
                 r_om = await client.get(
                     "https://geocoding-api.open-meteo.com/v1/search",
@@ -373,44 +724,16 @@ async def _pre_verify_physical_location(
                         if country_iso2 and len(country_iso2) == 2 and cc_item and cc_item != country_iso2.upper():
                             continue
                         if _within_city(lat_f, lon_f):
-                            res_tuple = (round(lat_f, 6), round(lon_f, 6), cc_item)
-                            LOCATION_CACHE[cache_key] = res_tuple
-                            llm_router.set_cached(cache_key, list(res_tuple), ttl_seconds=2592000)
-                            logger.info(
-                                f"📍 Physical Reality Locked: '{clean_q}' -> ({lat_f:.4f}, {lon_f:.4f}) via GeoNames OSINT"
+                            return _commit(
+                                lat_f,
+                                lon_f,
+                                cc_item,
+                                "GeoNames OSINT",
+                                ttl=3600 if is_poi_query else 2592000,
+                                tag="BROAD_FALLBACK" if is_poi_query else "",
                             )
-                            return res_tuple
             except Exception:
                 pass
-
-    # ------------------------------------------------------------------
-    # TIER 4: OpenStreetMap Nominatim API
-    # ------------------------------------------------------------------
-    async with NOMINATIM_LOCK:
-        async with httpx.AsyncClient(timeout=7.0, headers=HEADERS) as client:
-            for variant in [full_q, clean_q, city_hint]:
-                if not variant:
-                    continue
-                try:
-                    params: Dict[str, Any] = {"q": variant, "format": "json", "addressdetails": 1, "limit": 3}
-                    if country_iso2 and len(country_iso2) == 2:
-                        params["countrycodes"] = country_iso2.lower()
-                    r = await client.get("https://nominatim.openstreetmap.org/search", params=params)
-                    await asyncio.sleep(1.0)
-                    if r.status_code == 200 and isinstance(r.json(), list):
-                        for item in r.json():
-                            lat_f, lon_f = float(item["lat"]), float(item["lon"])
-                            cc_item = (item.get("address", {}).get("country_code") or country_iso2 or "").upper() or None
-                            if _within_city(lat_f, lon_f):
-                                res_tuple = (round(lat_f, 6), round(lon_f, 6), cc_item)
-                                LOCATION_CACHE[cache_key] = res_tuple
-                                llm_router.set_cached(cache_key, list(res_tuple), ttl_seconds=2592000)
-                                logger.info(
-                                    f"📍 Physical Reality Locked: '{clean_q}' -> ({lat_f:.4f}, {lon_f:.4f}) via Nominatim OSM"
-                                )
-                                return res_tuple
-                except Exception:
-                    pass
 
     logger.warning(f"📍 Physical Pre-Verification FAILED: '{clean_q}' could not be resolved across live OSINT tiers.")
     return None
@@ -426,10 +749,13 @@ async def compile_user_prompt(
     prompt = (
         "Extract the physical target location and economic commodity from the user prompt below.\n"
         f"User Prompt: {raw_prompt}\n\n"
+        "CRITICAL: Preserve venue type nouns (Market, Mall, Plaza, Bazaar, Souk, Mercado, Mercato, "
+        "Pasar, Arcade, Terminal, Station, Junction, Square, Street, Road) inside "
+        "inferred_subdistrict whenever present in the user prompt—never shorten 'X Market' to just 'X'.\n\n"
         "Return strictly valid JSON with these exact keys:\n"
         "{\n"
-        '  "raw_location_query": "Full market or street location string",\n'
-        '  "inferred_subdistrict": "Specific market, neighborhood, or street name",\n'
+        '  "raw_location_query": "Full market, venue, or street location string",\n'
+        '  "inferred_subdistrict": "Specific market, venue, neighborhood, or street name (keep Market/Mall/Plaza/etc.)",\n'
         '  "inferred_city": "City name",\n'
         '  "country_hint_iso2": "2-letter ISO country code (e.g. TR, NG, AE, IT, IN, KE, EG, ID, ET, PE)",\n'
         '  "primary_commodity": "Specific product requested, or general_merchandise if broad market scan",\n'
@@ -445,8 +771,15 @@ async def compile_user_prompt(
     ):
         raise RuntimeError(f"CRITICAL: All live LLM providers failed to parse prompt: '{raw_prompt}'")
 
-    subdistrict = str(parsed.get("inferred_subdistrict") or parsed.get("raw_location_query") or raw_prompt).strip()
-    city = str(parsed.get("inferred_city") or subdistrict).strip()
+    raw_loc_q = str(parsed.get("raw_location_query") or "").strip()
+    orig_subdistrict = str(parsed.get("inferred_subdistrict") or raw_loc_q or raw_prompt).strip()
+    city = str(parsed.get("inferred_city") or orig_subdistrict).strip()
+    intent_type = str(parsed.get("intent_type") or "cashflow_location")
+
+    subdistrict = _restore_venue_qualifier(raw_prompt, raw_loc_q, orig_subdistrict, city, intent_type)
+    if subdistrict != orig_subdistrict:
+        logger.info(f"🛡️ Venue Qualifier Preserved: '{orig_subdistrict}' -> '{subdistrict}' (city='{city}')")
+
     cc_iso2 = str(parsed.get("country_hint_iso2") or "").strip().upper() or None
     if cc_iso2 and len(cc_iso2) != 2:
         cc_iso2 = None
@@ -477,6 +810,6 @@ async def compile_user_prompt(
         ),
         economic=EconomicDirective(
             primary_commodity=raw_comm,
-            intent_type=str(parsed.get("intent_type") or "cashflow_location"),
+            intent_type=intent_type,
         ),
     )
