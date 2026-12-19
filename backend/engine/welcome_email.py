@@ -34,8 +34,17 @@ def _build_welcome_html(display_name: str) -> str:
     greeting = f"Hi {display_name}," if display_name else "Welcome aboard,"
     return f"""
     <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 540px; margin: 0 auto; padding: 32px 24px; background-color: #0b0f17; color: #f8fafc; border-radius: 12px; border: 1px solid #1e293b;">
-      <div style="font-size: 12px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #10b981; margin-bottom: 8px;">
-        1ntegr Intelligence
+      <div style="margin-bottom:20px;padding-bottom:16px;border-bottom:1px solid #1e293b;">
+        <table role="presentation" cellpadding="0" cellspacing="0" border="0">
+          <tr>
+            <td style="vertical-align:middle;padding-right:10px;">
+              <img src="https://www.1ntegr.app/1ntegr-mark-badge.png" width="30" height="30" alt="1ntegr" style="display:block;width:30px;height:30px;border:0;outline:none;text-decoration:none;border-radius:7px;" />
+            </td>
+            <td style="vertical-align:middle;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;font-size:12px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:#10b981;">
+              1NTEGR <span style="color:#ffffff;">INTELLIGENCE</span>
+            </td>
+          </tr>
+        </table>
       </div>
       <h2 style="margin: 0 0 14px; font-size: 22px; font-weight: 700; color: #ffffff;">
         Your 1ntegr workspace is ready
