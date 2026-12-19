@@ -11,7 +11,7 @@ import BillingPage, { PlanPaywallModal, hasRemainingScans, recordScanUsage, sync
 import Website from './Website';
 import SettingsPage from '../components/SettingsPage';
 import BrandMark from '../components/BrandMark';
-import { getAccessToken } from '../lib/supabaseClient';
+import { getAccessToken, supabase } from '../lib/supabaseClient';
 
 const API_BASE = (import.meta?.env?.VITE_API_BASE_URL || 'http://127.0.0.1:8000').replace(/\/$/, '');
 const sans = "'Inter', 'SF Pro Display', -apple-system, BlinkMacSystemFont, sans-serif";
@@ -83,13 +83,98 @@ export default function Dashboard({ onNavigate, isAuthenticated = true }) {
     }
     setBillingLoaded(false);
     syncBillingFromBackend()
-      .then((synced) => {
+      .then(async (synced) => {
         if (!active) return;
-        setBillingLoaded(true);
         const exhausted =
           synced.plan !== 'premium' &&
           Number(synced.scansUsed || 0) >= Number(synced.scanLimit || 0);
-        setPaywallReason(exhausted ? 'exhausted' : null);
+        if (exhausted) {
+          setBillingLoaded(true);
+          setPaywallReason('exhausted');
+          return;
+        }
+
+        const qs = typeof window !== 'undefined' ? window.location.search : '';
+        const isCheckoutReturn = qs.includes('paystack_callback=') || qs.includes('tx_ref=') || qs.includes('transaction_id=');
+        let shouldShowOnboarding = false;
+
+        if (!isCheckoutReturn && supabase?.auth?.getUser) {
+          try {
+            const { data } = await supabase.auth.getUser();
+            const activeUser = data?.user || null;
+            if (!active) return;
+
+            if (activeUser?.id) {
+              const pendingKey = `1ntegr_pending_signup_billing_${activeUser.id}`;
+              const seenKey = `1ntegr_signup_billing_seen_${activeUser.id}`;
+              let hasPendingFlag = false;
+              let seenLocal = false;
+              try {
+                hasPendingFlag = localStorage.getItem(pendingKey) === '1';
+                seenLocal = localStorage.getItem(seenKey) === '1';
+              } catch {
+                // ignore storage restrictions
+              }
+
+              const seenServer = Boolean(activeUser.user_metadata?.signup_billing_seen);
+              const createdMs = activeUser.created_at ? Date.parse(activeUser.created_at) : NaN;
+              const lastSignInMs = activeUser.last_sign_in_at ? Date.parse(activeUser.last_sign_in_at) : NaN;
+              const confirmedMs = activeUser.email_confirmed_at ? Date.parse(activeUser.email_confirmed_at) : NaN;
+              const nowMs = Date.now();
+              const TEN_MIN = 10 * 60 * 1000;
+              const THREE_DAYS = 72 * 60 * 60 * 1000;
+
+              const freshFromCreate =
+                Number.isFinite(createdMs) &&
+                Number.isFinite(lastSignInMs) &&
+                Math.abs(lastSignInMs - createdMs) <= TEN_MIN &&
+                nowMs - createdMs <= THREE_DAYS;
+
+              const freshFromConfirm =
+                Number.isFinite(createdMs) &&
+                Number.isFinite(confirmedMs) &&
+                Number.isFinite(lastSignInMs) &&
+                Math.abs(lastSignInMs - confirmedMs) <= TEN_MIN &&
+                nowMs - createdMs <= THREE_DAYS;
+
+              if (hasPendingFlag && !seenServer) {
+                shouldShowOnboarding = true;
+              } else if (
+                !seenServer &&
+                !seenLocal &&
+                synced.plan === 'free' &&
+                Number(synced.scansUsed || 0) === 0 &&
+                (freshFromCreate || freshFromConfirm)
+              ) {
+                shouldShowOnboarding = true;
+              }
+
+              if (shouldShowOnboarding) {
+                try {
+                  localStorage.removeItem(pendingKey);
+                  localStorage.setItem(seenKey, '1');
+                } catch {
+                  // ignore storage restrictions
+                }
+                if (supabase?.auth?.updateUser) {
+                  supabase.auth.updateUser({ data: { signup_billing_seen: true } }).catch(() => {});
+                }
+              } else if (hasPendingFlag) {
+                try {
+                  localStorage.removeItem(pendingKey);
+                } catch {
+                  // ignore storage restrictions
+                }
+              }
+            }
+          } catch {
+            // fail open if user lookup fails
+          }
+        }
+
+        if (!active) return;
+        setBillingLoaded(true);
+        setPaywallReason(shouldShowOnboarding ? 'onboarding' : null);
       })
       .catch(() => {
         if (active) setBillingLoaded(true);

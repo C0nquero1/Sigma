@@ -441,7 +441,7 @@ export function PlanPaywallModal({ isOpen, reason = 'onboarding', onClose, onPla
       const hasQuota =
         synced.plan === 'premium' ||
         Number(synced.scansUsed || 0) < Number(synced.scanLimit || 0);
-      if (reason !== 'manual' && hasQuota) {
+      if (reason === 'exhausted' && hasQuota) {
         if (onClose) onClose();
         return;
       }
@@ -456,6 +456,7 @@ export function PlanPaywallModal({ isOpen, reason = 'onboarding', onClose, onPla
   if (!isOpen || !billingLoaded) return null;
 
   const isExhausted = reason === 'exhausted';
+  const isOnboarding = reason === 'onboarding';
   const activeCoupon = billing.coupon;
   const currentPlanLabel =
     billing.plan === 'premium' ? 'Premium' : billing.plan === 'pro' ? 'Pro' : 'Free';
@@ -536,24 +537,59 @@ export function PlanPaywallModal({ isOpen, reason = 'onboarding', onClose, onPla
       >
         <CornerReticles color="rgba(16, 185, 129, 0.6)" size={8} />
 
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '12px', flexWrap: 'wrap', marginBottom: '14px' }}>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Close billing modal"
+          title="Close"
+          style={{
+            position: 'absolute',
+            top: '14px',
+            right: '14px',
+            zIndex: 2,
+            background: 'rgba(255,255,255,0.04)',
+            border: '1px solid rgba(255,255,255,0.16)',
+            borderRadius: '8px',
+            color: '#d4d4d8',
+            width: '32px',
+            height: '32px',
+            display: 'inline-flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 0,
+            cursor: 'pointer',
+          }}
+        >
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <line x1="18" y1="6" x2="6" y2="18" />
+            <line x1="6" y1="6" x2="18" y2="18" />
+          </svg>
+        </button>
+
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '12px', flexWrap: 'wrap', marginBottom: '14px', paddingRight: '42px' }}>
           <div>
             <div style={{ fontFamily: mono, fontSize: '9px', color: '#10b981', fontWeight: '700', letterSpacing: '0.12em', marginBottom: '4px' }}>
               {isExhausted
                 ? `MONTHLY QUOTA REACHED // ${currentPlanLabel.toUpperCase()} PLAN · ${billing.scansUsed}/${currentLimitLabel} SCANS USED`
-                : `CURRENT PLAN: ${currentPlanLabel.toUpperCase()} // ${billing.scansUsed}/${currentLimitLabel} SCANS USED`}
+                : isOnboarding
+                  ? `WELCOME TO 1NTEGR // FREE PLAN · ${billing.scansUsed}/${currentLimitLabel} SCANS USED`
+                  : `CURRENT PLAN: ${currentPlanLabel.toUpperCase()} // ${billing.scansUsed}/${currentLimitLabel} SCANS USED`}
             </div>
             <h2 className="bil-modal-title" style={{ fontSize: '20px', fontWeight: '700', letterSpacing: '-0.03em', margin: '0 0 4px 0' }}>
               {isExhausted
                 ? `You have used your ${billing.scanLimit} ${currentPlanLabel} scans for this month`
-                : `You are currently on the ${currentPlanLabel} plan`}
+                : isOnboarding
+                  ? 'Start on Free or unlock Pro & Premium'
+                  : `You are currently on the ${currentPlanLabel} plan`}
             </h2>
             <p style={{ fontSize: '12px', color: '#a1a1aa', margin: 0, lineHeight: 1.45 }}>
               {isExhausted
                 ? billing.plan === 'pro'
                   ? 'Upgrade to Premium to unlock unlimited real-time corridor scans immediately, or wait for your monthly reset.'
                   : 'Upgrade to Pro or Premium to continue running real-time corridor scans immediately, or wait for your monthly reset.'
-                : 'Upgrade anytime to unlock higher monthly capacity or daily Business Intel. API access is licensed separately.'}
+                : isOnboarding
+                  ? 'Your account includes 2 free corridor scans every month. Upgrade anytime for higher capacity or daily Business Intel.'
+                  : 'Upgrade anytime to unlock higher monthly capacity or daily Business Intel. API access is licensed separately.'}
             </p>
           </div>
 
@@ -605,30 +641,6 @@ export function PlanPaywallModal({ isOpen, reason = 'onboarding', onClose, onPla
               ))}
             </div>
 
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Close billing modal"
-              title="Close"
-              style={{
-                background: 'transparent',
-                border: '1px solid rgba(255,255,255,0.14)',
-                borderRadius: '6px',
-                color: '#a1a1aa',
-                width: '28px',
-                height: '28px',
-                display: 'inline-flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                padding: 0,
-                cursor: 'pointer',
-              }}
-            >
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <line x1="18" y1="6" x2="6" y2="18" />
-                <line x1="6" y1="6" x2="18" y2="18" />
-              </svg>
-            </button>
           </div>
         </div>
 

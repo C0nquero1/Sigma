@@ -231,6 +231,14 @@ export default function AuthPage({ initialMode = 'login', onNavigate, onAuthenti
           },
         });
         if (error) throw error;
+        const isRealNewUser = !Array.isArray(data?.user?.identities) || data.user.identities.length > 0;
+        if (isRealNewUser && data?.user?.id) {
+          try {
+            localStorage.setItem(`1ntegr_pending_signup_billing_${data.user.id}`, '1');
+          } catch {
+            // ignore storage restrictions
+          }
+        }
         if (data?.session) {
           completeAuth();
         } else {
