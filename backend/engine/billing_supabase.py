@@ -313,6 +313,13 @@ async def _compute_server_plan_pricing(
     return plan_id, cycle, final_usd, applied_coupon_code
 
 
+from fastapi import BackgroundTasks
+try:
+    from .payment_receipt_email import send_payment_receipt_email
+except ImportError:
+    from engine.payment_receipt_email import send_payment_receipt_email
+
+
 def _fulfill_paystack_charge_sync(
     user_id: str,
     email: str,
@@ -697,6 +704,7 @@ async def initialize_paystack_checkout(
 @billing_router.get("/paystack/verify")
 async def verify_paystack_transaction(
     reference: str,
+    background_tasks: BackgroundTasks,
     authorization: Optional[str] = Header(default=None),
 ):
     """Directly verifies a Paystack transaction reference after redirect and upgrades the user immediately."""
@@ -737,6 +745,29 @@ async def verify_paystack_transaction(
             customer_code,
             None,
         )
+        ps_customer = tx.get("customer") or {}
+        ps_name = " ".join(
+            p for p in (
+                str(ps_customer.get("first_name") or "").strip(),
+                str(ps_customer.get("last_name") or "").strip(),
+            ) if p
+        ).strip()
+        ps_id = str(tx.get("id") or "").strip()
+        ps_ref = reference.strip()
+        background_tasks.add_task(
+            send_payment_receipt_email,
+            to_email=str(ps_customer.get("email") or user["email"]).strip(),
+            reference=ps_ref,
+            receipt_number=f"1NT-PS-{ps_id}" if ps_id else f"1NT-PS-{ps_ref[-8:].upper()}",
+            plan=profile["plan"],
+            billing_cycle=str(meta.get("billing_cycle") or "monthly"),
+            amount=float(tx.get("amount") or 0.0) / 100.0,
+            currency=str(tx.get("currency") or "NGN").strip().upper(),
+            payment_channel=str(tx.get("channel") or "Card").strip(),
+            customer_name=ps_name,
+            coupon_code=coupon_code,
+            gateway="paystack",
+        )
         return {
             "verified": True,
             "gateway": "paystack",
@@ -751,7 +782,7 @@ async def verify_paystack_transaction(
 
 
 @billing_router.post("/paystack/webhook")
-async def handle_paystack_webhook(request: Request):
+async def handle_paystack_webhook(request: Request, background_tasks: BackgroundTasks):
     """Receives Paystack server-to-server events, validates HMAC-SHA512 signature, and syncs Supabase."""
     paystack_secret = os.getenv("PAYSTACK_SECRET_KEY", "").strip()
     if not paystack_secret:
@@ -787,6 +818,28 @@ async def handle_paystack_webhook(request: Request):
                 None,
             )
             logger.info(f"✅ Paystack webhook activated '{plan}' for user {uid} (ref={ref})")
+            ps_customer = tx.get("customer") or {}
+            ps_name = " ".join(
+                p for p in (
+                    str(ps_customer.get("first_name") or "").strip(),
+                    str(ps_customer.get("last_name") or "").strip(),
+                ) if p
+            ).strip()
+            ps_id = str(tx.get("id") or "").strip()
+            background_tasks.add_task(
+                send_payment_receipt_email,
+                to_email=email,
+                reference=ref,
+                receipt_number=f"1NT-PS-{ps_id}" if ps_id else f"1NT-PS-{ref[-8:].upper()}",
+                plan=plan,
+                billing_cycle=str(meta.get("billing_cycle") or "monthly"),
+                amount=float(tx.get("amount") or 0.0) / 100.0,
+                currency=str(tx.get("currency") or "NGN").strip().upper(),
+                payment_channel=str(tx.get("channel") or "Card").strip(),
+                customer_name=ps_name,
+                coupon_code=coupon_code,
+                gateway="paystack",
+            )
 
     elif event_type in ("subscription.disable", "subscription.not_renew"):
         customer_code = str((tx.get("customer") or {}).get("customer_code") or "").strip()
@@ -827,6 +880,7 @@ async def initialize_flutterwave_checkout(
 @billing_router.get("/flutterwave/verify")
 async def verify_flutterwave_transaction(
     transaction_id: str,
+    background_tasks: BackgroundTasks,
     tx_ref: Optional[str] = None,
     authorization: Optional[str] = Header(default=None),
 ):
@@ -862,6 +916,22 @@ async def verify_flutterwave_transaction(
         None,
         None,
     )
+    flw_customer = tx.get("customer") or {}
+    flw_id = str(tx.get("id") or transaction_id.strip()).strip()
+    background_tasks.add_task(
+        send_payment_receipt_email,
+        to_email=str(flw_customer.get("email") or user["email"]).strip(),
+        reference=ref_to_record,
+        receipt_number=f"1NT-FLW-{flw_id}" if flw_id else f"1NT-FLW-{ref_to_record[-8:].upper()}",
+        plan=profile["plan"],
+        billing_cycle=str(cycle or "monthly"),
+        amount=charged_amount,
+        currency=charged_currency or "USD",
+        payment_channel=str(tx.get("payment_type") or "Card").strip(),
+        customer_name=str(flw_customer.get("name") or "").strip(),
+        coupon_code=coupon_code,
+        gateway="flutterwave",
+    )
     return {
         "verified": True,
         "gateway": "flutterwave",
@@ -876,7 +946,7 @@ async def verify_flutterwave_transaction(
 
 
 @billing_router.post("/flutterwave/webhook")
-async def handle_flutterwave_webhook(request: Request):
+async def handle_flutterwave_webhook(request: Request, background_tasks: BackgroundTasks):
     """
     Receives Flutterwave webhooks (supports both v3 `verif-hash` and v4 `flutterwave-signature`),
     re-queries the Flutterwave Verify API, and activates the user's plan in Supabase.
@@ -927,6 +997,22 @@ async def handle_flutterwave_webhook(request: Request):
                             None,
                         )
                         logger.info(f"✅ Flutterwave webhook activated '{plan}' for user {uid} (ref={ref})")
+                        flw_customer = verified_tx.get("customer") or {}
+                        flw_id = str(verified_tx.get("id") or tx_id).strip()
+                        background_tasks.add_task(
+                            send_payment_receipt_email,
+                            to_email=email,
+                            reference=ref,
+                            receipt_number=f"1NT-FLW-{flw_id}",
+                            plan=plan,
+                            billing_cycle=str(_cycle or "monthly"),
+                            amount=float(verified_tx.get("amount") or 0.0),
+                            currency=str(verified_tx.get("currency") or "USD").strip().upper(),
+                            payment_channel=str(verified_tx.get("payment_type") or "Card").strip(),
+                            customer_name=str(flw_customer.get("name") or "").strip(),
+                            coupon_code=coupon_code,
+                            gateway="flutterwave",
+                        )
             except Exception as e:
                 logger.error(f"Flutterwave webhook verification error (tx_id={tx_id}): {e}")
 
