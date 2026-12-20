@@ -273,7 +273,7 @@ class LiveMobilityTelemetry:
     def windy_key(self, value):
         self._windy_key_override = value
 
-    def __init__(self, redis_url: str = "redis://127.0.0.1:6379"):
+    def __init__(self, redis_url: str = ""):
         self._tomtom_key_override = None
         self.telraam_key = os.getenv("TELRAAM_API_KEY", "").strip()
         self._windy_key_override = None
@@ -286,7 +286,8 @@ class LiveMobilityTelemetry:
         self.browser_headers = {
             "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
         }
-        clean_redis_url = redis_url.replace("localhost", "127.0.0.1")
+        raw_redis = (redis_url or os.getenv("REDIS_URL") or "redis://127.0.0.1:6379/0").strip()
+        clean_redis_url = raw_redis.replace("localhost", "127.0.0.1")
         self.cache = redis.from_url(
             clean_redis_url,
             socket_connect_timeout=2.0,

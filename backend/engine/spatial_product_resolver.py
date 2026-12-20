@@ -164,8 +164,17 @@ class SpatialProductResolver:
 
         parsed_sectors: List[Dict[str, Any]] = []
         resolved_title = clean_req
-
-        data = await llm_router.complete_json(prompt, max_tokens=600, cache_ttl_seconds=86400)
+        _comm_norm = re.sub(r"[^a-z0-9]+", "_", str(clean_req or "general_merchandise").strip().lower()).strip("_") or "general_merchandise"
+        _sku_cache_key = f"sku_portfolio_v1:{round(lat, 3)}:{round(lon, 3)}:{str(local_currency or 'USD').upper()}:{_comm_norm}"
+        _cached_sku = llm_router.get_cached(_sku_cache_key)
+        if isinstance(_cached_sku, dict) and _cached_sku.get("parsed_sectors"):
+            resolved_title = str(_cached_sku.get("resolved_title") or clean_req).strip()
+            parsed_sectors = list(_cached_sku["parsed_sectors"])
+            if _cached_sku.get("scope_mode"):
+                scope_mode = str(_cached_sku["scope_mode"])
+            data = None
+        else:
+            data = await llm_router.complete_json(prompt, max_tokens=600, cache_ttl_seconds=86400)
         if data:
             resolved_title = str(data.get("resolved_sku") or clean_req).strip()
             raw_list = data.get("sectors", [])
@@ -189,6 +198,17 @@ class SpatialProductResolver:
                             "trade_band": str(s.get("trade_band") or "COMMERCIAL"),
                             "sector_clearing_ticket_local": round(max(0.0, s_ticket), 2),
                         })
+
+        if data and parsed_sectors:
+            llm_router.set_cached(
+                _sku_cache_key,
+                {
+                    "resolved_title": resolved_title,
+                    "parsed_sectors": parsed_sectors,
+                    "scope_mode": scope_mode,
+                },
+                ttl_seconds=86400,
+            )
 
         if not parsed_sectors:
             parsed_sectors = [{

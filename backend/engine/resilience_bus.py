@@ -1,3 +1,4 @@
+import os
 import time
 import json
 import logging
@@ -41,7 +42,7 @@ class EnterpriseResilienceBus:
             cls._instance._initialized = False
         return cls._instance
 
-    def __init__(self, redis_url: str = "redis://localhost:6379"):
+    def __init__(self, redis_url: Optional[str] = None):
         if getattr(self, "_initialized", False):
             return
         self._initialized = True
@@ -50,10 +51,13 @@ class EnterpriseResilienceBus:
         self._inflight_lock = asyncio.Lock()
         self._l1_cache: Dict[str, tuple[float, Any]] = {}
 
+        raw_redis = (redis_url or os.getenv("REDIS_URL") or "redis://127.0.0.1:6379/0").strip()
+        clean_redis_url = raw_redis.replace("localhost", "127.0.0.1")
         try:
-            self.redis = redis.from_url(redis_url, decode_responses=True)
+            self.redis = redis.from_url(clean_redis_url, decode_responses=True, socket_connect_timeout=3.0, socket_timeout=3.0)
             self.redis.ping()
-        except Exception:
+        except Exception as e:
+            logging.getLogger("StreetAI.ResilienceBus").warning(f"ResilienceBus Redis degraded: {e}")
             self.redis = None
 
         self.buckets: Dict[str, AsyncTokenBucket] = {

@@ -143,7 +143,8 @@ class UnifiedGlobalLedger:
         if not self.redis_client:
             return None
         try:
-            key = f"streetai:live:{h3_index}:{commodity}"
+            norm_comm = re.sub(r"[^a-z0-9]+", "_", str(commodity or "general_merchandise").strip().lower()).strip("_") or "general_merchandise"
+            key = f"streetai:live:{h3_index}:{norm_comm}"
             data = self.redis_client.get(key)
             if data:
                 logger.info(f"⚡ Cache Hit: Retrieved verified physical state for {h3_index}.")
@@ -152,11 +153,12 @@ class UnifiedGlobalLedger:
             logger.debug(f"Redis fetch degraded: {e}")
         return None
 
-    def commit_live_state(self, h3_index: str, commodity: str, payload: Dict[str, Any], ttl_seconds: int = 300):
+    def commit_live_state(self, h3_index: str, commodity: str, payload: Dict[str, Any], ttl_seconds: int = int(os.getenv("SCAN_CACHE_TTL_SECONDS", "1800"))):
         if not self.redis_client:
             return
         try:
-            key = f"streetai:live:{h3_index}:{commodity}"
+            norm_comm = re.sub(r"[^a-z0-9]+", "_", str(commodity or "general_merchandise").strip().lower()).strip("_") or "general_merchandise"
+            key = f"streetai:live:{h3_index}:{norm_comm}"
             self.redis_client.setex(key, ttl_seconds, json.dumps(payload))
         except Exception as e:
             logger.debug(f"Redis commit degraded: {e}")
