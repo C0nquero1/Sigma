@@ -1367,7 +1367,9 @@ export default function BusinessDashboard() {
     const loc = branch?.location || biz.location;
     const prod = branch?.products || biz.products;
     const productPart = prod ? ` focusing on ${prod}` : '';
-    return `Live daily business telemetry for ${biz.businessName} (${biz.businessType}${productPart}) in ${loc}: real-time hourly cashflow, footfall, congestion, street FX, clearing prices and commercial actions`;
+    const modeId = resolveModeId(biz?.businessMode || biz?.businessType || '');
+    const modeLabel = modeId !== 'general' ? getPreset(modeId)?.label || biz.businessType : biz.businessType;
+    return `Live daily business telemetry for ${biz.businessName} (${modeLabel}${productPart}) in ${loc}: real-time hourly cashflow, footfall, congestion, street FX, clearing prices and commercial actions`;
   };
 
   const dispatchBrowserNotification = useCallback(
@@ -1675,7 +1677,77 @@ export default function BusinessDashboard() {
       openHr, closeHr, localHr, ianaTimezone, tempC, rainMm, phase, resolvedCity, countryCode, h3Cell, verifiedMerchants,
       series7d, series24h, hourlyOccupancy, peakOccObj, quietOccObj,
       realityDelta: scanData?.reality_delta || null,
-      rawActions: Array.isArray(scanData?.commercial_actions) ? scanData.commercial_actions : [],
+      rawActions: (() => {
+        const out = [];
+        const ca = scanData?.commercial_actions;
+        if (Array.isArray(ca)) {
+          out.push(...ca);
+        } else if (ca && typeof ca === 'object') {
+          const floor = ca.morning_floor_brief_whatsapp;
+          if (floor?.price_guard_strip?.recommended_margin_floor_local) {
+            out.push({
+              id: 'ca-floor',
+              title: `Defend margin floor at ${floor.price_guard_strip.recommended_margin_floor_local} on floor pricing`,
+              priority: 'HIGH',
+              category: 'PRICING',
+              impact: 'LIVE FX GUARD',
+              rationale: floor.brief_text || floor.summary || 'Derived from live FX spread and verified street clearing prices.',
+            });
+          }
+          const disp = ca.dispatch_route_and_supplier_pack;
+          if (disp?.recommended_dispatch_window) {
+            out.push({
+              id: 'ca-dispatch',
+              title: `Schedule supplier dispatch in ${disp.recommended_dispatch_window}`,
+              priority: 'HIGH',
+              category: 'DISPATCH',
+              impact: disp.avoid_window ? `Avoid ${disp.avoid_window}` : 'LIVE ROUTING',
+              rationale: disp.rationale || disp.summary || 'Timed to minimize live corridor congestion friction.',
+            });
+          }
+          const geo = ca.geo_ad_window_brief;
+          if (geo?.recommended_ad_window_local) {
+            out.push({
+              id: 'ca-geo',
+              title: `Push local promos within ${geo.recommended_radius_meters || 650}m (${geo.recommended_ad_window_local})`,
+              priority: 'MEDIUM',
+              category: 'DEMAND',
+              impact: `${geo.recommended_radius_meters || 650}m radius`,
+              rationale: geo.rationale || geo.summary || 'Aligned to live buyer density and peak corridor window.',
+            });
+          }
+          const lease = ca.site_lease_viability_pack;
+          if (Array.isArray(lease?.leverage_points) && lease.leverage_points[0]) {
+            out.push({
+              id: 'ca-lease',
+              title: lease.leverage_points[0],
+              priority: 'MEDIUM',
+              category: 'SITE INTEL',
+              impact: 'CORRIDOR LEVERAGE',
+              rationale: lease.leverage_points.slice(1).join(' '),
+            });
+          }
+        }
+        const cards = Array.isArray(scanData?.dynamic_cards) ? scanData.dynamic_cards : [];
+        const playbook = cards.find((c) => c?.card_id === 'strategic_playbook');
+        const pbSteps = playbook?.visual_spec?.steps || playbook?.data_breakdown?.steps || [];
+        if (Array.isArray(pbSteps)) {
+          pbSteps.forEach((st, idx) => {
+            if (!st) return;
+            const text = typeof st === 'string' ? st : (st.action || st.title || st.directive || '');
+            if (!text) return;
+            out.push({
+              id: `pb-step-${idx}`,
+              title: text,
+              priority: st.priority === 1 || String(st.priority || '').toUpperCase() === 'HIGH' ? 'HIGH' : 'MEDIUM',
+              category: String(st.category || 'PLAYBOOK').toUpperCase(),
+              impact: 'LIVE PLAYBOOK',
+              rationale: idx === 0 && playbook?.ai_synthesis ? playbook.ai_synthesis : '',
+            });
+          });
+        }
+        return out;
+      })(),
       macroThesis: scanData?.deep_analysis_ui?.macro_thesis || '',
     };
   }, [scanData, profile, activeBranch]);
@@ -1751,56 +1823,98 @@ export default function BusinessDashboard() {
 
   const actionItems = useMemo(() => {
     const bizName = profile?.businessName || 'your business';
+    const liveActionsFromScan = [];
+    const seen = new Set();
+    const pushUnique = (item) => {
+      const key = String(item.title || '').trim().toLowerCase().slice(0, 72);
+      if (!key || seen.has(key)) return;
+      seen.add(key);
+      liveActionsFromScan.push(item);
+    };
+
     if (telemetry.rawActions.length > 0) {
-      return telemetry.rawActions.slice(0, 6).map((a, i) => {
+      telemetry.rawActions.forEach((a, i) => {
         if (typeof a === 'string') {
-          return { id: `act-${i}`, title: a, priority: 'HIGH', tag: 'OPERATIONS', impact: 'LIVE TELEMETRY', desc: '' };
+          pushUnique({ id: `live-str-${i}`, title: a, priority: 'HIGH', tag: 'OPERATIONS', impact: 'LIVE TELEMETRY', desc: '' });
+          return;
         }
-        return {
-          id: a.id || `act-${i}`,
+        pushUnique({
+          id: a.id || `live-act-${i}`,
           title: a.title || a.action || a.directive || a.headline || 'Execute corridor directive',
           priority: String(a.priority || a.urgency || 'HIGH').toUpperCase(),
           tag: String(a.category || a.domain || 'CORRIDOR').toUpperCase(),
           impact: a.impact || a.expected_impact || a.metric_target || 'LIVE',
           desc: a.rationale || a.description || '',
-        };
+        });
       });
     }
 
-    return [
-      {
-        id: 'biz-act-1',
-        title: `Staff & stock ${bizName} ahead of the ${telemetry.peakOccObj.time} surge window`,
-        priority: 'HIGH',
+    // Dynamic situational directives driven purely by live telemetry thresholds (variable count)
+    if (telemetry.isOpen) {
+      pushUnique({
+        id: 'dyn-peak',
+        title: `Staff & stock ${bizName} for the ${telemetry.peakOccObj.time} surge window`,
+        priority: telemetry.peakOccObj.occupancy >= 65 ? 'HIGH' : 'MEDIUM',
         tag: 'FOOTFALL',
-        impact: `${formatCompact(telemetry.visitorsHr)}/hr visitors`,
-        desc: `Corridor occupancy peaks at ${telemetry.peakOccObj.time}${telemetry.peakOccObj.occupancy > 0 ? ` (${telemetry.peakOccObj.occupancy}%)` : ''}. Pre-position fast-moving inventory during the quieter ${telemetry.quietOccObj.time} window.`,
-      },
-      {
-        id: 'biz-act-2',
-        title: `Anchor checkout mix to ${telemetry.cashPct != null ? `${telemetry.cashPct}% cash / ${telemetry.digitalPct}% digital` : 'local settlement rails'}`,
-        priority: 'HIGH',
-        tag: 'SETTLEMENT',
-        impact: `${telemetry.cicoNodes} nearby CICO nodes`,
-        desc: `Local rail ping is ${telemetry.switchMs > 0 ? `${Math.round(telemetry.switchMs)}ms` : 'live'}. Keep instant transfer & cash float balanced around the ${fmt(telemetry.clearingTicket, false)} clearing basket.`,
-      },
-      {
-        id: 'biz-act-3',
-        title: `Index supplier restocking to live street FX (${telemetry.effectiveFx.toLocaleString(undefined, { maximumFractionDigits: 2 })} ${telemetry.localCurrency}/USD)`,
-        priority: Math.abs(telemetry.fxSpreadPct) > 3 ? 'HIGH' : 'MEDIUM',
+        impact: `${formatCompact(telemetry.visitorsHr)}/hr live`,
+        desc: `Corridor occupancy peaks at ${telemetry.peakOccObj.time}${telemetry.peakOccObj.occupancy > 0 ? ` (${telemetry.peakOccObj.occupancy}%)` : ''}. Pre-position fast-moving stock during ${telemetry.quietOccObj.time}.`,
+      });
+    } else {
+      pushUnique({
+        id: 'dyn-preopen',
+        title: `Stage inventory & float before ${telemetry.resolvedCity} opens`,
+        priority: 'MEDIUM',
+        tag: 'PRE-OPEN',
+        impact: `${telemetry.peakOccObj.time} peak`,
+        desc: `Corridor is currently in ${telemetry.phase || 'off-peak'} hours. Stage stock now ahead of the ${telemetry.peakOccObj.time} surge.`,
+      });
+    }
+
+    if (Math.abs(telemetry.fxSpreadPct) >= 2.0) {
+      pushUnique({
+        id: 'dyn-fx',
+        title: `Reprice FX-sensitive stock to ${telemetry.effectiveFx.toLocaleString(undefined, { maximumFractionDigits: 2 })} ${telemetry.localCurrency}/USD`,
+        priority: Math.abs(telemetry.fxSpreadPct) >= 4.0 ? 'HIGH' : 'MEDIUM',
         tag: 'STREET FX',
         impact: `${telemetry.fxSpreadPct >= 0 ? '+' : ''}${telemetry.fxSpreadPct.toFixed(1)}% spread`,
-        desc: `Reprice FX-sensitive stock using live clearing telemetry (${telemetry.livePriceCoverage}% verified coverage across ${telemetry.verifiedListings} listings).`,
-      },
-      {
-        id: 'biz-act-4',
-        title: `Buffer dispatch routes against ${telemetry.congestionRatio.toFixed(2)}x perimeter congestion`,
-        priority: telemetry.congestionRatio > 1.25 ? 'HIGH' : 'MEDIUM',
+        desc: `Live parallel spread is widening (${telemetry.livePriceCoverage}% verified coverage across ${telemetry.verifiedListings} listings).`,
+      });
+    }
+
+    if (telemetry.congestionRatio >= 1.2) {
+      pushUnique({
+        id: 'dyn-congestion',
+        title: `Buffer vendor drops against ${telemetry.congestionRatio.toFixed(2)}x perimeter congestion`,
+        priority: telemetry.congestionRatio >= 1.35 ? 'HIGH' : 'MEDIUM',
         tag: 'CONGESTION',
         impact: `${telemetry.dwellMins > 0 ? `${Math.round(telemetry.dwellMins)}m` : 'Live'} dwell`,
-        desc: `Schedule vendor drops outside peak perimeter friction to protect turnaround speed and capture converting cohorts (${telemetry.convPct.toFixed(1)}% conversion).`,
-      },
-    ];
+        desc: `Heavy perimeter friction slows restocking and delivery turnaround. Protect converting cohorts (${telemetry.convPct.toFixed(1)}% conv).`,
+      });
+    }
+
+    if (telemetry.rainMm >= 1.0) {
+      pushUnique({
+        id: 'dyn-weather',
+        title: `Shift focus to indoor/delivery fulfillment (${telemetry.rainMm.toFixed(1)}mm rainfall)`,
+        priority: telemetry.rainMm >= 3.0 ? 'HIGH' : 'MEDIUM',
+        tag: 'WEATHER',
+        impact: `${telemetry.rainMm.toFixed(1)}mm rain`,
+        desc: `Active precipitation suppresses outdoor walk-ins. Prioritize dispatch, WhatsApp orders, and sheltered pickup.`,
+      });
+    }
+
+    if (telemetry.switchMs >= 250 || telemetry.cashPct != null) {
+      pushUnique({
+        id: 'dyn-rails',
+        title: `Balance checkout to ${telemetry.cashPct != null ? `${telemetry.cashPct}% cash / ${telemetry.digitalPct}% digital` : 'local settlement rails'}`,
+        priority: telemetry.switchMs >= 400 ? 'HIGH' : 'MEDIUM',
+        tag: 'SETTLEMENT',
+        impact: `${telemetry.cicoNodes} CICO nodes`,
+        desc: `Local rail ping is ${telemetry.switchMs > 0 ? `${Math.round(telemetry.switchMs)}ms` : 'live'}. Keep cash float ready around the ${fmt(telemetry.clearingTicket, false)} clearing basket.`,
+      });
+    }
+
+    return liveActionsFromScan;
   }, [telemetry, profile, fmt]);
 
   const completedCount = actionItems.filter((a) => Boolean(completedActions[a.id])).length;
