@@ -1256,9 +1256,22 @@ except Exception:
     ZoneInfo = None  # type: ignore
 
 
+try:
+    from engine.presets import PRESET_VERSION, get_preset, list_presets, resolve_mode_id
+except ImportError:
+    from .presets import PRESET_VERSION, get_preset, list_presets, resolve_mode_id
+
+
+@billing_router.get("/presets")
+async def get_business_presets():
+    """Returns all personalized dashboard & export presets."""
+    return {"version": PRESET_VERSION, "presets": list_presets(include_general=False)}
+
+
 class PulseSettingsPayload(BaseModel):
     businessName: str = ""
     businessType: str = ""
+    businessMode: str = ""
     branches: List[Dict[str, Any]] = Field(default_factory=list)
     activeBranchId: str = "branch-hq"
     notifPrefs: Dict[str, Any] = Field(default_factory=dict)
@@ -1303,6 +1316,13 @@ async def get_pulse_settings(authorization: Optional[str] = Header(default=None)
         return (s_res.data or [None])[0], (n_res.data or [])
 
     settings_row, notif_rows = await asyncio.to_thread(_fetch_sync)
+    if isinstance(settings_row, dict):
+        mode_id = resolve_mode_id(settings_row.get("business_type"))
+        settings_row = {
+            **settings_row,
+            "business_mode": mode_id,
+            "preset": get_preset(mode_id),
+        }
     return {"settings": settings_row, "notifications": notif_rows}
 
 
@@ -1347,7 +1367,10 @@ async def upsert_pulse_settings(
         row = {
             "user_id": user["id"],
             "business_name": payload.businessName.strip(),
-            "business_type": payload.businessType.strip(),
+            "business_type": (
+                payload.businessType.strip()
+                or (get_preset(payload.businessMode)["label"] if payload.businessMode.strip() else "")
+            ),
             "branches": merged_branches,
             "active_branch_id": payload.activeBranchId.strip() or "branch-hq",
             "notif_prefs": payload.notifPrefs,
@@ -1357,6 +1380,13 @@ async def upsert_pulse_settings(
         return row
 
     saved = await asyncio.to_thread(_upsert_sync)
+    if isinstance(saved, dict):
+        mode_id = resolve_mode_id(payload.businessMode or saved.get("business_type"))
+        saved = {
+            **saved,
+            "business_mode": mode_id,
+            "preset": get_preset(mode_id),
+        }
     return {"saved": True, "settings": saved}
 
 

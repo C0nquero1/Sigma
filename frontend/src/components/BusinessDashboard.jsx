@@ -15,6 +15,7 @@ import {
 } from 'recharts';
 import BrandMark from './BrandMark';
 import { getAccessToken } from '../lib/supabaseClient';
+import { PRESET_GROUPS, getPreset, listPresets, resolveModeId, formatPresetTitle } from '../lib/businessPresets';
 
 const sans = "'Inter', 'SF Pro Display', -apple-system, BlinkMacSystemFont, sans-serif";
 const mono = "'JetBrains Mono', 'Geist Mono', ui-monospace, SFMono-Regular, monospace";
@@ -191,6 +192,7 @@ const normalizeStoredProfile = (raw) => {
   return {
     businessName: raw.businessName,
     businessType: raw.businessType || BUSINESS_TYPES[0],
+    businessMode: raw.businessMode || resolveModeId(raw.businessType || ''),
     location: raw.location,
     products: raw.products || '',
     operatingHours: raw.operatingHours || '08:00 - 20:00',
@@ -675,7 +677,14 @@ const NotificationsDrawer = ({
    ============================================================================ */
 const BusinessSetupView = ({ initialProfile, onSubmit, onCancel }) => {
   const [businessName, setBusinessName] = useState(initialProfile?.businessName || '');
-  const [businessType, setBusinessType] = useState(initialProfile?.businessType || BUSINESS_TYPES[0]);
+  const [businessMode, setBusinessMode] = useState(() => {
+    const r = resolveModeId(initialProfile?.businessMode || initialProfile?.businessType || '');
+    return r === 'general' ? 'retail_operator' : r;
+  });
+  const [businessType, setBusinessType] = useState(
+    initialProfile?.businessType || getPreset(initialProfile?.businessMode || 'retail_operator').label
+  );
+  const selectedPreset = getPreset(businessMode);
   const [location, setLocation] = useState(initialProfile?.location || '');
   const [products, setProducts] = useState(initialProfile?.products || '');
   const [operatingHours, setOperatingHours] = useState(initialProfile?.operatingHours || '08:00 - 20:00');
@@ -714,7 +723,8 @@ const BusinessSetupView = ({ initialProfile, onSubmit, onCancel }) => {
 
     onSubmit({
       businessName: businessName.trim(),
-      businessType: businessType.trim(),
+      businessType: businessType.trim() || selectedPreset.label,
+      businessMode,
       location: location.trim(),
       products: products.trim(),
       operatingHours: operatingHours.trim(),
@@ -835,37 +845,46 @@ const BusinessSetupView = ({ initialProfile, onSubmit, onCancel }) => {
           )}
         </div>
 
-        {/* Business Type Quick-Select Pills */}
+        {/* Business Mode Quick-Select Pills (9 Personalized Presets) */}
         <div style={{ marginBottom: '14px' }}>
           <label style={{ display: 'block', fontFamily: mono, fontSize: '9px', color: '#a1a1aa', textTransform: 'uppercase', letterSpacing: '0.09em', marginBottom: '7px', fontWeight: '600' }}>
-            01 // Business Type &amp; Sector
+            01 // Business Mode &amp; Intelligence Lens
           </label>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
-            {BUSINESS_TYPES.map((type) => {
-              const selected = businessType === type;
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            {PRESET_GROUPS.map((grp) => {
+              const items = listPresets(false).filter((pr) => pr.group === grp);
+              if (!items.length) return null;
               return (
-                <button
-                  key={type}
-                  type="button"
-                  onClick={() => setBusinessType(type)}
-                  style={{
-                    padding: '5px 10px',
-                    borderRadius: '6px',
-                    fontSize: '11px',
-                    fontWeight: selected ? '700' : '500',
-                    fontFamily: sans,
-                    cursor: 'pointer',
-                    background: selected ? '#ffffff' : '#0a0a0a',
-                    color: selected ? '#000000' : '#a1a1aa',
-                    border: selected ? '1px solid #ffffff' : '1px solid rgba(255,255,255,0.09)',
-                    transition: 'all 0.16s ease',
-                  }}
-                >
-                  {type}
-                </button>
+                <div key={grp}>
+                  <div style={{ fontFamily: mono, fontSize: '8.5px', color: '#71717a', textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: '5px' }}>{grp}</div>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                    {items.map((pr) => {
+                      const selected = businessMode === pr.id;
+                      return (
+                        <button key={pr.id} type="button" title={pr.description}
+                          onClick={() => { setBusinessMode(pr.id); setBusinessType(pr.label); }}
+                          style={{
+                            padding: '5px 10px', borderRadius: '6px', fontSize: '11px',
+                            fontWeight: selected ? '700' : '500', fontFamily: sans, cursor: 'pointer',
+                            background: selected ? '#ffffff' : '#0a0a0a', color: selected ? '#000000' : '#a1a1aa',
+                            border: selected ? '1px solid #ffffff' : '1px solid rgba(255,255,255,0.09)',
+                            transition: 'all 0.16s ease',
+                          }}>
+                          {pr.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
               );
             })}
           </div>
+          {selectedPreset?.description && (
+            <div style={{ marginTop: '7px', fontFamily: sans, fontSize: '11px', color: '#71717a', lineHeight: 1.4 }}>
+              <span style={{ color: '#10b981', fontFamily: mono, fontSize: '9.5px', fontWeight: '700', marginRight: '6px' }}>LENS:</span>
+              {selectedPreset.description}
+            </div>
+          )}
         </div>
 
         {/* Two-Column Parameters */}
@@ -1202,7 +1221,13 @@ export default function BusinessDashboard() {
   const [errorMsg, setErrorMsg] = useState('');
   const [errorCode, setErrorCode] = useState(null);
   const inFlightScanRef = useRef(null);
-  const [activeNav, setActiveNav] = useState('velocity');
+  const [activeNav, setActiveNav] = useState(() => {
+    try {
+      const prof = JSON.parse(localStorage.getItem(PROFILE_STORAGE_KEY) || 'null');
+      const ord = getPreset(prof?.businessMode || prof?.businessType || '')?.dashboard?.section_order;
+      return Array.isArray(ord) && ord[0] ? ord[0] : 'velocity';
+    } catch { return 'velocity'; }
+  });
   const [cashChartRange, setCashChartRange] = useState('7D');
   const [currencyMode, setCurrencyMode] = useState('LOCAL');
   const [updateStatus, setUpdateStatus] = useState('idle');
@@ -1245,6 +1270,7 @@ export default function BusinessDashboard() {
         body: JSON.stringify({
           businessName: prof?.businessName || '',
           businessType: prof?.businessType || '',
+          businessMode: prof?.businessMode || resolveModeId(prof?.businessType || ''),
           branches: Array.isArray(prof?.branches) ? prof.branches : [],
           activeBranchId: prof?.activeBranchId || prof?.branches?.[0]?.id || 'branch-hq',
           notifPrefs: prefs || DEFAULT_NOTIF_PREFS,
@@ -1262,6 +1288,7 @@ export default function BusinessDashboard() {
       // ignore storage limits
     }
     setProfile(nextProfile);
+    try { window.dispatchEvent(new Event('sigma:preset-updated')); } catch {}
     syncPulseSettingsToServer(nextProfile, null);
   }, [syncPulseSettingsToServer]);
 
@@ -1307,6 +1334,7 @@ export default function BusinessDashboard() {
             const restored = {
               businessName: srvSettings.business_name || 'Business Workspace',
               businessType: srvSettings.business_type || BUSINESS_TYPES[0],
+              businessMode: srvSettings.business_mode || resolveModeId(srvSettings.business_type || ''),
               location: primary.location || '',
               products: primary.products || '',
               operatingHours: primary.operatingHours || '08:00 - 20:00',
@@ -1317,6 +1345,7 @@ export default function BusinessDashboard() {
             };
             try { localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(restored)); } catch {}
             setProfile(restored);
+            try { window.dispatchEvent(new Event('sigma:preset-updated')); } catch {}
             setViewMode('loading');
           } else if (profileRef.current && (!Array.isArray(srvSettings.branches) || srvSettings.branches.length === 0)) {
             syncPulseSettingsToServer(profileRef.current, notifPrefsRef.current);
@@ -1439,6 +1468,8 @@ export default function BusinessDashboard() {
 
   const handleSaveProfile = (newProfile) => {
     persistProfile(newProfile);
+    const _ord = getPreset(newProfile?.businessMode || newProfile?.businessType || '')?.dashboard?.section_order;
+    if (Array.isArray(_ord) && _ord[0]) setActiveNav(_ord[0]);
     const primary = newProfile.branches[0];
     setBranchCompletedActions((prev) => ({ ...prev, [primary.id]: {} }));
     fetchLiveBusinessTelemetry(newProfile, primary, false);
@@ -1885,6 +1916,17 @@ export default function BusinessDashboard() {
     .map((w) => w[0]?.toUpperCase() || '')
     .join('');
 
+  const activeModeId = resolveModeId(profile?.businessMode || profile?.businessType || '');
+  const activePreset = getPreset(activeModeId);
+  const presetDash = activePreset?.dashboard || {};
+  const _baseIds = ['velocity', 'footfall', 'fx', 'actions'];
+  const _rawOrd = Array.isArray(presetDash.section_order) ? presetDash.section_order : _baseIds;
+  const sectionOrder = [..._rawOrd.filter((x) => _baseIds.includes(x)), ..._baseIds.filter((x) => !_rawOrd.includes(x))];
+  const presetNavLabels = presetDash.nav_labels || {};
+  const presetSectionTags = presetDash.section_tags || {};
+  const presetSectionTitles = presetDash.section_titles || {};
+  const sectionCodeMap = Object.fromEntries(sectionOrder.map((id, i) => [id, `0${i + 1}`]));
+
   const navCards = [
     {
       id: 'velocity',
@@ -1924,7 +1966,9 @@ export default function BusinessDashboard() {
       sub: allActionsDone ? 'All moves executed' : `${actionItems.length - completedCount} moves remaining`,
       icon: Icons.playbook(16),
     },
-  ];
+  ].map((card) => ({ ...card, label: presetNavLabels[card.id] || card.label }))
+   .sort((a, b) => sectionOrder.indexOf(a.id) - sectionOrder.indexOf(b.id))
+   .map((card, i) => ({ ...card, code: `0${i + 1}` }));
 
   const settlementPie =
     telemetry.cashPct != null && telemetry.digitalPct != null
@@ -2082,7 +2126,7 @@ export default function BusinessDashboard() {
             <div>
               <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap', marginBottom: '6px' }}>
                 <span style={{ fontFamily: mono, fontSize: '10px', color: '#10b981', letterSpacing: '0.1em', fontWeight: '700', textTransform: 'uppercase' }}>
-                  {profile?.businessType}
+                  {activeModeId !== 'general' ? activePreset.label : profile?.businessType}
                 </span>
                 <span style={{ color: '#27272a' }}>|</span>
                 <span style={{ fontFamily: mono, fontSize: '10px', color: '#71717a', letterSpacing: '0.06em' }}>
@@ -2384,590 +2428,591 @@ export default function BusinessDashboard() {
         {/* ================================================================
             SECTION 01: CASH VELOCITY, 7D LEDGER & SETTLEMENT RAILS
            ================================================================ */}
-        <section id="biz-sec-velocity" style={{ scrollMarginTop: '140px' }}>
-          <div style={{ marginBottom: '18px' }}>
-            <div style={{ fontFamily: mono, fontSize: '10px', color: '#10b981', letterSpacing: '0.12em', fontWeight: '700', marginBottom: '6px' }}>
-              01 // CASHFLOW &amp; SETTLEMENT VELOCITY
-            </div>
-            <h2 style={{ fontSize: '24px', fontWeight: '700', color: '#ffffff', letterSpacing: '-0.03em', margin: '0 0 4px 0' }}>
-              Live Money Moving Around {profile?.businessName}
-            </h2>
-            <p style={{ fontSize: '13.5px', color: '#a1a1aa', margin: 0 }}>
-              Real-time hourly velocity, trailing 7-day corridor ledger, 24-hour predictive cashflow, and local settlement mix.
-            </p>
-          </div>
-
-          <div className="biz-grid-split" style={{ gap: '16px' }}>
-            {/* Cashflow 7D / 24H Chart */}
-            <div style={{ position: 'relative', background: '#060606', border: '1px solid rgba(255,255,255,0.08)', borderRadius: '12px', padding: '26px' }}>
-              <CornerReticles />
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '14px', flexWrap: 'wrap', marginBottom: '20px' }}>
-                <div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13.5px', fontWeight: '600', color: '#ffffff' }}>
-                    {Icons.velocity(14)}
-                    {cashChartRange === '7D' ? 'Trailing 7-Day Cashflow Ledger' : '24-Hour Predictive Cashflow Curve'}
+        {(() => {
+          const sectionNodes = {
+            velocity: (
+              <section key="velocity" id="biz-sec-velocity" style={{ scrollMarginTop: '140px' }}>
+                <div style={{ marginBottom: '18px' }}>
+                  <div style={{ fontFamily: mono, fontSize: '10px', color: '#10b981', letterSpacing: '0.12em', fontWeight: '700', marginBottom: '6px' }}>
+                    {sectionCodeMap.velocity} // {presetSectionTags.velocity || 'CASHFLOW & SETTLEMENT VELOCITY'}
                   </div>
-                  <div style={{ fontSize: '12px', color: '#71717a', marginTop: '3px' }}>
-                    {cashChartRange === '7D'
-                      ? `Observed daily clearing volume across ${telemetry.resolvedCity}`
-                      : `ML Ridge 24H projection (${fmt(telemetry.proj24hTotal)} total · ${fmt(telemetry.proj7dTotal)} 7d horizon)`}
-                  </div>
+                  <h2 style={{ fontSize: '24px', fontWeight: '700', color: '#ffffff', letterSpacing: '-0.03em', margin: '0 0 4px 0' }}>
+                    {formatPresetTitle(presetSectionTitles.velocity || 'Live Money Moving Around {businessName}', profile?.businessName)}
+                  </h2>
+                  <p style={{ fontSize: '13.5px', color: '#a1a1aa', margin: 0 }}>
+                    Real-time hourly velocity, trailing 7-day corridor ledger, 24-hour predictive cashflow, and local settlement mix.
+                  </p>
                 </div>
-                <SegmentToggle
-                  active={cashChartRange}
-                  onChange={setCashChartRange}
-                  options={[
-                    { id: '7D', label: '7D LEDGER' },
-                    { id: '24H', label: '24H PROJ' },
-                  ]}
-                />
-              </div>
 
-              <div style={{ display: 'flex', alignItems: 'baseline', gap: '16px', flexWrap: 'wrap', marginBottom: '22px' }}>
-                <div style={{ fontFamily: mono, fontSize: '34px', fontWeight: '700', color: '#ffffff', letterSpacing: '-0.04em', fontVariantNumeric: 'tabular-nums' }}>
-                  {cashChartRange === '7D' ? fmt(telemetry.dailyCashflow) : fmt(telemetry.proj24hTotal)}
-                </div>
-                <span style={{ fontFamily: mono, fontSize: '11px', color: '#10b981', fontWeight: '600' }}>
-                  {cashChartRange === '7D'
-                    ? `${fmt(telemetry.hourlyBenchmark)}/hr active benchmark`
-                    : `${fmt(telemetry.next24hHourly)}/hr projected${telemetry.mlR2 != null ? ` · R² ${Number(telemetry.mlR2).toFixed(2)}` : ''}`}
-                </span>
-              </div>
-
-              <div style={{ height: '200px', width: '100%' }}>
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={cashChartData}>
-                    <CartesianGrid strokeDasharray="2 4" vertical={false} stroke="rgba(255,255,255,0.05)" />
-                    <XAxis dataKey="label" axisLine={false} tickLine={false} tick={{ fill: '#71717a', fontSize: 10.5, fontFamily: mono }} dy={8} />
-                    <YAxis hide />
-                    <RechartsTooltip
-                      cursor={{ fill: 'rgba(255,255,255,0.03)' }}
-                      content={<ChartTooltip valueFormatter={(v) => fmt(v)} />}
-                    />
-                    <Bar dataKey="value" name={cashChartRange === '7D' ? 'Daily Volume' : 'Hourly Rate'} radius={[5, 5, 2, 2]}>
-                      {cashChartData.map((entry, idx) => (
-                        <Cell
-                          key={idx}
-                          fill={entry.isCurrent ? '#10b981' : idx === cashChartData.length - 1 ? '#ffffff' : 'rgba(255,255,255,0.16)'}
-                        />
-                      ))}
-                    </Bar>
-                  </BarChart>
-                </ResponsiveContainer>
-              </div>
-            </div>
-
-            {/* Settlement Split & CICO Infrastructure */}
-            <div style={{ background: '#060606', border: '1px solid rgba(255,255,255,0.08)', borderRadius: '12px', padding: '26px', display: 'flex', flexDirection: 'column' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13.5px', fontWeight: '600', color: '#ffffff' }}>
-                {Icons.clearing(14)}
-                How Customers Clear Payments
-              </div>
-              <div style={{ fontSize: '12px', color: '#71717a', marginTop: '3px' }}>
-                Avg basket {fmt(telemetry.clearingTicket, false)} · {telemetry.cicoNodes} nearby CICO nodes
-              </div>
-
-              <div style={{ position: 'relative', width: '100%', height: '175px', margin: '18px 0' }}>
-                <ResponsiveContainer width="100%" height="100%">
-                  <PieChart>
-                    <Pie data={settlementPie} innerRadius={56} outerRadius={76} paddingAngle={4} dataKey="value" stroke="none">
-                      {settlementPie.map((entry, i) => (
-                        <Cell key={i} fill={entry.fill} />
-                      ))}
-                    </Pie>
-                    <RechartsTooltip content={<ChartTooltip valueFormatter={(v) => `${v}%`} />} />
-                  </PieChart>
-                </ResponsiveContainer>
-                <div style={{ position: 'absolute', top: '50%', left: '50%', transform: 'translate(-50%, -50%)', textAlign: 'center' }}>
-                  <div style={{ fontFamily: mono, fontSize: '9px', color: '#71717a', letterSpacing: '0.08em' }}>SPLIT</div>
-                  <div style={{ fontFamily: mono, fontSize: '16px', fontWeight: '700', color: '#ffffff' }}>
-                    {telemetry.cashPct}/{telemetry.digitalPct}
-                  </div>
-                </div>
-              </div>
-
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', marginTop: 'auto' }}>
-                <div style={{ background: '#0a0a0a', border: '1px solid rgba(255,255,255,0.06)', borderRadius: '7px', padding: '10px 12px' }}>
-                  <div style={{ fontFamily: mono, fontSize: '8.5px', color: '#71717a' }}>SWITCH LATENCY</div>
-                  <div style={{ fontFamily: mono, fontSize: '13px', fontWeight: '700', color: '#ffffff', marginTop: '3px' }}>
-                    {telemetry.switchMs > 0 ? `${Math.round(telemetry.switchMs)}ms` : 'NOMINAL'}
-                  </div>
-                </div>
-                <div style={{ background: '#0a0a0a', border: '1px solid rgba(255,255,255,0.06)', borderRadius: '7px', padding: '10px 12px' }}>
-                  <div style={{ fontFamily: mono, fontSize: '8.5px', color: '#71717a' }}>IN-TRANSIT FLOAT</div>
-                  <div style={{ fontFamily: mono, fontSize: '13px', fontWeight: '700', color: '#10b981', marginTop: '3px' }}>
-                    {fmt(telemetry.inTransitFloat)}
-                  </div>
-                </div>
-              </div>
-
-              {telemetry.rails.length > 0 && (
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginTop: '12px' }}>
-                  {telemetry.rails.slice(0, 4).map((rail, i) => (
-                    <span
-                      key={i}
-                      style={{
-                        fontFamily: mono,
-                        fontSize: '9.5px',
-                        color: '#a1a1aa',
-                        background: '#000000',
-                        border: '1px solid rgba(255,255,255,0.1)',
-                        borderRadius: '4px',
-                        padding: '3px 7px',
-                      }}
-                    >
-                      {rail}
-                    </span>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
-
-          <SectionAISynthesis
-            sectionTag="01 / CASHFLOW"
-            interpretation={`Your surrounding corridor in ${telemetry.resolvedCity} is clearing ${fmt(telemetry.dailyCashflow)} per trading day (${fmt(telemetry.hourlyBenchmark)}/hr active benchmark), with ${telemetry.cashPct}% settling in physical cash and ${telemetry.digitalPct}% via digital rails across ${telemetry.cicoNodes} mapped CICO touchpoints.`}
-            pointer={`Prepare daily till liquidity and instant-transfer confirmation around an average basket of ${fmt(telemetry.clearingTicket, false)}. Next-24h ML projection expects ${fmt(telemetry.proj24hTotal)} across active trading hours — align inventory restock before opening ramp.`}
-          />
-        </section>
-
-        {/* ================================================================
-            SECTION 02: HOURLY FOOTFALL, ACTIVE BUYERS & LIVE CONGESTION
-           ================================================================ */}
-        <section id="biz-sec-footfall" style={{ scrollMarginTop: '140px' }}>
-          <div style={{ marginBottom: '18px' }}>
-            <div style={{ fontFamily: mono, fontSize: '10px', color: '#10b981', letterSpacing: '0.12em', fontWeight: '700', marginBottom: '6px' }}>
-              02 // FOOTFALL, DWELL &amp; LIVE CONGESTION
-            </div>
-            <h2 style={{ fontSize: '24px', fontWeight: '700', color: '#ffffff', letterSpacing: '-0.03em', margin: '0 0 4px 0' }}>
-              Who Is on the Ground &amp; When Traffic Peaks
-            </h2>
-            <p style={{ fontSize: '13.5px', color: '#a1a1aa', margin: 0 }}>
-              Observed hourly occupancy curve, active buyers vs. passersby, dwell kinematics, and live perimeter congestion.
-            </p>
-          </div>
-
-          <div className="biz-grid-split" style={{ gap: '16px' }}>
-            {/* Hourly Footfall & Occupancy Area Chart */}
-            <div style={{ background: '#060606', border: '1px solid rgba(255,255,255,0.08)', borderRadius: '12px', padding: '26px' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '12px', flexWrap: 'wrap', marginBottom: '20px' }}>
-                <div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13.5px', fontWeight: '600', color: '#ffffff' }}>
-                    {Icons.footfall(14)}
-                    Hourly Occupancy &amp; Footfall Curve
-                  </div>
-                  <div style={{ fontSize: '12px', color: '#71717a', marginTop: '3px' }}>
-                    Trading window {String(telemetry.openHr).padStart(2, '0')}:00–{String(telemetry.closeHr).padStart(2, '0')}:00 · Peak at {telemetry.peakOccObj.time} ({telemetry.peakOccObj.occupancy}%)
-                  </div>
-                </div>
-                <span style={{ fontFamily: mono, fontSize: '10px', color: '#10b981', background: 'rgba(2,44,22,0.5)', border: '1px solid rgba(16,185,129,0.35)', padding: '4px 9px', borderRadius: '5px', fontWeight: '700' }}>
-                  NOW {localTimeStr}
-                </span>
-              </div>
-
-              <div style={{ height: '215px', width: '100%' }}>
-                <ResponsiveContainer width="100%" height="100%">
-                  <AreaChart data={telemetry.hourlyOccupancy} margin={{ top: 8, right: 4, left: -24, bottom: 0 }}>
-                    <defs>
-                      <linearGradient id="bizOccGrad" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="5%" stopColor="#10b981" stopOpacity={0.32} />
-                        <stop offset="95%" stopColor="#10b981" stopOpacity={0} />
-                      </linearGradient>
-                    </defs>
-                    <CartesianGrid strokeDasharray="2 4" vertical={false} stroke="rgba(255,255,255,0.05)" />
-                    <XAxis dataKey="time" axisLine={false} tickLine={false} tick={{ fill: '#71717a', fontSize: 10, fontFamily: mono }} dy={8} />
-                    <YAxis axisLine={false} tickLine={false} tick={{ fill: '#71717a', fontSize: 10, fontFamily: mono }} />
-                    <RechartsTooltip content={<ChartTooltip valueFormatter={(v, name) => (name === 'Occupancy' ? `${v}%` : formatCompact(v))} />} />
-                    <Area type="monotone" dataKey="occupancy" name="Occupancy" stroke="#10b981" strokeWidth={2} fill="url(#bizOccGrad)" activeDot={{ r: 4, fill: '#ffffff', stroke: '#10b981', strokeWidth: 2 }} />
-                  </AreaChart>
-                </ResponsiveContainer>
-              </div>
-            </div>
-
-            {/* Live Congestion & Physical Kinematics Matrix */}
-            <div style={{ background: '#060606', border: '1px solid rgba(255,255,255,0.08)', borderRadius: '12px', padding: '26px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13.5px', fontWeight: '600', color: '#ffffff' }}>
-                  {Icons.congestion(14)}
-                  Live Congestion &amp; Kinematics
-                </div>
-                <span style={{ fontFamily: mono, fontSize: '10px', color: '#a1a1aa' }}>
-                  {telemetry.congestionRatio > 1.25 ? 'HEAVY' : telemetry.congestionRatio > 1.05 ? 'ELEVATED' : 'FLUID'}
-                </span>
-              </div>
-
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', flex: 1 }}>
-                {[
-                  { k: 'HOURLY VISITORS', v: formatCompact(telemetry.visitorsHr), sub: `${formatCompact(telemetry.convertingHr)} buying/hr` },
-                  { k: 'CONGESTION RATIO', v: `${telemetry.congestionRatio.toFixed(2)}x`, sub: 'Perimeter road/foot load' },
-                  { k: 'AVG DWELL TIME', v: telemetry.dwellMins > 0 ? `${Math.round(telemetry.dwellMins)} min` : '—', sub: `${telemetry.convPct.toFixed(1)}% buyer conv` },
-                  { k: 'EVENT PULSE', v: `${telemetry.eventPulse.toFixed(2)}x`, sub: telemetry.tempC != null ? `${Math.round(telemetry.tempC)}°C · ${telemetry.rainMm.toFixed(1)}mm` : 'Atmospheric verified' },
-                ].map((cell) => (
-                  <div key={cell.k} style={{ background: '#0a0a0a', border: '1px solid rgba(255,255,255,0.07)', borderRadius: '8px', padding: '14px' }}>
-                    <div style={{ fontFamily: mono, fontSize: '8.5px', color: '#71717a', letterSpacing: '0.07em' }}>{cell.k}</div>
-                    <div style={{ fontFamily: mono, fontSize: '20px', fontWeight: '700', color: '#ffffff', margin: '6px 0 3px', fontVariantNumeric: 'tabular-nums' }}>
-                      {cell.v}
-                    </div>
-                    <div style={{ fontSize: '11px', color: '#a1a1aa' }}>{cell.sub}</div>
-                  </div>
-                ))}
-              </div>
-
-              <div style={{ background: '#000000', border: '1px solid rgba(255,255,255,0.07)', borderRadius: '7px', padding: '10px 12px', display: 'flex', justifyContent: 'space-between', fontFamily: mono, fontSize: '10px', color: '#a1a1aa' }}>
-                <span>PEAK SURGE: <strong style={{ color: '#ffffff' }}>{telemetry.peakOccObj.time}</strong></span>
-                <span>QUIET DROP: <strong style={{ color: '#10b981' }}>{telemetry.quietOccObj.time}</strong></span>
-              </div>
-            </div>
-          </div>
-
-          <SectionAISynthesis
-            sectionTag="02 / FOOTFALL & CONGESTION"
-            interpretation={`${formatCompact(telemetry.visitorsHr)} people move through your trading corridor each active hour, converting at ${telemetry.convPct.toFixed(1)}% with an average dwell time of ${telemetry.dwellMins > 0 ? `${Math.round(telemetry.dwellMins)} minutes` : 'verified ground duration'}. Perimeter congestion is ${telemetry.congestionRatio.toFixed(2)}x normal with an event-pulse multiplier of ${telemetry.eventPulse.toFixed(2)}x.`}
-            pointer={`Schedule supplier deliveries and heavy restocking at ${telemetry.quietOccObj.time} when occupancy dips to ${telemetry.quietOccObj.occupancy}%, and maximize front-of-house staffing 30 minutes prior to the ${telemetry.peakOccObj.time} peak (${telemetry.peakOccObj.occupancy}% crowd density).`}
-          />
-        </section>
-
-        {/* ================================================================
-            SECTION 03: STREET FX, LIVE CLEARING PRICES & REALITY DELTA
-           ================================================================ */}
-        <section id="biz-sec-fx" style={{ scrollMarginTop: '140px' }}>
-          <div style={{ marginBottom: '18px' }}>
-            <div style={{ fontFamily: mono, fontSize: '10px', color: '#10b981', letterSpacing: '0.12em', fontWeight: '700', marginBottom: '6px' }}>
-              03 // STREET FX, CLEARING PRICES &amp; REALITY DELTA
-            </div>
-            <h2 style={{ fontSize: '24px', fontWeight: '700', color: '#ffffff', letterSpacing: '-0.03em', margin: '0 0 4px 0' }}>
-              Live Pricing Power &amp; FX Reality on the Street
-            </h2>
-            <p style={{ fontSize: '13.5px', color: '#a1a1aa', margin: 0 }}>
-              Real-time effective street exchange rate, verified merchant clearing prices, and divergence from stale assumptions.
-            </p>
-          </div>
-
-          <div className="biz-grid-3" style={{ gap: '16px' }}>
-            {/* Street FX Monitor */}
-            <div style={{ background: '#060606', border: '1px solid rgba(255,255,255,0.08)', borderRadius: '12px', padding: '24px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13.5px', fontWeight: '600', color: '#ffffff' }}>
-                {Icons.fx(14)}
-                Live Street FX Monitor
-              </div>
-
-              <div>
-                <div style={{ fontFamily: mono, fontSize: '9px', color: '#71717a', letterSpacing: '0.08em' }}>
-                  EFFECTIVE RATE ({telemetry.localCurrency} / USD)
-                </div>
-                <div style={{ fontFamily: mono, fontSize: '28px', fontWeight: '700', color: '#ffffff', letterSpacing: '-0.03em', marginTop: '4px', fontVariantNumeric: 'tabular-nums' }}>
-                  {telemetry.effectiveFx.toLocaleString(undefined, { maximumFractionDigits: 2 })}
-                  <span style={{ fontSize: '12px', color: '#71717a', marginLeft: '6px' }}>{telemetry.localCurrency}</span>
-                </div>
-              </div>
-
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', borderTop: '1px solid rgba(255,255,255,0.06)', paddingTop: '14px', marginTop: 'auto' }}>
-                {[
-                  { k: 'Official Spot', v: `${telemetry.officialFx.toLocaleString(undefined, { maximumFractionDigits: 2 })} ${telemetry.localCurrency}` },
-                  { k: 'Street / Official Spread', v: `${telemetry.fxSpreadPct >= 0 ? '+' : ''}${telemetry.fxSpreadPct.toFixed(2)}%`, accent: true },
-                  { k: 'World Bank PPP Ratio', v: telemetry.pppRatio != null ? Number(telemetry.pppRatio).toFixed(2) : 'LIVE' },
-                  { k: 'Inventory Runway (DIO)', v: telemetry.dioDays != null ? `${telemetry.dioDays} days` : '—' },
-                ].map((row) => (
-                  <div key={row.k} style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px' }}>
-                    <span style={{ color: '#71717a' }}>{row.k}</span>
-                    <span style={{ fontFamily: mono, fontWeight: '600', color: row.accent ? '#10b981' : '#e4e4e7' }}>{row.v}</span>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            {/* Live Clearing Price Matrix */}
-            <div style={{ background: '#060606', border: '1px solid rgba(255,255,255,0.08)', borderRadius: '12px', padding: '24px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13.5px', fontWeight: '600', color: '#ffffff' }}>
-                  {Icons.clearing(14)}
-                  Live Street Clearing
-                </div>
-                <span style={{ fontFamily: mono, fontSize: '9.5px', color: '#10b981', fontWeight: '700' }}>
-                  {telemetry.livePriceCoverage}% LIVE
-                </span>
-              </div>
-
-              <div style={{ display: 'flex', alignItems: 'baseline', gap: '10px' }}>
-                <span style={{ fontFamily: mono, fontSize: '26px', fontWeight: '700', color: '#ffffff', letterSpacing: '-0.03em' }}>
-                  {fmt(telemetry.clearingTicket, false)}
-                </span>
-                <span style={{ fontFamily: mono, fontSize: '10px', color: '#71717a' }}>
-                  {telemetry.verifiedListings} verified pts
-                </span>
-              </div>
-
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', borderTop: '1px solid rgba(255,255,255,0.06)', paddingTop: '12px', marginTop: 'auto' }}>
-                {telemetry.sectorBreakdown.length > 0 ? (
-                  telemetry.sectorBreakdown.slice(0, 4).map((sec, idx) => (
-                    <div key={idx} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
-                      <div style={{ minWidth: 0 }}>
-                        <div style={{ fontSize: '12px', color: '#e4e4e7', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                          {sec.sector_name}
+                <div className="biz-grid-split" style={{ gap: '16px' }}>
+                  {/* Cashflow 7D / 24H Chart */}
+                  <div style={{ position: 'relative', background: '#060606', border: '1px solid rgba(255,255,255,0.08)', borderRadius: '12px', padding: '26px' }}>
+                    <CornerReticles />
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '14px', flexWrap: 'wrap', marginBottom: '20px' }}>
+                      <div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13.5px', fontWeight: '600', color: '#ffffff' }}>
+                          {Icons.velocity(14)}
+                          {cashChartRange === '7D' ? 'Trailing 7-Day Cashflow Ledger' : '24-Hour Predictive Cashflow Curve'}
                         </div>
-                        <div style={{ fontFamily: mono, fontSize: '8.5px', color: sec.is_empirically_verified ? '#10b981' : '#71717a' }}>
-                          {sec.is_empirically_verified ? `VERIFIED · ${sec.verified_nodes} nodes` : 'CALIBRATED'}
+                        <div style={{ fontSize: '12px', color: '#71717a', marginTop: '3px' }}>
+                          {cashChartRange === '7D'
+                            ? `Observed daily clearing volume across ${telemetry.resolvedCity}`
+                            : `ML Ridge 24H projection (${fmt(telemetry.proj24hTotal)} total · ${fmt(telemetry.proj7dTotal)} 7d horizon)`}
                         </div>
                       </div>
-                      <span style={{ fontFamily: mono, fontSize: '12px', fontWeight: '700', color: '#ffffff', flexShrink: 0 }}>
-                        {fmt(sec.median_clearing_price_local || 0, false)}
+                      <SegmentToggle
+                        active={cashChartRange}
+                        onChange={setCashChartRange}
+                        options={[
+                          { id: '7D', label: '7D LEDGER' },
+                          { id: '24H', label: '24H PROJ' },
+                        ]}
+                      />
+                    </div>
+
+                    <div style={{ display: 'flex', alignItems: 'baseline', gap: '16px', flexWrap: 'wrap', marginBottom: '22px' }}>
+                      <div style={{ fontFamily: mono, fontSize: '34px', fontWeight: '700', color: '#ffffff', letterSpacing: '-0.04em', fontVariantNumeric: 'tabular-nums' }}>
+                        {cashChartRange === '7D' ? fmt(telemetry.dailyCashflow) : fmt(telemetry.proj24hTotal)}
+                      </div>
+                      <span style={{ fontFamily: mono, fontSize: '11px', color: '#10b981', fontWeight: '600' }}>
+                        {cashChartRange === '7D'
+                          ? `${fmt(telemetry.hourlyBenchmark)}/hr active benchmark`
+                          : `${fmt(telemetry.next24hHourly)}/hr projected${telemetry.mlR2 != null ? ` · R² ${Number(telemetry.mlR2).toFixed(2)}` : ''}`}
                       </span>
                     </div>
-                  ))
-                ) : (
-                  <div style={{ fontSize: '12px', color: '#71717a', lineHeight: 1.55 }}>
-                    Empirical street basket locked across {telemetry.verifiedMerchants.toLocaleString()} mapped local merchants in {telemetry.resolvedCity}.
+
+                    <div style={{ height: '200px', width: '100%' }}>
+                      <ResponsiveContainer width="100%" height="100%">
+                        <BarChart data={cashChartData}>
+                          <CartesianGrid strokeDasharray="2 4" vertical={false} stroke="rgba(255,255,255,0.05)" />
+                          <XAxis dataKey="label" axisLine={false} tickLine={false} tick={{ fill: '#71717a', fontSize: 10.5, fontFamily: mono }} dy={8} />
+                          <YAxis hide />
+                          <RechartsTooltip
+                            cursor={{ fill: 'rgba(255,255,255,0.03)' }}
+                            content={<ChartTooltip valueFormatter={(v) => fmt(v)} />}
+                          />
+                          <Bar dataKey="value" name={cashChartRange === '7D' ? 'Daily Volume' : 'Hourly Rate'} radius={[5, 5, 2, 2]}>
+                            {cashChartData.map((entry, idx) => (
+                              <Cell
+                                key={idx}
+                                fill={entry.isCurrent ? '#10b981' : idx === cashChartData.length - 1 ? '#ffffff' : 'rgba(255,255,255,0.16)'}
+                              />
+                            ))}
+                          </Bar>
+                        </BarChart>
+                      </ResponsiveContainer>
+                    </div>
                   </div>
-                )}
-              </div>
-            </div>
 
-            {/* Reality Delta Panel */}
-            <div style={{ position: 'relative', background: '#060807', border: '1px solid rgba(16, 185, 129, 0.28)', borderRadius: '12px', padding: '24px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
-              <CornerReticles color="rgba(16, 185, 129, 0.5)" size={7} />
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13.5px', fontWeight: '600', color: '#ffffff' }}>
-                  {Icons.delta(14)}
-                  Reality Delta
-                </div>
-                <span style={{ fontFamily: mono, fontSize: '11px', fontWeight: '700', color: '#10b981' }}>
-                  {maxRealityDelta > 0 ? `${maxRealityDelta.toFixed(1)}% GAP` : 'VERIFIED'}
-                </span>
-              </div>
+                  {/* Settlement Split & CICO Infrastructure */}
+                  <div style={{ background: '#060606', border: '1px solid rgba(255,255,255,0.08)', borderRadius: '12px', padding: '26px', display: 'flex', flexDirection: 'column' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13.5px', fontWeight: '600', color: '#ffffff' }}>
+                      {Icons.clearing(14)}
+                      How Customers Clear Payments
+                    </div>
+                    <div style={{ fontSize: '12px', color: '#71717a', marginTop: '3px' }}>
+                      Avg basket {fmt(telemetry.clearingTicket, false)} · {telemetry.cicoNodes} nearby CICO nodes
+                    </div>
 
-              <div style={{ fontSize: '12.5px', color: '#d4d4d8', lineHeight: 1.6 }}>
-                {telemetry.realityDelta?.summary ||
-                  telemetry.realityDelta?.headline ||
-                  `Live ground telemetry verifies active corridor liquidity and street clearing prices against static regional benchmarks.`}
-              </div>
-
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '7px', marginTop: 'auto' }}>
-                {(telemetry.realityDelta?.drivers || telemetry.realityDelta?.divergences || []).slice(0, 3).map((d, i) => (
-                  <div
-                    key={i}
-                    style={{
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      alignItems: 'center',
-                      background: '#000000',
-                      border: '1px solid rgba(255,255,255,0.07)',
-                      borderRadius: '6px',
-                      padding: '8px 10px',
-                      fontFamily: mono,
-                      fontSize: '10px',
-                    }}
-                  >
-                    <span style={{ color: '#e4e4e7' }}>{d.label || d.metric || d.title || `Driver ${i + 1}`}</span>
-                    <span style={{ color: '#10b981', fontWeight: '700' }}>
-                      {d.delta_pct != null ? `${Number(d.delta_pct) >= 0 ? '+' : ''}${Number(d.delta_pct).toFixed(1)}%` : d.delta || 'LIVE'}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-
-          <SectionAISynthesis
-            sectionTag="03 / STREET FX & CLEARING"
-            interpretation={`Street FX is clearing at ${telemetry.effectiveFx.toLocaleString(undefined, { maximumFractionDigits: 2 })} ${telemetry.localCurrency}/USD (${telemetry.fxSpreadPct >= 0 ? '+' : ''}${telemetry.fxSpreadPct.toFixed(2)}% vs official spot), while observed transactions in ${telemetry.resolvedCity} clear at ${fmt(telemetry.clearingTicket, false)} across ${telemetry.verifiedListings} verified local price points.`}
-            pointer={`Protect gross margins at ${profile?.businessName} by benchmarking unit prices against live clearing levels rather than stale monthly sheets. If your supplier invoices track USD, factor the ${telemetry.fxSpreadPct.toFixed(1)}% street spread into today's replenishment cost.`}
-          />
-        </section>
-
-        {/* ================================================================
-            SECTION 04: AI POINTERS, EXECUTABLE ACTIONS & LIVE SIGNAL FEED
-           ================================================================ */}
-        <section id="biz-sec-actions" style={{ scrollMarginTop: '140px' }}>
-          <div style={{ marginBottom: '18px' }}>
-            <div style={{ fontFamily: mono, fontSize: '10px', color: '#10b981', letterSpacing: '0.12em', fontWeight: '700', marginBottom: '6px' }}>
-              04 // DAILY EXECUTION PROTOCOL &amp; SIGNAL FEED
-            </div>
-            <h2 style={{ fontSize: '24px', fontWeight: '700', color: '#ffffff', letterSpacing: '-0.03em', margin: '0 0 4px 0' }}>
-              Actionable Pointers for {profile?.businessName}
-            </h2>
-            <p style={{ fontSize: '13.5px', color: '#a1a1aa', margin: 0 }}>
-              Prioritized moves synthesized from live cashflow, footfall, congestion, and street FX — paired with your real-time signal log.
-            </p>
-          </div>
-
-          <div className="biz-grid-split" style={{ gap: '16px' }}>
-            {/* Executable Action Checklist */}
-            <div style={{ background: '#060606', border: '1px solid rgba(255,255,255,0.08)', borderRadius: '12px', padding: '26px' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '18px' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13.5px', fontWeight: '600', color: '#ffffff' }}>
-                  {Icons.playbook(14)}
-                  Today&apos;s Business Action Plan
-                </div>
-                <span style={{ fontFamily: mono, fontSize: '10.5px', color: '#10b981', fontWeight: '700' }}>
-                  {completedCount}/{actionItems.length} EXECUTED
-                </span>
-              </div>
-
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                {actionItems.map((act) => {
-                  const done = Boolean(completedActions[act.id]);
-                  return (
-                    <div
-                      key={act.id}
-                      onClick={() => toggleActionItem(act.id)}
-                      style={{
-                        background: done ? 'rgba(2, 44, 22, 0.22)' : '#0a0a0a',
-                        border: done ? '1px solid rgba(16, 185, 129, 0.38)' : '1px solid rgba(255,255,255,0.07)',
-                        borderRadius: '9px',
-                        padding: '16px 18px',
-                        cursor: 'pointer',
-                        transition: 'all 0.18s ease',
-                      }}
-                    >
-                      <div style={{ display: 'flex', alignItems: 'flex-start', gap: '13px' }}>
-                        <div
-                          style={{
-                            width: '18px',
-                            height: '18px',
-                            borderRadius: '4px',
-                            marginTop: '2px',
-                            flexShrink: 0,
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            background: done ? '#10b981' : 'transparent',
-                            border: done ? '1px solid #10b981' : '1px solid rgba(255,255,255,0.28)',
-                          }}
-                        >
-                          {done && (
-                            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="#000000" strokeWidth="3.2">
-                              <polyline points="20 6 9 17 4 12" />
-                            </svg>
-                          )}
+                    <div style={{ position: 'relative', width: '100%', height: '175px', margin: '18px 0' }}>
+                      <ResponsiveContainer width="100%" height="100%">
+                        <PieChart>
+                          <Pie data={settlementPie} innerRadius={56} outerRadius={76} paddingAngle={4} dataKey="value" stroke="none">
+                            {settlementPie.map((entry, i) => (
+                              <Cell key={i} fill={entry.fill} />
+                            ))}
+                          </Pie>
+                          <RechartsTooltip content={<ChartTooltip valueFormatter={(v) => `${v}%`} />} />
+                        </PieChart>
+                      </ResponsiveContainer>
+                      <div style={{ position: 'absolute', top: '50%', left: '50%', transform: 'translate(-50%, -50%)', textAlign: 'center' }}>
+                        <div style={{ fontFamily: mono, fontSize: '9px', color: '#71717a', letterSpacing: '0.08em' }}>SPLIT</div>
+                        <div style={{ fontFamily: mono, fontSize: '16px', fontWeight: '700', color: '#ffffff' }}>
+                          {telemetry.cashPct}/{telemetry.digitalPct}
                         </div>
-                        <div style={{ flex: 1, minWidth: 0 }}>
-                          <div
+                      </div>
+                    </div>
+
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', marginTop: 'auto' }}>
+                      <div style={{ background: '#0a0a0a', border: '1px solid rgba(255,255,255,0.06)', borderRadius: '7px', padding: '10px 12px' }}>
+                        <div style={{ fontFamily: mono, fontSize: '8.5px', color: '#71717a' }}>SWITCH LATENCY</div>
+                        <div style={{ fontFamily: mono, fontSize: '13px', fontWeight: '700', color: '#ffffff', marginTop: '3px' }}>
+                          {telemetry.switchMs > 0 ? `${Math.round(telemetry.switchMs)}ms` : 'NOMINAL'}
+                        </div>
+                      </div>
+                      <div style={{ background: '#0a0a0a', border: '1px solid rgba(255,255,255,0.06)', borderRadius: '7px', padding: '10px 12px' }}>
+                        <div style={{ fontFamily: mono, fontSize: '8.5px', color: '#71717a' }}>IN-TRANSIT FLOAT</div>
+                        <div style={{ fontFamily: mono, fontSize: '13px', fontWeight: '700', color: '#10b981', marginTop: '3px' }}>
+                          {fmt(telemetry.inTransitFloat)}
+                        </div>
+                      </div>
+                    </div>
+
+                    {telemetry.rails.length > 0 && (
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginTop: '12px' }}>
+                        {telemetry.rails.slice(0, 4).map((rail, i) => (
+                          <span
+                            key={i}
                             style={{
-                              fontSize: '14px',
-                              fontWeight: '600',
-                              color: done ? '#a1a1aa' : '#ffffff',
-                              textDecoration: done ? 'line-through' : 'none',
-                              lineHeight: 1.4,
+                              fontFamily: mono,
+                              fontSize: '9.5px',
+                              color: '#a1a1aa',
+                              background: '#000000',
+                              border: '1px solid rgba(255,255,255,0.1)',
+                              borderRadius: '4px',
+                              padding: '3px 7px',
                             }}
                           >
-                            {act.title}
-                          </div>
-                          {act.desc && (
-                            <div style={{ fontSize: '12.5px', color: '#a1a1aa', lineHeight: 1.55, marginTop: '6px' }}>
-                              {act.desc}
-                            </div>
-                          )}
-                          <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap', marginTop: '10px', fontFamily: mono, fontSize: '9.5px' }}>
-                            <span
-                              style={{
-                                background: act.priority === 'HIGH' ? '#ffffff' : 'rgba(255,255,255,0.07)',
-                                color: act.priority === 'HIGH' ? '#000000' : '#d4d4d8',
-                                padding: '2px 7px',
-                                borderRadius: '4px',
-                                fontWeight: '700',
-                              }}
-                            >
-                              {act.priority}
-                            </span>
-                            <span style={{ border: '1px solid rgba(255,255,255,0.12)', color: '#a1a1aa', padding: '2px 7px', borderRadius: '4px' }}>
-                              {act.tag}
-                            </span>
-                            {act.impact && <span style={{ color: '#10b981', fontWeight: '600' }}>{act.impact}</span>}
-                          </div>
+                            {rail}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <SectionAISynthesis
+                  sectionTag="01 / CASHFLOW"
+                  interpretation={`Your surrounding corridor in ${telemetry.resolvedCity} is clearing ${fmt(telemetry.dailyCashflow)} per trading day (${fmt(telemetry.hourlyBenchmark)}/hr active benchmark), with ${telemetry.cashPct}% settling in physical cash and ${telemetry.digitalPct}% via digital rails across ${telemetry.cicoNodes} mapped CICO touchpoints.`}
+                  pointer={`Prepare daily till liquidity and instant-transfer confirmation around an average basket of ${fmt(telemetry.clearingTicket, false)}. Next-24h ML projection expects ${fmt(telemetry.proj24hTotal)} across active trading hours — align inventory restock before opening ramp.`}
+                />
+              </section>
+            ),
+            footfall: (
+              <section key="footfall" id="biz-sec-footfall" style={{ scrollMarginTop: '140px' }}>
+                <div style={{ marginBottom: '18px' }}>
+                  <div style={{ fontFamily: mono, fontSize: '10px', color: '#10b981', letterSpacing: '0.12em', fontWeight: '700', marginBottom: '6px' }}>
+                    {sectionCodeMap.footfall} // {presetSectionTags.footfall || 'FOOTFALL, DWELL & LIVE CONGESTION'}
+                  </div>
+                  <h2 style={{ fontSize: '24px', fontWeight: '700', color: '#ffffff', letterSpacing: '-0.03em', margin: '0 0 4px 0' }}>
+                    {formatPresetTitle(presetSectionTitles.footfall || 'Who Is on the Ground & When Traffic Peaks', profile?.businessName)}
+                  </h2>
+                  <p style={{ fontSize: '13.5px', color: '#a1a1aa', margin: 0 }}>
+                    Observed hourly occupancy curve, active buyers vs. passersby, dwell kinematics, and live perimeter congestion.
+                  </p>
+                </div>
+
+                <div className="biz-grid-split" style={{ gap: '16px' }}>
+                  {/* Hourly Footfall & Occupancy Area Chart */}
+                  <div style={{ background: '#060606', border: '1px solid rgba(255,255,255,0.08)', borderRadius: '12px', padding: '26px' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '12px', flexWrap: 'wrap', marginBottom: '20px' }}>
+                      <div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13.5px', fontWeight: '600', color: '#ffffff' }}>
+                          {Icons.footfall(14)}
+                          Hourly Occupancy &amp; Footfall Curve
+                        </div>
+                        <div style={{ fontSize: '12px', color: '#71717a', marginTop: '3px' }}>
+                          Trading window {String(telemetry.openHr).padStart(2, '0')}:00–{String(telemetry.closeHr).padStart(2, '0')}:00 · Peak at {telemetry.peakOccObj.time} ({telemetry.peakOccObj.occupancy}%)
                         </div>
                       </div>
+                      <span style={{ fontFamily: mono, fontSize: '10px', color: '#10b981', background: 'rgba(2,44,22,0.5)', border: '1px solid rgba(16,185,129,0.35)', padding: '4px 9px', borderRadius: '5px', fontWeight: '700' }}>
+                        NOW {localTimeStr}
+                      </span>
                     </div>
-                  );
-                })}
-              </div>
 
-              {allActionsDone && executionAdvantage && (
-                <div
-                  style={{
-                    position: 'relative', marginTop: '14px',
-                    background: 'rgba(2, 44, 22, 0.28)', border: '1px solid rgba(16, 185, 129, 0.45)',
-                    borderRadius: '10px', padding: '18px 20px', display: 'flex', flexDirection: 'column', gap: '12px',
-                    animation: 'fadeIn 0.35s ease-out',
-                  }}
-                >
-                  <CornerReticles color="rgba(16, 185, 129, 0.7)" size={7} />
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
-                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', fontFamily: mono, fontSize: '10px', fontWeight: '700', color: '#10b981', letterSpacing: '0.09em' }}>
-                      {Icons.advantage(14)}
-                      ALL DIRECTIVES EXECUTED // SIGNIFICANCE &amp; PROJECTED ADVANTAGE
-                    </div>
-                    <span style={{ fontFamily: mono, fontSize: '9.5px', color: '#ffffff', background: 'rgba(255,255,255,0.08)', border: '1px solid rgba(255,255,255,0.16)', borderRadius: '4px', padding: '2px 7px', fontWeight: '700' }}>
-                      100% LOCKED
-                    </span>
-                  </div>
-
-                  <div style={{ fontSize: '13px', color: '#e4e4e7', lineHeight: 1.65 }}>
-                    <strong style={{ color: '#ffffff' }}>Significance:</strong> Executing all {actionItems.length} corridor moves positions <strong style={{ color: '#ffffff' }}>{profile?.businessName}</strong> ahead of the {telemetry.peakOccObj.time} surge in {telemetry.resolvedCity}, removes checkout friction across {telemetry.cashPct != null ? `the ${telemetry.cashPct}/${telemetry.digitalPct} cash-digital split` : 'active payment rails'}, and shields replenishment margins from live street FX drift ({telemetry.fxSpreadPct >= 0 ? '+' : ''}{telemetry.fxSpreadPct.toFixed(1)}%).
-                  </div>
-
-                  <div className="biz-adv-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '8px' }}>
-                    <div style={{ background: '#050807', border: '1px solid rgba(255,255,255,0.08)', borderRadius: '7px', padding: '10px 12px' }}>
-                      <div style={{ fontFamily: mono, fontSize: '8.5px', color: '#71717a', letterSpacing: '0.06em' }}>EST. DAILY CAPTURE GAIN</div>
-                      <div style={{ fontFamily: mono, fontSize: '13.5px', fontWeight: '700', color: '#10b981', marginTop: '3px', fontVariantNumeric: 'tabular-nums' }}>
-                        +{fmt(executionAdvantage.conservativeGain)} – {fmt(executionAdvantage.peakCaptureGain)}
-                      </div>
-                    </div>
-                    <div style={{ background: '#050807', border: '1px solid rgba(255,255,255,0.08)', borderRadius: '7px', padding: '10px 12px' }}>
-                      <div style={{ fontFamily: mono, fontSize: '8.5px', color: '#71717a', letterSpacing: '0.06em' }}>FX MARGIN PROTECTION</div>
-                      <div style={{ fontFamily: mono, fontSize: '13.5px', fontWeight: '700', color: '#ffffff', marginTop: '3px', fontVariantNumeric: 'tabular-nums' }}>
-                        {executionAdvantage.fxMarginShield.toFixed(2)}% spread
-                      </div>
-                    </div>
-                    <div style={{ background: '#050807', border: '1px solid rgba(255,255,255,0.08)', borderRadius: '7px', padding: '10px 12px' }}>
-                      <div style={{ fontFamily: mono, fontSize: '8.5px', color: '#71717a', letterSpacing: '0.06em' }}>CORRIDOR EDGE</div>
-                      <div style={{ fontFamily: mono, fontSize: '13.5px', fontWeight: '700', color: '#ffffff', marginTop: '3px', fontVariantNumeric: 'tabular-nums' }}>
-                        {telemetry.verifiedMerchants > 0 ? `${telemetry.verifiedMerchants.toLocaleString()} peers` : `${formatCompact(telemetry.visitorsHr)}/hr`}
-                      </div>
+                    <div style={{ height: '215px', width: '100%' }}>
+                      <ResponsiveContainer width="100%" height="100%">
+                        <AreaChart data={telemetry.hourlyOccupancy} margin={{ top: 8, right: 4, left: -24, bottom: 0 }}>
+                          <defs>
+                            <linearGradient id="bizOccGrad" x1="0" y1="0" x2="0" y2="1">
+                              <stop offset="5%" stopColor="#10b981" stopOpacity={0.32} />
+                              <stop offset="95%" stopColor="#10b981" stopOpacity={0} />
+                            </linearGradient>
+                          </defs>
+                          <CartesianGrid strokeDasharray="2 4" vertical={false} stroke="rgba(255,255,255,0.05)" />
+                          <XAxis dataKey="time" axisLine={false} tickLine={false} tick={{ fill: '#71717a', fontSize: 10, fontFamily: mono }} dy={8} />
+                          <YAxis axisLine={false} tickLine={false} tick={{ fill: '#71717a', fontSize: 10, fontFamily: mono }} />
+                          <RechartsTooltip content={<ChartTooltip valueFormatter={(v, name) => (name === 'Occupancy' ? `${v}%` : formatCompact(v))} />} />
+                          <Area type="monotone" dataKey="occupancy" name="Occupancy" stroke="#10b981" strokeWidth={2} fill="url(#bizOccGrad)" activeDot={{ r: 4, fill: '#ffffff', stroke: '#10b981', strokeWidth: 2 }} />
+                        </AreaChart>
+                      </ResponsiveContainer>
                     </div>
                   </div>
 
-                  <div style={{ fontSize: '12px', color: '#a7f3d0', lineHeight: 1.55 }}>
-                    <strong style={{ color: '#ffffff' }}>Strategic Advantage:</strong> While surrounding operators react on stale pricing and face {telemetry.congestionRatio.toFixed(2)}x perimeter delays, your branch captures higher-intent converting traffic ({telemetry.convPct.toFixed(1)}% conversion at {fmt(telemetry.clearingTicket, false)} avg basket) calibrated from {telemetry.verifiedMerchants > 0 ? `a ${fmt(executionAdvantage.perMerchantDaily)}/day per-merchant corridor benchmark` : 'live observed clearing flow'}.
+                  {/* Live Congestion & Physical Kinematics Matrix */}
+                  <div style={{ background: '#060606', border: '1px solid rgba(255,255,255,0.08)', borderRadius: '12px', padding: '26px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13.5px', fontWeight: '600', color: '#ffffff' }}>
+                        {Icons.congestion(14)}
+                        Live Congestion &amp; Kinematics
+                      </div>
+                      <span style={{ fontFamily: mono, fontSize: '10px', color: '#a1a1aa' }}>
+                        {telemetry.congestionRatio > 1.25 ? 'HEAVY' : telemetry.congestionRatio > 1.05 ? 'ELEVATED' : 'FLUID'}
+                      </span>
+                    </div>
+
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', flex: 1 }}>
+                      {[
+                        { k: 'HOURLY VISITORS', v: formatCompact(telemetry.visitorsHr), sub: `${formatCompact(telemetry.convertingHr)} buying/hr` },
+                        { k: 'CONGESTION RATIO', v: `${telemetry.congestionRatio.toFixed(2)}x`, sub: 'Perimeter road/foot load' },
+                        { k: 'AVG DWELL TIME', v: telemetry.dwellMins > 0 ? `${Math.round(telemetry.dwellMins)} min` : '—', sub: `${telemetry.convPct.toFixed(1)}% buyer conv` },
+                        { k: 'EVENT PULSE', v: `${telemetry.eventPulse.toFixed(2)}x`, sub: telemetry.tempC != null ? `${Math.round(telemetry.tempC)}°C · ${telemetry.rainMm.toFixed(1)}mm` : 'Atmospheric verified' },
+                      ].map((cell) => (
+                        <div key={cell.k} style={{ background: '#0a0a0a', border: '1px solid rgba(255,255,255,0.07)', borderRadius: '8px', padding: '14px' }}>
+                          <div style={{ fontFamily: mono, fontSize: '8.5px', color: '#71717a', letterSpacing: '0.07em' }}>{cell.k}</div>
+                          <div style={{ fontFamily: mono, fontSize: '20px', fontWeight: '700', color: '#ffffff', margin: '6px 0 3px', fontVariantNumeric: 'tabular-nums' }}>
+                            {cell.v}
+                          </div>
+                          <div style={{ fontSize: '11px', color: '#a1a1aa' }}>{cell.sub}</div>
+                        </div>
+                      ))}
+                    </div>
+
+                    <div style={{ background: '#000000', border: '1px solid rgba(255,255,255,0.07)', borderRadius: '7px', padding: '10px 12px', display: 'flex', justifyContent: 'space-between', fontFamily: mono, fontSize: '10px', color: '#a1a1aa' }}>
+                      <span>PEAK SURGE: <strong style={{ color: '#ffffff' }}>{telemetry.peakOccObj.time}</strong></span>
+                      <span>QUIET DROP: <strong style={{ color: '#10b981' }}>{telemetry.quietOccObj.time}</strong></span>
+                    </div>
                   </div>
                 </div>
-              )}
-            </div>
 
-            {/* Live Signal Feed */}
-            <div style={{ background: '#060606', border: '1px solid rgba(255,255,255,0.08)', borderRadius: '12px', padding: '26px', display: 'flex', flexDirection: 'column' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '18px' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13.5px', fontWeight: '600', color: '#ffffff' }}>
-                  {Icons.velocity(14)}
-                  Live Telemetry Signal Feed
-                </div>
-                <span style={{ width: '7px', height: '7px', borderRadius: '50%', background: '#10b981', animation: 'pulseLive 1.8s infinite' }} />
-              </div>
-
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', flex: 1 }}>
-                {liveSignals.map((sig, i) => (
-                  <div
-                    key={i}
-                    style={{
-                      background: '#0a0a0a',
-                      border: '1px solid rgba(255,255,255,0.06)',
-                      borderRadius: '8px',
-                      padding: '13px 14px',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: '5px',
-                    }}
-                  >
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontFamily: mono, fontSize: '9px' }}>
-                      <span style={{ color: '#10b981', fontWeight: '700', letterSpacing: '0.07em' }}>{sig.tag}</span>
-                      <span style={{ color: '#52525b' }}>{sig.time}</span>
-                    </div>
-                    <div style={{ fontSize: '12.5px', color: '#e4e4e7', lineHeight: 1.5 }}>{sig.text}</div>
+                <SectionAISynthesis
+                  sectionTag="02 / FOOTFALL & CONGESTION"
+                  interpretation={`${formatCompact(telemetry.visitorsHr)} people move through your trading corridor each active hour, converting at ${telemetry.convPct.toFixed(1)}% with an average dwell time of ${telemetry.dwellMins > 0 ? `${Math.round(telemetry.dwellMins)} minutes` : 'verified ground duration'}. Perimeter congestion is ${telemetry.congestionRatio.toFixed(2)}x normal with an event-pulse multiplier of ${telemetry.eventPulse.toFixed(2)}x.`}
+                  pointer={`Schedule supplier deliveries and heavy restocking at ${telemetry.quietOccObj.time} when occupancy dips to ${telemetry.quietOccObj.occupancy}%, and maximize front-of-house staffing 30 minutes prior to the ${telemetry.peakOccObj.time} peak (${telemetry.peakOccObj.occupancy}% crowd density).`}
+                />
+              </section>
+            ),
+            fx: (
+              <section key="fx" id="biz-sec-fx" style={{ scrollMarginTop: '140px' }}>
+                <div style={{ marginBottom: '18px' }}>
+                  <div style={{ fontFamily: mono, fontSize: '10px', color: '#10b981', letterSpacing: '0.12em', fontWeight: '700', marginBottom: '6px' }}>
+                    {sectionCodeMap.fx} // {presetSectionTags.fx || 'STREET FX, CLEARING PRICES & REALITY DELTA'}
                   </div>
-                ))}
-              </div>
-            </div>
-          </div>
-        </section>
+                  <h2 style={{ fontSize: '24px', fontWeight: '700', color: '#ffffff', letterSpacing: '-0.03em', margin: '0 0 4px 0' }}>
+                    {formatPresetTitle(presetSectionTitles.fx || 'Live Pricing Power & FX Reality on the Street', profile?.businessName)}
+                  </h2>
+                  <p style={{ fontSize: '13.5px', color: '#a1a1aa', margin: 0 }}>
+                    Real-time effective street exchange rate, verified merchant clearing prices, and divergence from stale assumptions.
+                  </p>
+                </div>
+
+                <div className="biz-grid-3" style={{ gap: '16px' }}>
+                  {/* Street FX Monitor */}
+                  <div style={{ background: '#060606', border: '1px solid rgba(255,255,255,0.08)', borderRadius: '12px', padding: '24px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13.5px', fontWeight: '600', color: '#ffffff' }}>
+                      {Icons.fx(14)}
+                      Live Street FX Monitor
+                    </div>
+
+                    <div>
+                      <div style={{ fontFamily: mono, fontSize: '9px', color: '#71717a', letterSpacing: '0.08em' }}>
+                        EFFECTIVE RATE ({telemetry.localCurrency} / USD)
+                      </div>
+                      <div style={{ fontFamily: mono, fontSize: '28px', fontWeight: '700', color: '#ffffff', letterSpacing: '-0.03em', marginTop: '4px', fontVariantNumeric: 'tabular-nums' }}>
+                        {telemetry.effectiveFx.toLocaleString(undefined, { maximumFractionDigits: 2 })}
+                        <span style={{ fontSize: '12px', color: '#71717a', marginLeft: '6px' }}>{telemetry.localCurrency}</span>
+                      </div>
+                    </div>
+
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', borderTop: '1px solid rgba(255,255,255,0.06)', paddingTop: '14px', marginTop: 'auto' }}>
+                      {[
+                        { k: 'Official Spot', v: `${telemetry.officialFx.toLocaleString(undefined, { maximumFractionDigits: 2 })} ${telemetry.localCurrency}` },
+                        { k: 'Street / Official Spread', v: `${telemetry.fxSpreadPct >= 0 ? '+' : ''}${telemetry.fxSpreadPct.toFixed(2)}%`, accent: true },
+                        { k: 'World Bank PPP Ratio', v: telemetry.pppRatio != null ? Number(telemetry.pppRatio).toFixed(2) : 'LIVE' },
+                        { k: 'Inventory Runway (DIO)', v: telemetry.dioDays != null ? `${telemetry.dioDays} days` : '—' },
+                      ].map((row) => (
+                        <div key={row.k} style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px' }}>
+                          <span style={{ color: '#71717a' }}>{row.k}</span>
+                          <span style={{ fontFamily: mono, fontWeight: '600', color: row.accent ? '#10b981' : '#e4e4e7' }}>{row.v}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Live Clearing Price Matrix */}
+                  <div style={{ background: '#060606', border: '1px solid rgba(255,255,255,0.08)', borderRadius: '12px', padding: '24px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13.5px', fontWeight: '600', color: '#ffffff' }}>
+                        {Icons.clearing(14)}
+                        Live Street Clearing
+                      </div>
+                      <span style={{ fontFamily: mono, fontSize: '9.5px', color: '#10b981', fontWeight: '700' }}>
+                        {telemetry.livePriceCoverage}% LIVE
+                      </span>
+                    </div>
+
+                    <div style={{ display: 'flex', alignItems: 'baseline', gap: '10px' }}>
+                      <span style={{ fontFamily: mono, fontSize: '26px', fontWeight: '700', color: '#ffffff', letterSpacing: '-0.03em' }}>
+                        {fmt(telemetry.clearingTicket, false)}
+                      </span>
+                      <span style={{ fontFamily: mono, fontSize: '10px', color: '#71717a' }}>
+                        {telemetry.verifiedListings} verified pts
+                      </span>
+                    </div>
+
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', borderTop: '1px solid rgba(255,255,255,0.06)', paddingTop: '12px', marginTop: 'auto' }}>
+                      {telemetry.sectorBreakdown.length > 0 ? (
+                        telemetry.sectorBreakdown.slice(0, 4).map((sec, idx) => (
+                          <div key={idx} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                            <div style={{ minWidth: 0 }}>
+                              <div style={{ fontSize: '12px', color: '#e4e4e7', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                {sec.sector_name}
+                              </div>
+                              <div style={{ fontFamily: mono, fontSize: '8.5px', color: sec.is_empirically_verified ? '#10b981' : '#71717a' }}>
+                                {sec.is_empirically_verified ? `VERIFIED · ${sec.verified_nodes} nodes` : 'CALIBRATED'}
+                              </div>
+                            </div>
+                            <span style={{ fontFamily: mono, fontSize: '12px', fontWeight: '700', color: '#ffffff', flexShrink: 0 }}>
+                              {fmt(sec.median_clearing_price_local || 0, false)}
+                            </span>
+                          </div>
+                        ))
+                      ) : (
+                        <div style={{ fontSize: '12px', color: '#71717a', lineHeight: 1.55 }}>
+                          Empirical street basket locked across {telemetry.verifiedMerchants.toLocaleString()} mapped local merchants in {telemetry.resolvedCity}.
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Reality Delta Panel */}
+                  <div style={{ position: 'relative', background: '#060807', border: '1px solid rgba(16, 185, 129, 0.28)', borderRadius: '12px', padding: '24px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                    <CornerReticles color="rgba(16, 185, 129, 0.5)" size={7} />
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13.5px', fontWeight: '600', color: '#ffffff' }}>
+                        {Icons.delta(14)}
+                        Reality Delta
+                      </div>
+                      <span style={{ fontFamily: mono, fontSize: '11px', fontWeight: '700', color: '#10b981' }}>
+                        {maxRealityDelta > 0 ? `${maxRealityDelta.toFixed(1)}% GAP` : 'VERIFIED'}
+                      </span>
+                    </div>
+
+                    <div style={{ fontSize: '12.5px', color: '#d4d4d8', lineHeight: 1.6 }}>
+                      {telemetry.realityDelta?.summary ||
+                        telemetry.realityDelta?.headline ||
+                        `Live ground telemetry verifies active corridor liquidity and street clearing prices against static regional benchmarks.`}
+                    </div>
+
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '7px', marginTop: 'auto' }}>
+                      {(telemetry.realityDelta?.drivers || telemetry.realityDelta?.divergences || []).slice(0, 3).map((d, i) => (
+                        <div
+                          key={i}
+                          style={{
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                            background: '#000000',
+                            border: '1px solid rgba(255,255,255,0.07)',
+                            borderRadius: '6px',
+                            padding: '8px 10px',
+                            fontFamily: mono,
+                            fontSize: '10px',
+                          }}
+                        >
+                          <span style={{ color: '#e4e4e7' }}>{d.label || d.metric || d.title || `Driver ${i + 1}`}</span>
+                          <span style={{ color: '#10b981', fontWeight: '700' }}>
+                            {d.delta_pct != null ? `${Number(d.delta_pct) >= 0 ? '+' : ''}${Number(d.delta_pct).toFixed(1)}%` : d.delta || 'LIVE'}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                <SectionAISynthesis
+                  sectionTag="03 / STREET FX & CLEARING"
+                  interpretation={`Street FX is clearing at ${telemetry.effectiveFx.toLocaleString(undefined, { maximumFractionDigits: 2 })} ${telemetry.localCurrency}/USD (${telemetry.fxSpreadPct >= 0 ? '+' : ''}${telemetry.fxSpreadPct.toFixed(2)}% vs official spot), while observed transactions in ${telemetry.resolvedCity} clear at ${fmt(telemetry.clearingTicket, false)} across ${telemetry.verifiedListings} verified local price points.`}
+                  pointer={`Protect gross margins at ${profile?.businessName} by benchmarking unit prices against live clearing levels rather than stale monthly sheets. If your supplier invoices track USD, factor the ${telemetry.fxSpreadPct.toFixed(1)}% street spread into today's replenishment cost.`}
+                />
+              </section>
+            ),
+            actions: (
+              <section key="actions" id="biz-sec-actions" style={{ scrollMarginTop: '140px' }}>
+                <div style={{ marginBottom: '18px' }}>
+                  <div style={{ fontFamily: mono, fontSize: '10px', color: '#10b981', letterSpacing: '0.12em', fontWeight: '700', marginBottom: '6px' }}>
+                    {sectionCodeMap.actions} // {presetSectionTags.actions || 'DAILY EXECUTION PROTOCOL & SIGNAL FEED'}
+                  </div>
+                  <h2 style={{ fontSize: '24px', fontWeight: '700', color: '#ffffff', letterSpacing: '-0.03em', margin: '0 0 4px 0' }}>
+                    {formatPresetTitle(presetSectionTitles.actions || 'Actionable Pointers for {businessName}', profile?.businessName)}
+                  </h2>
+                  <p style={{ fontSize: '13.5px', color: '#a1a1aa', margin: 0 }}>
+                    Prioritized moves synthesized from live cashflow, footfall, congestion, and street FX — paired with your real-time signal log.
+                  </p>
+                </div>
+
+                <div className="biz-grid-split" style={{ gap: '16px' }}>
+                  {/* Executable Action Checklist */}
+                  <div style={{ background: '#060606', border: '1px solid rgba(255,255,255,0.08)', borderRadius: '12px', padding: '26px' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '18px' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13.5px', fontWeight: '600', color: '#ffffff' }}>
+                        {Icons.playbook(14)}
+                        Today&apos;s Business Action Plan
+                      </div>
+                      <span style={{ fontFamily: mono, fontSize: '10.5px', color: '#10b981', fontWeight: '700' }}>
+                        {completedCount}/{actionItems.length} EXECUTED
+                      </span>
+                    </div>
+
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                      {actionItems.map((act) => {
+                        const done = Boolean(completedActions[act.id]);
+                        return (
+                          <div
+                            key={act.id}
+                            onClick={() => toggleActionItem(act.id)}
+                            style={{
+                              background: done ? 'rgba(2, 44, 22, 0.22)' : '#0a0a0a',
+                              border: done ? '1px solid rgba(16, 185, 129, 0.38)' : '1px solid rgba(255,255,255,0.07)',
+                              borderRadius: '9px',
+                              padding: '16px 18px',
+                              cursor: 'pointer',
+                              transition: 'all 0.18s ease',
+                            }}
+                          >
+                            <div style={{ display: 'flex', alignItems: 'flex-start', gap: '13px' }}>
+                              <div
+                                style={{
+                                  width: '18px',
+                                  height: '18px',
+                                  borderRadius: '4px',
+                                  marginTop: '2px',
+                                  flexShrink: 0,
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                  background: done ? '#10b981' : 'transparent',
+                                  border: done ? '1px solid #10b981' : '1px solid rgba(255,255,255,0.28)',
+                                }}
+                              >
+                                {done && (
+                                  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="#000000" strokeWidth="3.2">
+                                    <polyline points="20 6 9 17 4 12" />
+                                  </svg>
+                                )}
+                              </div>
+                              <div style={{ flex: 1, minWidth: 0 }}>
+                                <div
+                                  style={{
+                                    fontSize: '14px',
+                                    fontWeight: '600',
+                                    color: done ? '#a1a1aa' : '#ffffff',
+                                    textDecoration: done ? 'line-through' : 'none',
+                                    lineHeight: 1.4,
+                                  }}
+                                >
+                                  {act.title}
+                                </div>
+                                {act.desc && (
+                                  <div style={{ fontSize: '12.5px', color: '#a1a1aa', lineHeight: 1.55, marginTop: '6px' }}>
+                                    {act.desc}
+                                  </div>
+                                )}
+                                <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap', marginTop: '10px', fontFamily: mono, fontSize: '9.5px' }}>
+                                  <span
+                                    style={{
+                                      background: act.priority === 'HIGH' ? '#ffffff' : 'rgba(255,255,255,0.07)',
+                                      color: act.priority === 'HIGH' ? '#000000' : '#d4d4d8',
+                                      padding: '2px 7px',
+                                      borderRadius: '4px',
+                                      fontWeight: '700',
+                                    }}
+                                  >
+                                    {act.priority}
+                                  </span>
+                                  <span style={{ border: '1px solid rgba(255,255,255,0.12)', color: '#a1a1aa', padding: '2px 7px', borderRadius: '4px' }}>
+                                    {act.tag}
+                                  </span>
+                                  {act.impact && <span style={{ color: '#10b981', fontWeight: '600' }}>{act.impact}</span>}
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    {allActionsDone && executionAdvantage && (
+                      <div
+                        style={{
+                          position: 'relative', marginTop: '14px',
+                          background: 'rgba(2, 44, 22, 0.28)', border: '1px solid rgba(16, 185, 129, 0.45)',
+                          borderRadius: '10px', padding: '18px 20px', display: 'flex', flexDirection: 'column', gap: '12px',
+                          animation: 'fadeIn 0.35s ease-out',
+                        }}
+                      >
+                        <CornerReticles color="rgba(16, 185, 129, 0.7)" size={7} />
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+                          <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', fontFamily: mono, fontSize: '10px', fontWeight: '700', color: '#10b981', letterSpacing: '0.09em' }}>
+                            {Icons.advantage(14)}
+                            ALL DIRECTIVES EXECUTED // SIGNIFICANCE &amp; PROJECTED ADVANTAGE
+                          </div>
+                          <span style={{ fontFamily: mono, fontSize: '9.5px', color: '#ffffff', background: 'rgba(255,255,255,0.08)', border: '1px solid rgba(255,255,255,0.16)', borderRadius: '4px', padding: '2px 7px', fontWeight: '700' }}>
+                            100% LOCKED
+                          </span>
+                        </div>
+
+                        <div style={{ fontSize: '13px', color: '#e4e4e7', lineHeight: 1.65 }}>
+                          <strong style={{ color: '#ffffff' }}>Significance:</strong> Executing all {actionItems.length} corridor moves positions <strong style={{ color: '#ffffff' }}>{profile?.businessName}</strong> ahead of the {telemetry.peakOccObj.time} surge in {telemetry.resolvedCity}, removes checkout friction across {telemetry.cashPct != null ? `the ${telemetry.cashPct}/${telemetry.digitalPct} cash-digital split` : 'active payment rails'}, and shields replenishment margins from live street FX drift ({telemetry.fxSpreadPct >= 0 ? '+' : ''}{telemetry.fxSpreadPct.toFixed(1)}%).
+                        </div>
+
+                        <div className="biz-adv-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '8px' }}>
+                          <div style={{ background: '#050807', border: '1px solid rgba(255,255,255,0.08)', borderRadius: '7px', padding: '10px 12px' }}>
+                            <div style={{ fontFamily: mono, fontSize: '8.5px', color: '#71717a', letterSpacing: '0.06em' }}>EST. DAILY CAPTURE GAIN</div>
+                            <div style={{ fontFamily: mono, fontSize: '13.5px', fontWeight: '700', color: '#10b981', marginTop: '3px', fontVariantNumeric: 'tabular-nums' }}>
+                              +{fmt(executionAdvantage.conservativeGain)} – {fmt(executionAdvantage.peakCaptureGain)}
+                            </div>
+                          </div>
+                          <div style={{ background: '#050807', border: '1px solid rgba(255,255,255,0.08)', borderRadius: '7px', padding: '10px 12px' }}>
+                            <div style={{ fontFamily: mono, fontSize: '8.5px', color: '#71717a', letterSpacing: '0.06em' }}>FX MARGIN PROTECTION</div>
+                            <div style={{ fontFamily: mono, fontSize: '13.5px', fontWeight: '700', color: '#ffffff', marginTop: '3px', fontVariantNumeric: 'tabular-nums' }}>
+                              {executionAdvantage.fxMarginShield.toFixed(2)}% spread
+                            </div>
+                          </div>
+                          <div style={{ background: '#050807', border: '1px solid rgba(255,255,255,0.08)', borderRadius: '7px', padding: '10px 12px' }}>
+                            <div style={{ fontFamily: mono, fontSize: '8.5px', color: '#71717a', letterSpacing: '0.06em' }}>CORRIDOR EDGE</div>
+                            <div style={{ fontFamily: mono, fontSize: '13.5px', fontWeight: '700', color: '#ffffff', marginTop: '3px', fontVariantNumeric: 'tabular-nums' }}>
+                              {telemetry.verifiedMerchants > 0 ? `${telemetry.verifiedMerchants.toLocaleString()} peers` : `${formatCompact(telemetry.visitorsHr)}/hr`}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div style={{ fontSize: '12px', color: '#a7f3d0', lineHeight: 1.55 }}>
+                          <strong style={{ color: '#ffffff' }}>Strategic Advantage:</strong> While surrounding operators react on stale pricing and face {telemetry.congestionRatio.toFixed(2)}x perimeter delays, your branch captures higher-intent converting traffic ({telemetry.convPct.toFixed(1)}% conversion at {fmt(telemetry.clearingTicket, false)} avg basket) calibrated from {telemetry.verifiedMerchants > 0 ? `a ${fmt(executionAdvantage.perMerchantDaily)}/day per-merchant corridor benchmark` : 'live observed clearing flow'}.
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Live Signal Feed */}
+                  <div style={{ background: '#060606', border: '1px solid rgba(255,255,255,0.08)', borderRadius: '12px', padding: '26px', display: 'flex', flexDirection: 'column' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '18px' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13.5px', fontWeight: '600', color: '#ffffff' }}>
+                        {Icons.velocity(14)}
+                        Live Telemetry Signal Feed
+                      </div>
+                      <span style={{ width: '7px', height: '7px', borderRadius: '50%', background: '#10b981', animation: 'pulseLive 1.8s infinite' }} />
+                    </div>
+
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', flex: 1 }}>
+                      {liveSignals.map((sig, i) => (
+                        <div
+                          key={i}
+                          style={{
+                            background: '#0a0a0a',
+                            border: '1px solid rgba(255,255,255,0.06)',
+                            borderRadius: '8px',
+                            padding: '13px 14px',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: '5px',
+                          }}
+                        >
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontFamily: mono, fontSize: '9px' }}>
+                            <span style={{ color: '#10b981', fontWeight: '700', letterSpacing: '0.07em' }}>{sig.tag}</span>
+                            <span style={{ color: '#52525b' }}>{sig.time}</span>
+                          </div>
+                          <div style={{ fontSize: '12.5px', color: '#e4e4e7', lineHeight: 1.5 }}>{sig.text}</div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              </section>
+            ),
+          };
+          return sectionOrder.map((secId) => sectionNodes[secId]);
+        })()}
       </div>
 
       <style>{`
