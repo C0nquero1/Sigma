@@ -22,6 +22,8 @@ logger = logging.getLogger("StreetAI.TelcoTelemetry")
 _WEEKDAYS_NOISE = {
     "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
     "open", "closed", "hours", "directions", "website", "share", "save",
+    "atm", "bank", "cash", "money", "finance", "currency", "exchange",
+    "branch", "office", "service", "services",
 }
 _PROTOBUF_TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{20,}$")
 _URL_DOMAIN_RE = re.compile(r"^(https?://)?[a-z0-9.-]+\.[a-z]{2,}(/.*)?$", re.IGNORECASE)
@@ -186,8 +188,11 @@ class TripartiteGlobalGateway:
         synthesized_rails = await self._discover_local_financial_rails(
             lat, lon, country_code, country_name, currency_code
         )
-        # Prioritize verified P2P/mobile-money settlement rails first, followed by mapped physical banks
-        ordered_rails = list(dict.fromkeys(synthesized_rails + discovered_rails))
+        # Prioritize mapped physical banks/ATMs first, then P2P/mobile-money rails
+        ordered_rails = list(dict.fromkeys(
+            sanitize_cico_rail_names(discovered_rails, limit=10)
+            + sanitize_cico_rail_names(synthesized_rails, limit=10)
+        ))
 
         if cico_count == 0:
             async with httpx.AsyncClient(timeout=5.0, headers=self.headers) as client:

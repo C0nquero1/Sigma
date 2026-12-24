@@ -168,7 +168,7 @@ class MetricExecutionEngine:
             )
             base_hourly_visitors = max(0, int(empirical_scope.get("hourly_visitors_scoped_baseline", 0) or 0))
             base_conv_pct = float(empirical_scope.get("buyer_conversion_rate_baseline_pct", 0.0) or 0.0)
-            buys_per_visitor = max(1.0, float(empirical_scope.get("purchases_per_visitor", 1.5) or 1.5))
+            buys_per_visitor = max(1.0, float(empirical_scope.get("purchases_per_visitor", 1.0) or 1.0))
         else:
             open_hr, open_min, close_hr, close_min, peak_start, peak_end = 8, 0, 19, 0, 10, 15
             active_hrs = 11.0
@@ -280,9 +280,11 @@ class MetricExecutionEngine:
         if not is_open_now:
             instant_ratio: Optional[float] = 0.0
             is_instantaneous_flow_verified = True
+            instant_ratio_provenance = "CLOCK_CLOSED"
         elif obs_current_occ is not None and obs_trading_occ and obs_trading_occ > 0:
             instant_ratio = max(0.0, min(1.5, float(obs_current_occ) / float(obs_trading_occ)))
             is_instantaneous_flow_verified = True
+            instant_ratio_provenance = "GMAPS_LIVE_OCCUPANCY"
         elif clock_open_ratio is not None and clock_open_ratio > 0:
             cap_for_phase = (
                 0.45 if realtime_phase == "OPENING_RAMP"
@@ -290,12 +292,15 @@ class MetricExecutionEngine:
             )
             instant_ratio = max(0.15, min(cap_for_phase, float(clock_open_ratio)))
             is_instantaneous_flow_verified = True
+            instant_ratio_provenance = "OSM_CLOCK_OPEN_RATIO"
         elif telraam_peds_hr is not None and telraam_peds_hr > 0:
             instant_ratio = 1.0
             is_instantaneous_flow_verified = True
+            instant_ratio_provenance = "TELRAAM_LIVE_COUNTER"
         else:
             instant_ratio = phase_ramp
             is_instantaneous_flow_verified = False
+            instant_ratio_provenance = "PHASE_RAMP_ESTIMATE"
 
         instantaneous_visitors_hr: int = (
             0 if not is_open_now else int(round(hourly_visitors_trading * (instant_ratio or 0.0)))
@@ -351,8 +356,12 @@ class MetricExecutionEngine:
         if exact_unit_price > 0:
             effective_stall_ticket = round(exact_unit_price, 2)
             effective_visitor_spend = round(exact_unit_price * buys_per_visitor, 2)
-            if live_price_coverage_pct < 50.0 and emp_spend_scope > 0 and (
-                effective_visitor_spend > emp_spend_scope * 2.0 or effective_visitor_spend < emp_spend_scope * 0.5
+            clearing_method = str(pricing_info.get("clearing_method") or "")
+            if (
+                emp_spend_scope > 0
+                and clearing_method != "LIVE_BLENDED_PORTFOLIO_GEOMEAN"
+                and live_price_coverage_pct <= 50.0
+                and (effective_visitor_spend > emp_spend_scope * 2.0 or effective_visitor_spend < emp_spend_scope * 0.5)
             ):
                 live_w = max(0.20, min(0.50, live_price_coverage_pct / 100.0))
                 effective_visitor_spend = round((effective_visitor_spend ** live_w) * (emp_spend_scope ** (1.0 - live_w)), 2)
@@ -382,13 +391,28 @@ class MetricExecutionEngine:
         fx_spread_pct = round(((eff_fx - spot_fx) / spot_fx) * 100.0, 2) if (eff_fx > 0 and spot_fx > 0) else 0.0
         verified_stock_units = int(cap_info.get("median_verified_physical_stock", 0) or 0)
 
-        if scoped_stalls > 0 and cico_nodes > 0:
-            digital_tender_share = round(
-                min(0.85, max(0.10, (cico_nodes / max(10.0, math.sqrt(scoped_stalls) * 4.0)))),
-                3,
-            )
+        cico_nodes_per_stall = (
+            round(cico_nodes / scoped_stalls, 3) if (scoped_stalls > 0 and cico_nodes > 0) else 0.0
+        )
+        obs_digital_share = (
+            gw_info.get("observed_digital_share")
+            if gw_info.get("observed_digital_share") is not None
+            else raw_crowd.get("digital_tender_share_observed")
+        )
+        if obs_digital_share is not None and 0.0 <= float(obs_digital_share) <= 1.0:
+            digital_tender_share = round(float(obs_digital_share), 3)
+            digital_tender_share_provenance = "OBSERVED_TENDER_TELEMETRY"
+            is_digital_tender_verified = True
+        elif scoped_stalls > 0 and cico_nodes > 0:
+            # Physical ATM/agent-kiosk counts conflate cash-access kiosks with cardless adoption;
+            # use a neutral 0.50 working-capital prior and flag explicitly until live tender telemetry exists.
+            digital_tender_share = 0.50
+            digital_tender_share_provenance = "UNVERIFIED_NEUTRAL_PRIOR"
+            is_digital_tender_verified = False
         else:
             digital_tender_share = 0.0
+            digital_tender_share_provenance = "NO_CICO_OR_TENDER_SENSOR"
+            is_digital_tender_verified = False
 
         if switch_latency_ms > 0:
             latency_friction = 1.0 + min(0.5, max(0.0, (switch_latency_ms - 400.0) / 2500.0))
@@ -398,13 +422,13 @@ class MetricExecutionEngine:
 
         digital_hourly_inflow = round(hourly_velocity_local * digital_tender_share, 2)
         instant_cash_hourly_inflow = round(hourly_velocity_local - digital_hourly_inflow, 2)
+        intraday_clear_frac = round(min(0.85, max(0.10, 0.25 / max(1.0, settlement_window_hours / 24.0))), 4)
+        cleared_digital_hourly = round(digital_hourly_inflow * intraday_clear_frac, 2)
+        unsettled_digital_hourly = round(max(0.0, digital_hourly_inflow - cleared_digital_hourly), 2)
         in_transit_settlement_float = round(
-            digital_hourly_inflow * min(active_hrs, settlement_window_hours), 2
+            unsettled_digital_hourly * min(active_hrs, settlement_window_hours), 2
         )
-        cleared_working_capital_hourly = round(
-            instant_cash_hourly_inflow + (digital_hourly_inflow / max(1.0, settlement_window_hours / 24.0) * 0.25),
-            2,
-        )
+        cleared_working_capital_hourly = round(instant_cash_hourly_inflow + cleared_digital_hourly, 2)
 
         daily_units_sold = int(round(hourly_transactions_trading * active_hrs))
         scope_ratio = min(1.0, scoped_stalls / max(1, total_stalls_complex)) if total_stalls_complex > 0 else 1.0
@@ -450,6 +474,8 @@ class MetricExecutionEngine:
             "operating_window_local": f"{open_hr:02d}:{open_min:02d}-{close_hr:02d}:{close_min:02d}",
             "is_physically_open_now": is_open_now,
             "is_instantaneous_flow_verified": is_instantaneous_flow_verified,
+            "instant_ratio_provenance": instant_ratio_provenance,
+            "instant_ratio_applied": round(float(instant_ratio or 0.0), 3),
             "is_footfall_sensor_modeled": is_footfall_sensor_modeled,
             "pricing_live_coverage_pct": live_price_coverage_pct,
             "occupancy_empirically_observed": is_occ_observed,
@@ -468,6 +494,9 @@ class MetricExecutionEngine:
 
         treasury_float = {
             "digital_tender_share_estimate": digital_tender_share,
+            "digital_tender_share_provenance": digital_tender_share_provenance,
+            "is_digital_tender_verified": is_digital_tender_verified,
+            "cico_nodes_per_stall": cico_nodes_per_stall,
             "settlement_window_hours": settlement_window_hours,
             "switch_latency_ms": round(switch_latency_ms, 2),
             "parallel_fx_spread_pct": fx_spread_pct,

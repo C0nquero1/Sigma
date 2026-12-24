@@ -497,7 +497,22 @@ async def _pre_verify_physical_location(
         # ------------------------------------------------------------------
         # TIER 1: Photon Komoot OpenStreetMap API (City-Biased & POI-Ranked)
         # ------------------------------------------------------------------
-        photon_variants = poi_variants if is_poi_query else _dedupe(poi_variants + [city_hint])
+        _ABBR_MAP = {
+            r"\bmkt\b": "market",
+            r"\bst\b": "street",
+            r"\brd\b": "road",
+            r"\bave\b": "avenue",
+            r"\bsq\b": "square",
+            r"\bjct\b": "junction",
+        }
+        _expanded_variants = []
+        for _v in poi_variants:
+            _ev = _v
+            for _pat, _rep in _ABBR_MAP.items():
+                _ev = re.sub(_pat, _rep, _ev, flags=re.IGNORECASE)
+            if _ev != _v:
+                _expanded_variants.append(_ev)
+        photon_variants = _dedupe(poi_variants + _expanded_variants) if is_poi_query else _dedupe(poi_variants + _expanded_variants + [city_hint])
         for variant in photon_variants:
             try:
                 photon_params: Dict[str, Any] = {"q": variant, "limit": 10}
@@ -751,7 +766,10 @@ async def compile_user_prompt(
         f"User Prompt: {raw_prompt}\n\n"
         "CRITICAL: Preserve venue type nouns (Market, Mall, Plaza, Bazaar, Souk, Mercado, Mercato, "
         "Pasar, Arcade, Terminal, Station, Junction, Square, Street, Road) inside "
-        "inferred_subdistrict whenever present in the user prompt—never shorten 'X Market' to just 'X'.\n\n"
+        "inferred_subdistrict whenever present in the user prompt—never shorten 'X Market' to just 'X'. "
+        "Strip analytics/intent words (cashflow, check, footfall, retail footfall, traffic, velocity, "
+        "demand, revenue, sales, volume, analysis, report, how much money moves at) from BOTH "
+        "inferred_subdistrict and primary_commodity.\n\n"
         "Return strictly valid JSON with these exact keys:\n"
         "{\n"
         '  "raw_location_query": "Full market, venue, or street location string",\n'
@@ -785,7 +803,13 @@ async def compile_user_prompt(
         cc_iso2 = None
 
     raw_comm = str(parsed.get("primary_commodity") or "general_merchandise").strip()
-    if raw_comm.lower() in ("all", "all_sectors", "everything", "none", "null", "market", "cashflow", ""):
+    _NON_PRODUCT_TERMS = (
+        "all", "all_sectors", "everything", "none", "null", "market", "cashflow",
+        "footfall", "retail footfall", "foot traffic", "traffic", "velocity",
+        "demand", "revenue", "sales", "volume", "analysis", "report", "cashflow check", "",
+    )
+    _comm_lc = raw_comm.lower().replace("_", " ").strip()
+    if raw_comm.lower() in _NON_PRODUCT_TERMS or _comm_lc in _NON_PRODUCT_TERMS:
         raw_comm = "general_merchandise"
 
     verified = await _pre_verify_physical_location(subdistrict, city_hint=city, country_iso2=cc_iso2)

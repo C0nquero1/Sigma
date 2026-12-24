@@ -130,8 +130,14 @@ class LivingCitationLedger:
         sha256_fixity: str,
         base_url: str,
     ) -> Dict[str, str]:
-        clean_base = (base_url or "https://sigma.live").rstrip("/")
-        verify_url = f"{clean_base}/ref/{ref_id}"
+        import os
+        _raw_base = (base_url or "").strip().rstrip("/")
+        clean_base = (
+            os.getenv("PUBLIC_API_BASE_URL", "https://api.1ntegr.app").rstrip("/")
+            if (not _raw_base or _raw_base == "https://sigma.live")
+            else _raw_base
+        )
+        verify_url = f"{clean_base}/api/v1/ref/{ref_id}"
         embed_svg_url = f"{clean_base}/api/v1/embed/{ref_id}.svg"
 
         loc = summary["location_label"]

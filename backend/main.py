@@ -404,7 +404,7 @@ class CreateCitationRequest(BaseModel):
     prompt: str = Field(..., description="Original user prompt that produced the scan")
     scan_payload: Dict[str, Any] = Field(..., description="Full response JSON from /api/v1/intelligence/scan")
     card_id: Optional[str] = Field(default=None, description="Optional specific card_id to focus citation on")
-    base_url: str = Field(default="https://sigma.live", description="Public verification origin URL")
+    base_url: str = Field(default="", description="Public verification origin URL (defaults to PUBLIC_API_BASE_URL)")
 
 
 @app.get("/api/v1/health")

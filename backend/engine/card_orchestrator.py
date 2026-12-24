@@ -450,7 +450,7 @@ class DynamicCardOrchestrator:
 
         # 1. Site & Lease Viability Pack (Founders / Expanding Chains)
         lease_leverage_points = [
-            f"Verified trading window is {open_hr:02d}:00–{close_hr:02d}:00 ({close_hr - open_hr} active hrs/day); push back on leases priced for 24h footfall.",
+            f"Verified trading window is {open_hr:02d}:00–{close_hr:02d}:00 ({(close_hr - open_hr) if close_hr > open_hr else (24 - open_hr + close_hr)} active hrs/day); push back on leases priced for 24h footfall.",
             f"10-minute pedestrian catchment reaches {radius_10m}m across {cico_nodes} mapped bank/ATM settlement nodes ({digital_share_pct:.0f}% digital tender readiness).",
         ]
         if cong_ratio >= 1.35:
@@ -760,49 +760,72 @@ class DynamicCardOrchestrator:
 
         # 4. SEVEN-DAY DEMAND, TRADE & CASHFLOW LEDGER
         if card_id == "seven_day_ledger":
-            series = [
-                {
+            _active_hrs_7d = max(1.0, float((empirical_scope or {}).get("active_operating_hours") or 11.0))
+            series = []
+            for idx, d in enumerate(historical_7d_chart or []):
+                _daily_raw = (
+                    d.get("daily_cashflow_local")
+                    or d.get("daily_cashflow")
+                    or d.get("cashflow_local")
+                    or d.get("volume")
+                )
+                if _daily_raw is not None and float(_daily_raw or 0.0) > 0:
+                    _cf_local = float(_daily_raw)
+                else:
+                    _hr_raw = d.get("hourly_velocity_local") or d.get("verified_volume") or 0.0
+                    _cf_local = float(_hr_raw or 0.0) * _active_hrs_7d
+                _prov_str = str(d.get("provenance") or "DATA_MISSING")
+                series.append({
                     "date": str(d.get("date") or d.get("day") or f"D-{idx}"),
-                    "cashflow_local": round(float(d.get("volume") or d.get("daily_cashflow") or d.get("cashflow_local") or 0.0), 2),
+                    "cashflow_local": round(_cf_local, 2),
                     "rain_mm": float(d.get("precipitation_mm", 0.0) or 0.0),
-                    "recorded_in_ledger": bool(d.get("is_recorded", False)),
-                }
-                for idx, d in enumerate(historical_7d_chart or [])
-            ]
+                    "recorded_in_ledger": bool(d.get("is_recorded") or _prov_str == "IMMUTABLE_LEDGER_RECORDED"),
+                    "provenance": _prov_str,
+                })
             vals = [x["cashflow_local"] for x in series if x["cashflow_local"] > 0]
             trend_pct = round(((vals[-1] - vals[0]) / vals[0]) * 100.0, 1) if len(vals) >= 2 and vals[0] > 0 else 0.0
+            _ml_r2 = ml_projections.get("r2_goodness_of_fit")
+            if _ml_r2 is None:
+                _ml_r2 = ml_projections.get("model_r2_score")
+            _ml_r2_label = f"{_ml_r2:.3f}" if isinstance(_ml_r2, (int, float)) else "N/A"
+            _ml_24h_hr = ml_projections.get("next_24h_projected_hourly_velocity_local")
+            if _ml_24h_hr is None:
+                _ml_24h_hr = ml_projections.get("predicted_next_24h_hourly_velocity_local")
+            _ml_7d_cum = ml_projections.get("projected_7d_cumulative_cashflow_local")
+            if _ml_7d_cum is None:
+                _ml_7d_cum = ml_projections.get("predicted_7d_cumulative_cashflow_local")
             return {
                 "slot": slot,
                 "card_id": card_id,
                 "title": "7-Day Demand, Trade & Cashflow",
-                "subtitle": f"Weather-adjusted 7-day ledger + ML Ridge 24h forecast (R²={ml_projections.get('model_r2_score', 'N/A')})",
+                "subtitle": f"Weather-adjusted 7-day ledger + ML Ridge 24h forecast (R²={_ml_r2_label})",
                 "provenance_badge": "CORPUS_BENCHMARK" if not is_modeled else "SENSOR_MODELED",
                 "sensor_receipt": [
                     f"7-Day Historical Weather + Ledger Points: {len(series)} days",
-                    f"ML Ridge Forecast Next 24h Hourly: {_fmt_money(float(ml_projections.get('predicted_next_24h_hourly_velocity_local', 0.0) or 0.0), local_currency)}",
-                    f"ML 7-Day Forward Cumulative: {_fmt_money(float(ml_projections.get('predicted_7d_cumulative_cashflow_local', 0.0) or 0.0), local_currency)}",
+                    f"ML Ridge Forecast Next 24h Hourly: {_fmt_money(float(_ml_24h_hr or 0.0), local_currency)}",
+                    f"ML 7-Day Forward Cumulative: {_fmt_money(float(_ml_7d_cum or 0.0), local_currency)}",
                 ],
                 "visual_spec": {
                     "chart_type": "7d_sparkline_bar",
                     "currency": local_currency,
                     "series": series,
                     "trend_7d_pct": trend_pct,
-                    "ml_next_24h_hourly": ml_projections.get("predicted_next_24h_hourly_velocity_local"),
-                    "ml_r2": ml_projections.get("model_r2_score"),
+                    "ml_next_24h_hourly": _ml_24h_hr,
+                    "ml_r2": _ml_r2,
                 },
                 "data_breakdown": {
                     "days_populated": len(vals),
                     "trend_7d_pct": trend_pct,
                     "latest_daily_cashflow_local": daily_cf,
-                    "predicted_next_24h_hourly_local": ml_projections.get("predicted_next_24h_hourly_velocity_local"),
-                    "predicted_7d_cumulative_local": ml_projections.get("predicted_7d_cumulative_cashflow_local"),
-                    "ml_r2_score": ml_projections.get("model_r2_score"),
+                    "predicted_next_24h_hourly_local": _ml_24h_hr,
+                    "predicted_7d_cumulative_local": _ml_7d_cum,
+                    "ml_r2_score": _ml_r2,
                     "timestamp_utc": now_utc,
                 },
                 "ai_synthesis": (
                     f"Over the trailing 7 days at {target_location}, estimated daily cashflow tracked a {trend_pct:+.1f}% trajectory "
                     f"across {len(vals)} active trading days. Weather-conditioned Ridge regression projects "
-                    f"{_fmt_money(float(ml_projections.get('predicted_next_24h_hourly_velocity_local', trading_vel) or trading_vel), local_currency)}/hr "
+                    f"{_fmt_money(float(_ml_24h_hr if _ml_24h_hr is not None else trading_vel), local_currency)}/hr "
                     f"over the next 24h trading window."
                 ),
             }
@@ -860,7 +883,16 @@ class DynamicCardOrchestrator:
         if card_id == "flow_channel_split":
             dig_share = round(float(treasury.get("digital_tender_share_estimate", 0.0) or 0.0) * 100.0, 1)
             cash_share = round(max(0.0, 100.0 - dig_share), 1)
-            rails = list(forex_payload.get("active_networks_detected") or gateway_payload.get("discovered_local_rails") or [])
+            from engine.telco_telemetry import sanitize_cico_rail_names
+            rails = sanitize_cico_rail_names(
+                list(
+                    gateway_payload.get("discovered_local_rails")
+                    or forex_payload.get("physical_bank_rails")
+                    or forex_payload.get("active_networks_detected")
+                    or []
+                ),
+                limit=10,
+            )
             return {
                 "slot": slot,
                 "card_id": card_id,
@@ -917,7 +949,7 @@ class DynamicCardOrchestrator:
                         intensity = 95
                     elif h == open_hr:
                         intensity = 45
-                    elif close_hr > open_hr and h == close_hr - 1:
+                    elif h == (close_hr - 1) % 24:
                         intensity = 50
                     else:
                         intensity = 75
@@ -946,7 +978,12 @@ class DynamicCardOrchestrator:
                     "hourly_bars": hourly_profile,
                     "current_local_hour": local_hr,
                     "peak_window": f"{peak_start:02d}:00-{peak_end:02d}:00",
-                    "low_windows": [f"{open_hr:02d}:00-{peak_start:02d}:00", f"{peak_end:02d}:00-{close_hr:02d}:00"],
+                    "low_windows": [
+                        w for w in (
+                            f"{open_hr:02d}:00-{peak_start:02d}:00" if peak_start != open_hr else "",
+                            f"{peak_end:02d}:00-{close_hr:02d}:00" if peak_end != close_hr else "",
+                        ) if w
+                    ],
                 },
                 "data_breakdown": {
                     "local_hour_now": local_hr,
@@ -1141,7 +1178,11 @@ class DynamicCardOrchestrator:
                 "category": "PRICING_AND_MARGIN",
                 "action": (
                     f"Anchor selling price near {_fmt_money(price_guard['recommended_margin_floor_local'], local_currency)} "
-                    f"(clearing {_fmt_money(clearing_ticket, local_currency)}, FX buffer +{price_guard['fx_repricing_buffer_pct']}%)."
+                    + (
+                        f"(clearing {_fmt_money(clearing_ticket, local_currency)}, FX buffer +{price_guard['fx_repricing_buffer_pct']}%)."
+                        if price_guard["fx_repricing_buffer_pct"] > 0
+                        else f"(aligned with clearing band {_fmt_money(clearing_ticket, local_currency)}; zero FX spread)."
+                    )
                 ),
             },
             {

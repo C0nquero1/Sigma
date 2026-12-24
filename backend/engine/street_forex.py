@@ -1,6 +1,7 @@
 import os
 import time
 import math
+import statistics
 import httpx
 import logging
 import asyncio
@@ -60,7 +61,8 @@ class LiveStreetForex:
         cc_list = [country_code.upper()] if (country_code and len(country_code) == 2 and fiat in ("EUR", "USD", "XOF", "XAF")) else []
         otc_proxy = self._get_otc_proxy()
 
-        async with httpx.AsyncClient(timeout=8.0, headers=self.headers) as client:
+        _ckw = {'proxy': otc_proxy} if otc_proxy else {}
+        async with httpx.AsyncClient(timeout=8.0, headers=self.headers, **_ckw) as client:
             async def _fetch_sides(countries_filter: List[str]):
                 return await asyncio.gather(
                     *[
@@ -145,7 +147,8 @@ class LiveStreetForex:
         total_liq = 0.0
         otc_proxy = self._get_otc_proxy()
         try:
-            async with httpx.AsyncClient(timeout=7.5, headers=self.headers) as client:
+            _ckw = {'proxy': otc_proxy} if otc_proxy else {}
+            async with httpx.AsyncClient(timeout=7.5, headers=self.headers, **_ckw) as client:
                 res = await client.post(self.bybit_p2p_url, json=payload)
                 if res.status_code == 200:
                     items = res.json().get("result", {}).get("items", []) or []
@@ -156,7 +159,9 @@ class LiveStreetForex:
                             prices.append(p)
                             total_liq += qty * p
                         for pm in item.get("payments", []):
-                            methods.add(f"Rail_{pm}")
+                            _pm = str(pm or "").strip()
+                            if _pm and not _pm.isdigit():
+                                methods.add(_pm)
         except Exception as e:
             logger.debug(f"Bybit P2P scan degraded for {fiat}: {e}")
 
@@ -175,7 +180,8 @@ class LiveStreetForex:
         total_liq = 0.0
         otc_proxy = self._get_otc_proxy()
         try:
-            async with httpx.AsyncClient(timeout=7.0, headers=self.headers) as client:
+            _ckw = {'proxy': otc_proxy} if otc_proxy else {}
+            async with httpx.AsyncClient(timeout=7.0, headers=self.headers, **_ckw) as client:
                 res = await client.get(
                     self.okx_p2p_url,
                     params={
@@ -237,7 +243,7 @@ class LiveStreetForex:
             p2p_candidates = [
                 p for p in (bin_data["median_price"], byb_data["median_price"], okx_data["median_price"]) if p and p > 0
             ]
-            p2p_raw_price = round(sorted(p2p_candidates)[len(p2p_candidates) // 2], 4) if p2p_candidates else None
+            p2p_raw_price = round(float(statistics.median(p2p_candidates)), 4) if p2p_candidates else None
             p2p_book_liquidity = round(
                 bin_data["total_liq"] + byb_data["total_liq"] + okx_data["total_liq"], 2
             )
@@ -334,13 +340,15 @@ class LiveStreetForex:
             LiveInfrastructureEngine.get_coalesced_spatial_snapshot(lat, lon),
         )
 
-        local_poi_rails = [
+        from engine.telco_telemetry import sanitize_cico_rail_names
+        local_poi_rails = sanitize_cico_rail_names([
             p["title"]
             for p in spatial_snapshot.get("cico_pois", []) + spatial_snapshot.get("gmaps_pois", [])
             if any(w in str(p.get("type", "")).lower() for w in ("bank", "atm", "financial", "exchange"))
             and p.get("title")
-        ]
-        discovered_methods = list(dict.fromkeys(local_poi_rails + list(otc_data.get("p2p_methods") or [])))
+        ], limit=10)
+        p2p_clean_methods = sanitize_cico_rail_names(list(otc_data.get("p2p_methods") or []), limit=10)
+        discovered_methods = list(dict.fromkeys(local_poi_rails + p2p_clean_methods))
 
         total_p2p_ads = int(otc_data.get("total_p2p_ads", 0) or 0)
         p2p_raw_price = otc_data.get("p2p_raw_price")
@@ -385,5 +393,7 @@ class LiveStreetForex:
             "orderbook_ofi_imbalance": ofi_imbalance,
             "active_market_makers_count": total_p2p_ads,
             "active_networks_detected": discovered_methods,
+            "physical_bank_rails": local_poi_rails,
+            "p2p_payment_methods": p2p_clean_methods,
             "provenance": provenance,
         }

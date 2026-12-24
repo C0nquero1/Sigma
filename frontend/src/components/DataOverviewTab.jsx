@@ -428,7 +428,8 @@ const MacroVelocityHeroCard = ({ card, ctx, fmt, onCiteCard }) => {
 
   // 24h Predictive Cashflow Extraction (ML Ridge)
   const next24hHourly = Number(
-    mlProj.next_24h_hourly_velocity_local ??
+    mlProj.next_24h_projected_hourly_velocity_local ??
+      mlProj.next_24h_hourly_velocity_local ??
       mlProj.predicted_next_24h_hourly_velocity ??
       mlProj.next_24h_hourly_velocity ??
       hourlyBenchmark
@@ -440,12 +441,13 @@ const MacroVelocityHeroCard = ({ card, ctx, fmt, onCiteCard }) => {
       (next24hHourly * activeHrs)
   );
   const proj7dTotal = Number(
-    mlProj.seven_day_cumulative_cashflow_local ??
+    mlProj.projected_7d_cumulative_cashflow_local ??
+      mlProj.seven_day_cumulative_cashflow_local ??
       mlProj.cumulative_7d_cashflow_local ??
       mlProj.predicted_7d_cashflow_local ??
       (proj24hTotal * 7)
   );
-  const r2Score = mlProj.r2_score ?? mlProj.model_r2 ?? null;
+  const r2Score = mlProj.r2_goodness_of_fit ?? mlProj.r2_score ?? mlProj.model_r2 ?? null;
   const delta24hPct = hourlyBenchmark > 0 ? ((next24hHourly - hourlyBenchmark) / hourlyBenchmark) * 100 : 0;
 
   const rawSeries = useMemo(() => {
@@ -947,7 +949,6 @@ const LiveActiveBuyersCard = ({ card, ctx, onCiteCard }) => {
 
   const stages = [
     { label: 'VISIT/HR', val: formatCompactNumber(visitorsHr), pct: 100, accent: false },
-    { label: 'BROWSE', val: formatCompactNumber(Math.round(visitorsHr * 0.64)), pct: 64, accent: false },
     { label: 'BUYERS/HR', val: formatCompactNumber(convertingHr), pct: Math.max(12, Math.min(100, Math.round(convPct))), accent: true },
     {
       label: 'ACTIVE NOW',
@@ -1184,23 +1185,41 @@ const PeakLowWindowsCard = ({ card, ctx, onCiteCard }) => {
 /* --- CARD 6: STRATEGIC PLAYBOOK & COMMERCIAL ACTIONS --- */
 const StrategicPlaybookCard = ({ card, ctx, onCiteCard }) => {
   const [checkedMap, setCheckedMap] = useState({});
-  const rawActions = Array.isArray(ctx.commercialActions) && ctx.commercialActions.length > 0
-    ? ctx.commercialActions
-    : Array.isArray(card?.actions)
+  const stepCandidates = Array.isArray(card?.visual_spec?.steps) && card.visual_spec.steps.length > 0
+    ? card.visual_spec.steps
+    : Array.isArray(card?.data_breakdown?.steps) && card.data_breakdown.steps.length > 0
+    ? card.data_breakdown.steps
+    : Array.isArray(card?.actions) && card.actions.length > 0
     ? card.actions
+    : Array.isArray(ctx.commercialActions) && ctx.commercialActions.length > 0
+    ? ctx.commercialActions
+    : ctx.commercialActions && typeof ctx.commercialActions === 'object'
+    ? Object.entries(ctx.commercialActions)
+        .filter(([, v]) => v && (typeof v === 'string' || typeof v === 'object'))
+        .map(([k, v]) =>
+          typeof v === 'string'
+            ? { id: k, title: v, priority: 'HIGH', category: k.replace(/_/g, ' ').toUpperCase() }
+            : {
+                id: v.id || k,
+                title: v.title || v.action || v.directive || v.headline || v.recommendation || v.summary || v.message || '',
+                priority: String(v.priority || v.urgency || 'HIGH').toUpperCase(),
+                impact: v.impact || v.expected_impact || v.metric_target || v.category || k.replace(/_/g, ' ').toUpperCase(),
+              }
+        )
+        .filter((item) => Boolean(item.title))
     : [];
 
-  const actions = rawActions.slice(0, 4).map((a, idx) => {
+  const actions = stepCandidates.slice(0, 4).map((a, idx) => {
     if (typeof a === 'string') {
       return { id: `act-${idx}`, title: a, priority: 'HIGH', impact: 'LIVE' };
     }
     return {
       id: a.id || `act-${idx}`,
-      title: a.title || a.action || a.directive || a.headline || 'Execute corridor directive',
+      title: a.title || a.action || a.directive || a.headline || a.recommendation || a.step || a.summary || '',
       priority: String(a.priority || a.urgency || 'HIGH').toUpperCase(),
       impact: a.impact || a.expected_impact || a.metric_target || a.category || '',
     };
-  });
+  }).filter((item) => Boolean(item.title));
 
   const doneCount = Object.values(checkedMap).filter(Boolean).length;
 

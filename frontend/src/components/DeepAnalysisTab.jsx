@@ -1026,10 +1026,10 @@ export default function DeepAnalysisTab({ canvasMode, scanData, contextHub, setC
     const dailyCashflow = Number(liveDet.projected_daily_cashflow_local ?? fin.daily_volume ?? 0);
     const activeHrs = Number(empScope.active_operating_hours || 11);
 
-    const next24hHourly = Number(mlProj.next_24h_hourly_velocity_local ?? mlProj.predicted_next_24h_hourly_velocity ?? hourlyBenchmark);
+    const next24hHourly = Number(mlProj.next_24h_projected_hourly_velocity_local ?? mlProj.next_24h_hourly_velocity_local ?? mlProj.predicted_next_24h_hourly_velocity ?? hourlyBenchmark);
     const proj24hTotal = Number(mlProj.next_24h_cumulative_cashflow_local ?? mlProj.projected_24h_cashflow_local ?? next24hHourly * activeHrs);
-    const proj7dTotal = Number(mlProj.seven_day_cumulative_cashflow_local ?? mlProj.cumulative_7d_cashflow_local ?? proj24hTotal * 7);
-    const mlR2 = mlProj.r2_score ?? mlProj.model_r2 ?? null;
+    const proj7dTotal = Number(mlProj.projected_7d_cumulative_cashflow_local ?? mlProj.seven_day_cumulative_cashflow_local ?? mlProj.cumulative_7d_cashflow_local ?? proj24hTotal * 7);
+    const mlR2 = mlProj.r2_goodness_of_fit ?? mlProj.r2_score ?? mlProj.model_r2 ?? null;
     const delta24hPct = hourlyBenchmark > 0 ? ((next24hHourly - hourlyBenchmark) / hourlyBenchmark) * 100 : 0;
 
     const visitorsHr = Number(liveDet.trading_benchmark_hourly_visitors ?? liveDet.hourly_visitors_footfall ?? 0);
@@ -1128,24 +1128,27 @@ export default function DeepAnalysisTab({ canvasMode, scanData, contextHub, setC
             statusLabel: `${formatMoney(d.hourly, currency)}/hr`,
           }));
 
-    // Real Empirical Correlation Matrix computed from trailing7d / hourly vectors
-    const corrLabels = ['Flow', 'Hourly', 'Occ', 'Rain', 'Temp'];
-    const vFlow = trailing7d.length >= 3 ? trailing7d.map((d) => d.daily) : volatilityBars.map((b) => b.value);
-    const vHour = trailing7d.length >= 3 ? trailing7d.map((d) => d.hourly || d.daily / activeHrs) : volatilityBars.map((b) => b.pct);
-    const vOcc = histKeys.length >= 3 ? histKeys.slice(0, vFlow.length).map((k) => Number(hist[k] || 0)) : vFlow.map((x) => x * (convPct / 100 || 0.35));
-    const vRain = trailing7d.length >= 3 ? trailing7d.map((d) => d.rainMm) : vFlow.map((_, i) => (i === 0 ? rainMm : rainMm * 0.8));
-    const vTemp = trailing7d.length >= 3 ? trailing7d.map((d) => Number(d.tempC ?? tempC ?? 25)) : vFlow.map((_, i) => Number(tempC ?? 25) + i * 0.2);
-    const vectors = [vFlow, vHour, vOcc, vRain, vTemp];
-    const corrMatrix = vectors.map((va) => vectors.map((vb) => pearsonCorr(va, vb)));
+    // Real Empirical Correlation Matrix using strictly time-aligned daily vectors (zero fake ramps)
+    const hasDailySeries = trailing7d.length >= 3;
+    const corrLabels = ['Flow', 'Hourly', 'Rain', 'Temp'];
+    const vFlow = hasDailySeries ? trailing7d.map((d) => d.daily) : [];
+    const vHour = hasDailySeries ? trailing7d.map((d) => d.hourly || d.daily / activeHrs) : [];
+    const vRain = hasDailySeries ? trailing7d.map((d) => d.rainMm) : [];
+    const vTemp = hasDailySeries && trailing7d.every((d) => d.tempC != null) ? trailing7d.map((d) => Number(d.tempC)) : [];
+    const vectors = [vFlow, vHour, vRain, vTemp];
+    const corrMatrix = vectors.map((va) =>
+      vectors.map((vb) => (va.length >= 3 && va.length === vb.length ? pearsonCorr(va, vb) : 0))
+    );
 
-    // Real Physical Conversion Funnel
+    // Real Physical Conversion Funnel (only backend-grounded stages; no hardcoded ~65% or 35% guesses)
     const baseVis = Math.max(1, visitorsHr);
     const funnelStages = [
       { l: 'VISIT', full: 'Hourly Footfall Visitors', v: visitorsHr, unit: '/hr', pct: 100 },
-      { l: 'ENG', full: 'Storefront Engaged (~65%)', v: Math.round(visitorsHr * 0.65), unit: '/hr', pct: 65 },
       { l: 'CONV', full: 'Converting Buyers / Hr', v: convertingHr, unit: '/hr', pct: Math.round((convertingHr / baseVis) * 100) },
       { l: 'LIVE', full: 'Active Ground Cohort', v: activeBuyers, unit: 'now', pct: Math.min(100, Math.round((activeBuyers / baseVis) * 100)) },
-      { l: 'DIGI', full: 'Digital Rail Settled', v: Math.round(convertingHr * ((digitalPct ?? 35) / 100)), unit: '/hr', pct: Math.round(((convertingHr * ((digitalPct ?? 35) / 100)) / baseVis) * 100) },
+      ...(digitalPct != null && digitalPct > 0
+        ? [{ l: 'DIGI', full: 'Est. Digital Rail Settled', v: Math.round(convertingHr * (digitalPct / 100)), unit: '/hr', pct: Math.round(((convertingHr * (digitalPct / 100)) / baseVis) * 100) }]
+        : []),
     ];
 
     // FX & Reality Delta Spreads
@@ -1305,7 +1308,7 @@ export default function DeepAnalysisTab({ canvasMode, scanData, contextHub, setC
 
             <div style={{ display: 'flex', gap: '32px', flexWrap: 'wrap' }}>
               {[
-                { label: 'Spatial Cell', val: derived.cellToken.slice(0, 12) },
+                { label: 'Spatial Cell', val: derived.cellToken },
                 { label: 'Signal Dwell', val: derived.dwellMins > 0 ? `${Math.round(derived.dwellMins)} min` : '—' },
                 { label: 'Price Coverage', val: hasScan ? `${Math.round(derived.priceCoveragePct)}% LIVE` : '—' },
                 { label: 'Verified Stalls', val: hasScan ? derived.verifiedMerchants.toLocaleString() : '—' },

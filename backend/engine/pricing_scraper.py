@@ -1055,23 +1055,47 @@ class AbsolutePhysicalPricingEngine:
         total_portfolio_w = sum(max(0.01, float(s.get("weight") or 0.0)) for s in priced_sectors) or 1.0
         live_weight_share = sum(max(0.01, float(s.get("weight") or 0.0)) for s in live_priced_sectors) / total_portfolio_w
 
-        if live_priced_sectors and live_weight_share >= 0.50:
-            # >=50% of corridor transaction mix is empirically live: pure live weighted geometric mean
-            w_sum = sum(float(s["weight"]) for s in live_priced_sectors)
-            log_sum = sum(float(s["weight"]) * math.log(float(s["median_clearing_price_local"])) for s in live_priced_sectors)
-            composite_clearing_price = round(math.exp(log_sum / max(1e-6, w_sum)), 2)
+        blend_sectors = [
+            s for s in priced_sectors
+            if float(s.get("median_clearing_price_local") or 0.0) > 0
+        ]
+        unverified_anchored = [s for s in blend_sectors if not s.get("is_empirically_verified")]
+        live_geo = 0.0
+        if live_priced_sectors:
+            lw_sum = sum(float(s["weight"]) for s in live_priced_sectors)
+            llog_sum = sum(float(s["weight"]) * math.log(float(s["median_clearing_price_local"])) for s in live_priced_sectors)
+            live_geo = round(math.exp(llog_sum / max(1e-6, lw_sum)), 2) if lw_sum > 0 else 0.0
+        blend_geo = 0.0
+        if blend_sectors:
+            bw_sum = sum(float(s["weight"]) for s in blend_sectors)
+            blog_sum = sum(float(s["weight"]) * math.log(float(s["median_clearing_price_local"])) for s in blend_sectors)
+            blend_geo = round(math.exp(blog_sum / max(1e-6, bw_sum)), 2) if bw_sum > 0 else 0.0
+
+        use_live_only = False
+        if live_priced_sectors and not unverified_anchored and live_geo > 0:
+            use_live_only = True
+        elif (
+            live_priced_sectors
+            and live_weight_share >= 0.75
+            and blend_geo > 0
+            and (0.40 <= (live_geo / blend_geo) <= 2.50)
+        ):
+            use_live_only = True
+        elif (
+            live_priced_sectors
+            and live_weight_share >= 0.50
+            and len(live_priced_sectors) >= 2
+            and blend_geo > 0
+            and (0.40 <= (live_geo / blend_geo) <= 2.50)
+        ):
+            use_live_only = True
+
+        if use_live_only:
+            composite_clearing_price = live_geo
             is_price_empirically_verified = True
             clearing_method = "LIVE_ONLY_GEOMETRIC_MEAN"
-        elif live_priced_sectors:
-            # Partial live coverage (<50% weight): keep live sectors exact and preserve full-portfolio
-            # anchored sectors so one cheap sector never hijacks 100% of the corridor average.
-            blend_sectors = [
-                s for s in priced_sectors
-                if float(s.get("median_clearing_price_local") or 0.0) > 0
-            ]
-            w_sum = sum(float(s["weight"]) for s in blend_sectors)
-            log_sum = sum(float(s["weight"]) * math.log(float(s["median_clearing_price_local"])) for s in blend_sectors)
-            composite_clearing_price = round(math.exp(log_sum / max(1e-6, w_sum)), 2) if w_sum > 0 else 0.0
+        elif live_priced_sectors and blend_geo > 0:
+            composite_clearing_price = blend_geo
             is_price_empirically_verified = True
             clearing_method = "LIVE_BLENDED_PORTFOLIO_GEOMEAN"
         else:
