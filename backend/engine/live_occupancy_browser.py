@@ -638,9 +638,18 @@ class LiveOccupancyBrowser:
                         "viewport": {"width": 1280, "height": 900},
                     }
                     if headless_mode:
+                        import re as _re, subprocess as _sp
+                        _maj = "136"
+                        try:
+                            _ver_out = _sp.check_output([p.chromium.executable_path, "--version"], text=True, timeout=3).strip()
+                            _m_ver = _re.search(r"(\d+)\.\d+\.\d+\.\d+", _ver_out)
+                            if _m_ver:
+                                _maj = _m_ver.group(1)
+                        except Exception:
+                            pass
                         launch_kwargs["user_agent"] = (
-                            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
-                            "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+                            f"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+                            f"(KHTML, like Gecko) Chrome/{_maj}.0.0.0 Safari/537.36"
                         )
 
                     if is_linux or channel_pref.lower() in ("", "chromium", "bundled"):

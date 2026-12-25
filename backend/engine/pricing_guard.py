@@ -29,6 +29,8 @@ SECTOR_USD_BOUNDS: Dict[str, Tuple[float, float]] = {
     "handicrafts_home": (2.00, 260.0),
     "electronics_consumer": (8.00, 550.0),
     "wholesale_lot": (8.00, 950.0),
+    "luxury_fashion": (35.00, 6500.0),
+    "luxury_jewelry_watches": (45.00, 15000.0),
     "general_retail": (1.00, 210.0),
 }
 
@@ -47,6 +49,20 @@ def infer_sector_bucket(sector_name: str, item_name: str = "") -> str:
         return "books_media"
     if any(k in txt for k in ("phone case", "charger", "cable", "smartphone accessor", "mobile accessor")):
         return "mobile_accessories"
+    if any(k in txt for k in (
+        "jewelry & watch", "watches & jewelry", "fine jewelry", "luxury jewelry",
+        "gold watch", "silver watch", "luxury watch", "diamond watch", "wristwatch",
+        "chronograph", "montre", "rolex", "omega", "cartier", "tiffany", "patek",
+        "18k", "14k", "24k", "karat", "high jewelry", "horology",
+    )):
+        return "luxury_jewelry_watches"
+    if any(k in txt for k in (
+        "luxury fashion", "luxury apparel", "luxury handbag", "designer handbag",
+        "designer bag", "haute couture", "louis vuitton", "chanel", "hermes",
+        "hermès", "gucci", "dior", "prada", "balenciaga", "saint laurent",
+        "sac de luxe", "sac main",
+    )):
+        return "luxury_fashion"
     if any(k in txt for k in ("souvenir", "keychain", "jewelry", "bracelet", "eyewear", "sunglass")):
         return "accessories_souvenirs"
     if any(k in txt for k in ("rug", "carpet", "lantern", "ceramic", "mug", "artisan", "handicraft", "kitchenware", "leather")):

@@ -24,7 +24,7 @@ def _fmt_short(val: float, curr: str) -> str:
 class LivingCitationLedger:
     """
     RDA-Aligned Dynamic Data Citation & Immutable Verification Ledger.
-    - Mints persistent `SG-...` citation IDs with cryptographic SHA-256 fixity hashes.
+    - Mints persistent `1N-...` citation IDs (reads legacy `SG-...` IDs) with cryptographic SHA-256 fixity hashes.
     - Generates 1-click Academic (APA, MLA, Chicago, BibTeX), Executive, and Live Embed formats.
     - Computes Frozen-vs-Live Living Deltas and renders crisp watermarked SVG cards.
     """
@@ -234,7 +234,7 @@ class LivingCitationLedger:
         }
         sha256_fixity = self._canonical_sha256(fixity_envelope)
         h3_tag = (summary["h3_cell"][2:6] if len(summary["h3_cell"]) >= 6 else "0000").upper()
-        ref_id = f"SG-{h3_tag}-{now_dt.strftime('%y%m%d')}-{sha256_fixity[:6].upper()}"
+        ref_id = f"1N-{h3_tag}-{now_dt.strftime('%y%m%d')}-{sha256_fixity[:6].upper()}"
 
         with self._connect() as conn:
             conn.execute(

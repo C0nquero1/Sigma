@@ -889,7 +889,7 @@ class AbsolutePhysicalPricingEngine:
 
             fx_floor_local = round(fx_rate_per_usd * 0.35, 2) if fx_rate_per_usd > 0 else 0.5
             if sector_emp_anchor > 0:
-                min_local = max(fx_floor_local, 1.0, round(sector_emp_anchor * 0.18, 2))
+                min_local = max(fx_floor_local, 1.0, round(sector_emp_anchor * 0.025, 2))
                 max_local = max(min_local * 10.0, round(sector_emp_anchor * 6.0, 2))
             else:
                 min_local = max(fx_floor_local, 0.5, round(fx_rate_per_usd * 0.5, 2))
@@ -1105,12 +1105,14 @@ class AbsolutePhysicalPricingEngine:
         if (
             retail_sec
             and bulk_sec
+            and retail_sec.get("is_empirically_verified")
             and retail_sec["median_clearing_price_local"] > 0
             and 0 < bulk_sec["median_clearing_price_local"] < retail_sec["median_clearing_price_local"]
         ):
             bulk_sec["price_unit_note"] = "SCRAPED_RAW_UNIT_BELOW_RETAIL_EXCLUDED"
             bulk_sec["is_empirically_verified"] = False
             bulk_sec["verified_nodes"] = 0
+        total_verified_points = sum(int(x.get("verified_nodes") or 0) for x in priced_sectors if x.get("is_empirically_verified"))
 
         # WEIGHTED GEOMETRIC CLEARING LOCK (immune to both cheap-item harmonic collapse & low-coverage skew):
         live_priced_sectors = [
@@ -1167,7 +1169,7 @@ class AbsolutePhysicalPricingEngine:
             for s in priced_sectors
         )
         
-        if total_verified_points == 0 and scope_mode == "SPECIFIC_COMMODITY" and _allow_ecosystem_fallback:
+        if (total_verified_points == 0 or not live_priced_sectors) and scope_mode == "SPECIFIC_COMMODITY" and _allow_ecosystem_fallback:
             logger.info(
                 f"🔄 Specific commodity '{commodity}' returned 0 verified listings; falling back to LOCATION_ECOSYSTEM."
             )
