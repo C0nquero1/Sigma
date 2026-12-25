@@ -166,6 +166,7 @@ class LivingCitationLedger:
         )
         verify_url = f"{clean_base}/api/v1/ref/{ref_id}"
         embed_svg_url = f"{clean_base}/api/v1/embed/{ref_id}.svg"
+        embed_png_url = f"{clean_base}/api/v1/embed/{ref_id}.png"
 
         loc = summary["location_label"]
         comm = summary["commodity"]
@@ -179,21 +180,22 @@ class LivingCitationLedger:
             "ref_id": ref_id,
             "verify_url": verify_url,
             "embed_svg_url": embed_svg_url,
+            "embed_png_url": embed_png_url,
             "apa": (
-                f"Sigma Physical Reality Engine. ({date_apa}). Real-time commercial telemetry for {comm} at {loc} "
+                f"1ntegr Physical Reality Engine. ({date_apa}). Real-time commercial telemetry for {comm} at {loc} "
                 f"(H3:{h3}) [Living Dataset, Ref: {ref_id}, SHA-256:{sha256_fixity[:12]}]. {verify_url}"
             ),
             "mla": (
-                f'Sigma Physical Reality Engine. "Real-Time Commercial Telemetry: {comm} at {loc} (H3:{h3})." '
-                f"Sigma Living Data Ledger, {date_mla}, Ref. {ref_id}, {verify_url}."
+                f'1ntegr Physical Reality Engine. "Real-Time Commercial Telemetry: {comm} at {loc} (H3:{h3})." '
+                f"1ntegr Living Data Ledger, {date_mla}, Ref. {ref_id}, {verify_url}."
             ),
             "chicago": (
-                f'Sigma Physical Reality Engine. {yr}. "Real-Time Commercial Telemetry: {comm} at {loc}." '
+                f'1ntegr Physical Reality Engine. {yr}. "Real-Time Commercial Telemetry: {comm} at {loc}." '
                 f"Living Dataset Ref. {ref_id}. Accessed {date_apa}. {verify_url}."
             ),
             "bibtex": (
-                f"@misc{{sigma_{ref_id.lower().replace('-', '_')},\n"
-                f"  author = {{Sigma Physical Reality Engine}},\n"
+                f"@misc{{integr_{ref_id.lower().replace('-', '_')},\n"
+                f"  author = {{1ntegr Physical Reality Engine}},\n"
                 f"  title = {{Real-Time Commercial Telemetry: {comm} at {loc} (H3:{h3})}},\n"
                 f"  year = {{{yr}}},\n"
                 f"  month = {{{created_dt.strftime('%b').lower()}}},\n"
@@ -202,10 +204,15 @@ class LivingCitationLedger:
                 f"}}"
             ),
             "executive_footnote": (
-                f"Source: Sigma Live Telemetry ({date_iso} UTC) · {loc} ({comm}) · "
+                f"Source: 1ntegr Live Telemetry ({date_iso} UTC) · {loc} ({comm}) · "
                 f"Auditable live link: {verify_url}"
             ),
-            "markdown_embed": f"[![Sigma Live Telemetry: {loc}]({embed_svg_url})]({verify_url})",
+            "markdown_embed": f"[![1ntegr Live Telemetry: {loc}]({embed_png_url})]({verify_url})",
+            "email_html_embed": (
+                f'<a href="{verify_url}" style="text-decoration:none;">'
+                f'<img src="{embed_png_url}" width="600" alt="1ntegr Live Telemetry: {loc}" '
+                f'style="width:100%;max-width:600px;border-radius:14px;display:block;border:0;" /></a>'
+            ),
         }
 
     def create_citation(

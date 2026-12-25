@@ -1723,24 +1723,67 @@ const LivingCitationDrawer = ({
 }) => {
   const [formatTab, setFormatTab] = useState('footnote');
   const [copiedKey, setCopiedKey] = useState('');
+  const [pngStatus, setPngStatus] = useState('idle');
+  const [pngError, setPngError] = useState('');
+  const [pngPreviewErr, setPngPreviewErr] = useState(false);
 
   if (!isOpen) return null;
 
   const formats = citation?.formats || citation?.citations || {};
   const refId = citation?.ref_id || citation?.id || '';
   const shaHash = citation?.sha256 || citation?.integrity_hash || '';
-  const verifyUrl = citation?.verify_url || (refId ? `${API_BASE}/api/v1/ref/${refId}` : '');
-  const svgEmbedUrl = citation?.embed_svg_url || (refId ? `${API_BASE}/api/v1/embed/${refId}.svg` : '');
+  const verifyUrl = formats.verify_url || citation?.verify_url || (refId ? `${API_BASE}/api/v1/ref/${refId}` : '');
+  const svgEmbedUrl = formats.embed_svg_url || citation?.embed_svg_url || (refId ? `${API_BASE}/api/v1/embed/${refId}.svg` : '');
+  const pngEmbedUrl = formats.embed_png_url || citation?.embed_png_url || (refId ? `${API_BASE}/api/v1/embed/${refId}.png` : '');
+  const pngFetchUrl = refId ? `${API_BASE}/api/v1/embed/${refId}.png` : pngEmbedUrl;
+  const emailHtmlSnippet =
+    formats.email_html_embed ||
+    (pngEmbedUrl && verifyUrl
+      ? `<a href="${verifyUrl}" style="text-decoration:none;"><img src="${pngEmbedUrl}" width="600" alt="1ntegr Live Telemetry ${refId}" style="width:100%;max-width:600px;border-radius:14px;display:block;border:0;" /></a>`
+      : '');
 
   const formatMap = {
     footnote: formats.executive_footnote || formats.footnote || citation?.executive_footnote || verifyUrl,
     apa: formats.apa || citation?.apa || verifyUrl,
     mla: formats.mla || citation?.mla || verifyUrl,
     bibtex: formats.bibtex || citation?.bibtex || verifyUrl,
+    png: emailHtmlSnippet || pngEmbedUrl,
     svg: svgEmbedUrl ? `<img src="${svgEmbedUrl}" alt="1ntegr Living Citation ${refId}" />` : '',
   };
 
   const activeText = formatMap[formatTab] || verifyUrl || 'Generating immutable citation...';
+
+  const downloadPng = async (allowUnverified = false) => {
+    if (!pngFetchUrl) return;
+    setPngStatus('downloading');
+    setPngError('');
+    try {
+      const target = allowUnverified ? `${pngFetchUrl}?allow_unverified=true` : pngFetchUrl;
+      const res = await fetch(target);
+      if (!res.ok) {
+        if (res.status === 422) {
+          setPngStatus('blocked');
+          setPngError('Send-gate blocked (422): snapshot has zero/unverified live price listings.');
+          return;
+        }
+        throw new Error(`HTTP ${res.status}`);
+      }
+      const blob = await res.blob();
+      const objUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = objUrl;
+      a.download = `1ntegr-citation-${refId || 'card'}${allowUnverified ? '-draft' : ''}.png`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(objUrl), 2500);
+      setPngStatus('done');
+      setTimeout(() => setPngStatus('idle'), 1800);
+    } catch (err) {
+      setPngStatus('error');
+      setPngError(err?.message || 'Could not download PNG card.');
+    }
+  };
 
   const copyText = (key, text) => {
     if (!text) return;
@@ -1860,12 +1903,16 @@ const LivingCitationDrawer = ({
                 { id: 'apa', label: 'APA' },
                 { id: 'mla', label: 'MLA' },
                 { id: 'bibtex', label: 'BibTeX' },
+                { id: 'png', label: 'PNG Card' },
                 { id: 'svg', label: 'SVG Embed' },
               ].map((tab) => (
                 <button
                   key={tab.id}
                   type="button"
-                  onClick={() => setFormatTab(tab.id)}
+                  onClick={() => {
+                    setFormatTab(tab.id);
+                    if (tab.id === 'png') setPngPreviewErr(false);
+                  }}
                   style={{
                     background: formatTab === tab.id ? '#ffffff' : 'rgba(255,255,255,0.04)',
                     color: formatTab === tab.id ? '#000000' : '#a1a1aa',
@@ -1883,6 +1930,23 @@ const LivingCitationDrawer = ({
               ))}
             </div>
 
+            {formatTab === 'png' && pngFetchUrl && (
+              <div style={{ background: '#020403', border: '1px solid rgba(16,185,129,0.22)', borderRadius: '7px', overflow: 'hidden' }}>
+                {!pngPreviewErr ? (
+                  <img
+                    src={pngFetchUrl}
+                    alt={`1ntegr Citation Card ${refId}`}
+                    onError={() => setPngPreviewErr(true)}
+                    style={{ width: '100%', display: 'block', aspectRatio: '1200 / 620', objectFit: 'cover' }}
+                  />
+                ) : (
+                  <div style={{ padding: '14px', fontFamily: mono, fontSize: '9.5px', color: '#f59e0b', textAlign: 'center', lineHeight: '1.5' }}>
+                    EMAIL SEND-GATE ACTIVE (422) // Unverified or zero-price snapshot blocked from production email PNG.
+                  </div>
+                )}
+              </div>
+            )}
+
             <div
               style={{
                 background: '#090b0a',
@@ -1899,12 +1963,27 @@ const LivingCitationDrawer = ({
               {activeText}
             </div>
 
-            <div style={{ display: 'flex', gap: '8px' }}>
+            {pngError && (
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap', background: 'rgba(245,158,11,0.08)', border: '1px solid rgba(245,158,11,0.35)', borderRadius: '6px', padding: '7px 10px', fontFamily: mono, fontSize: '9px', color: '#fbbf24' }}>
+                <span>{pngError}</span>
+                {pngStatus === 'blocked' && (
+                  <button
+                    type="button"
+                    onClick={() => downloadPng(true)}
+                    style={{ background: 'transparent', color: '#fde68a', border: '1px solid rgba(245,158,11,0.45)', borderRadius: '4px', padding: '2px 7px', fontFamily: mono, fontSize: '8.5px', fontWeight: '700', cursor: 'pointer' }}
+                  >
+                    DOWNLOAD DRAFT PNG
+                  </button>
+                )}
+              </div>
+            )}
+
+            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
               <button
                 type="button"
                 onClick={() => copyText('body', activeText)}
                 style={{
-                  flex: 1,
+                  flex: '1 1 120px',
                   background: '#ffffff',
                   color: '#000000',
                   border: 'none',
@@ -1916,8 +1995,30 @@ const LivingCitationDrawer = ({
                   cursor: 'pointer',
                 }}
               >
-                {copiedKey === 'body' ? 'COPIED TO CLIPBOARD' : `COPY ${formatTab.toUpperCase()}`}
+                {copiedKey === 'body' ? 'COPIED TO CLIPBOARD' : (formatTab === 'png' ? 'COPY EMAIL HTML' : `COPY ${formatTab.toUpperCase()}`)}
               </button>
+
+              {pngFetchUrl && (
+                <button
+                  type="button"
+                  disabled={pngStatus === 'downloading'}
+                  onClick={() => downloadPng(false)}
+                  style={{
+                    flex: '1 1 120px',
+                    background: 'rgba(255,255,255,0.06)',
+                    color: '#f3f7f5',
+                    border: '1px solid rgba(255,255,255,0.18)',
+                    borderRadius: '6px',
+                    padding: '8px 12px',
+                    fontFamily: mono,
+                    fontSize: '10px',
+                    fontWeight: '700',
+                    cursor: pngStatus === 'downloading' ? 'wait' : 'pointer',
+                  }}
+                >
+                  {pngStatus === 'downloading' ? 'RENDERING...' : pngStatus === 'done' ? 'PNG SAVED' : 'DOWNLOAD PNG'}
+                </button>
+              )}
 
               {refId && (
                 <button

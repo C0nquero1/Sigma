@@ -619,6 +619,9 @@ class AbsolutePhysicalPricingEngine:
         currency_tokens: List[str],
         fx_rate_per_usd: float,
         target_item: str = "",
+        already_crawled: Optional[Set[str]] = None,
+        max_urls: int = 8,
+        structured_only: bool = False,
     ) -> List[Dict[str, Any]]:
         """
         Strict relevance-gated crawler: ONLY fetches URLs whose host is not in the non-commerce
@@ -629,9 +632,13 @@ class AbsolutePhysicalPricingEngine:
         curr_up = curr.upper()
         candidate_urls: List[str] = []
 
+        # Prioritize product/shop paths & local ccTLD, cap 2 URLs per host, crawl up to max_urls
+        _comm_path_cues = ("/product", "/produit", "/shop", "/p/", "/dp/", "/item", "/acheter", "/buy", "/store", "/catalog", "/collection", "/fashion", "/jewel", "/luxury", "/boutique")
+        scored_urls: List[Tuple[int, str, str]] = []
+        seen_u: Set[str] = set(already_crawled or set())
         for hit in search_hits:
             url = hit.get("href", "").strip()
-            if not url.startswith("http"):
+            if not url.startswith("http") or url in seen_u:
                 continue
             parsed = urlparse(url)
             host = (parsed.hostname or "").lower()
@@ -640,54 +647,52 @@ class AbsolutePhysicalPricingEngine:
                 continue
             if any(bad_p in path_low for bad_p in ("/support/", "/help/", "/contact", "/register", "/login", "/privacy", "/terms")):
                 continue
-
             combined_meta = f"{hit.get('title', '')} {hit.get('body', '')} {url}".lower()
             if self._is_foreign_usd_leak(url, combined_meta, curr_up, country_code):
                 continue
             if is_equipment_contamination(combined_meta, target_item):
                 continue
-
             url_low = url.lower()
-            if any(
-                junk in url_low
-                for junk in (
-                    "hali-yikama", "yikama", "dry-cleaning", "carpet-cleaning",
-                    "cleaning-price", "repair-cost", "tamir-fiyat", "imalati_",
-                    "laser-cutting", "carbon-fiber", "wholesale-saree-markets",
-                    "instadahab", "anlikfiyat", "dahabpulse", "gold-price",
-                    "zigwheels", "hyundaimobil", "otodana", "harga-mobil",
-                )
-            ):
+            if any(junk in url_low for junk in (
+                "hali-yikama", "yikama", "dry-cleaning", "carpet-cleaning", "cleaning-price",
+                "repair-cost", "tamir-fiyat", "imalati_", "laser-cutting", "carbon-fiber",
+                "wholesale-saree-markets", "instadahab", "anlikfiyat", "dahabpulse",
+                "gold-price", "zigwheels", "hyundaimobil", "otodana", "harga-mobil",
+            )):
                 continue
-
             is_finished_jewelry = any(
                 k in product_tokens
                 for k in ("necklace", "pendant", "chain", "ring", "bracelet", "jewelry", "kolye", "altın", "gold", "silver", "قلادة", "سلسلة")
             )
-            if is_finished_jewelry and any(
-                calc in url_low
-                for calc in (
-                    "gold-rate", "goldrate", "globalgoldrate", "gold-price-today",
-                    "current-gold-price", "livepriceofgold", "goldbroker", "thegoldprice",
-                    "goldprice", "silver-price", "/prices/silver", "altin-fiyatlari",
-                    "canlialtin", "kuyumaltin", "bullion", "spot-price", "calculator",
-                    "per-gram", "turkey-gold-price", "egy.gold",
-                )
-            ):
+            if is_finished_jewelry and any(calc in url_low for calc in (
+                "gold-rate", "goldrate", "globalgoldrate", "gold-price-today", "current-gold-price",
+                "livepriceofgold", "goldbroker", "thegoldprice", "goldprice", "silver-price",
+                "/prices/silver", "altin-fiyatlari", "canlialtin", "kuyumaltin", "bullion",
+                "spot-price", "calculator", "per-gram", "turkey-gold-price", "egy.gold",
+            )):
                 continue
-
-            if product_tokens and not any(tok in combined_meta for tok in product_tokens):
+            if not structured_only and product_tokens and not any(tok in combined_meta for tok in product_tokens):
                 continue
+            score = (3 if (cc_low and host.endswith(f".{cc_low}")) else 0) + (2 if any(c in path_low for c in _comm_path_cues) else 0)
+            scored_urls.append((score, host, url))
+            seen_u.add(url)
 
-            if url not in candidate_urls:
-                if cc_low and host.endswith(f".{cc_low}"):
-                    candidate_urls.insert(0, url)
-                else:
-                    candidate_urls.append(url)
+        scored_urls.sort(key=lambda x: x[0], reverse=True)
+        host_counts: Dict[str, int] = {}
+        candidate_urls = []
+        for _sc, _h, _u in scored_urls:
+            if host_counts.get(_h, 0) >= 2:
+                continue
+            candidate_urls.append(_u)
+            host_counts[_h] = host_counts.get(_h, 0) + 1
+            if len(candidate_urls) >= max_urls:
+                break
 
         samples: List[Dict[str, Any]] = []
         if candidate_urls:
-            tasks = [client.get(u, timeout=3.5) for u in candidate_urls[:4]]
+            if already_crawled is not None:
+                already_crawled.update(candidate_urls)
+            tasks = [client.get(u, timeout=6.0) for u in candidate_urls]
             responses = await asyncio.gather(*tasks, return_exceptions=True)
             for p_res in responses:
                 if (
@@ -697,12 +702,18 @@ class AbsolutePhysicalPricingEngine:
                     and "consent.google.com" not in str(p_res.url)
                 ):
                     final_url = str(p_res.url)
-                    title_m = re.search(r"<title[^>]*>(.*?)</title>", p_res.text[:6000], flags=re.DOTALL | re.IGNORECASE)
+                    title_m = re.search(r"<title[^>]*>(.*?)</title>", p_res.text[:8000], flags=re.DOTALL | re.IGNORECASE)
                     page_title = html.unescape(title_m.group(1)).strip() if title_m else ""
                     if is_equipment_contamination(f"{page_title} {final_url}", target_item):
                         continue
+                    if structured_only and product_tokens and not any(tok in f"{page_title} {final_url}".lower() for tok in product_tokens):
+                        continue
+                    chunk = p_res.text[:450000]
+                    if structured_only:
+                        if "application/ld+json" not in chunk.lower() and "product:price:amount" not in chunk.lower() and "og:price:amount" not in chunk.lower():
+                            continue
                     weighted_pts = self._extract_prices_priceghost_4layer(
-                        p_res.text[:150000], curr, currency_tokens, fx_rate_per_usd
+                        chunk, curr, currency_tokens, fx_rate_per_usd
                     )
                     for pv, wt in weighted_pts:
                         for _ in range(min(3, max(1, wt))):
@@ -790,6 +801,8 @@ class AbsolutePhysicalPricingEngine:
         sector_name: str = "",
         ppp_ratio: Optional[float] = None,
     ) -> Dict[str, Any]:
+        import random as _random
+
         city_part = self._extract_clean_city_name(location_label)
         clean_en = self._simplify_product_query(search_item)
         commercial_lang = resolve_commercial_language(country_code, fallback="en")
@@ -809,19 +822,57 @@ class AbsolutePhysicalPricingEngine:
             q_ddg_native = f"{clean_native} {native_price_word} {city_part} {native_sym}".strip()
         q_ddg_en = f"buy {clean_en} price {city_part} {curr}".strip()
 
+        _buy_cue = {
+            "fr": "acheter prix en ligne", "es": "comprar precio online", "pt": "comprar preço online",
+            "de": "kaufen preis online", "it": "acquista prezzo online", "nl": "kopen prijs online",
+            "tr": "satın al fiyat", "ar": "شراء سعر", "ja": "購入 価格 通販",
+            "ko": "구매 가격", "zh": "购买 价格", "en": "buy shop price online",
+        }.get(commercial_lang, "buy price online")
+
         ask_samples: List[Dict[str, Any]] = []
+        seen_pairs: Set[Tuple[str, float]] = set()
+        crawled_urls: Set[str] = set()
         receipt_candidates: List[float] = []
         exchange_tick: Optional[Dict[str, Any]] = None
+        curr_up = curr.upper()
+        cc_low = (country_code or "").strip().lower()
+        stages_run = 1
+
+        def _add_sample(price_v: float, title: str, url: str, snippet: str, lo: float, hi: float):
+            pv = round(float(price_v or 0.0), 2)
+            if not (lo <= pv <= hi):
+                return
+            key = (url.strip(), pv)
+            if key in seen_pairs:
+                return
+            seen_pairs.add(key)
+            ask_samples.append({"price": pv, "title": title, "url": url, "snippet": snippet[:160]})
+
+        def _harvest_hits(hits: List[Dict[str, str]], lo: float, hi: float):
+            for hit in hits:
+                hit_url = hit.get("href", "").strip()
+                snippet_txt = f"{hit.get('title', '')} {hit.get('body', '')}"
+                snippet_low = snippet_txt.lower()
+                if self._is_foreign_usd_leak(hit_url, snippet_low, curr_up, country_code):
+                    continue
+                if is_equipment_contamination(f"{hit_url} {snippet_txt}", clean_en):
+                    continue
+                if product_tokens and not any(tok in snippet_low for tok in product_tokens):
+                    continue
+                for p_val in self._extract_prices_from_text(snippet_txt, currency_tokens, fx_rate_per_usd):
+                    _add_sample(p_val, hit.get("title", ""), hit_url, hit.get("body", ""), lo, hi)
+
+        effective_sector = "wholesale_lot" if is_wholesale_band else (sector_name or search_item)
 
         async with httpx.AsyncClient(
-            timeout=3.5,
+            timeout=httpx.Timeout(6.5, connect=3.5),
             follow_redirects=True,
             headers=self.browser_headers,
             cookies=GOOGLE_CONSENT_COOKIES,
         ) as client:
             ddg_nat_res, ddg_en_res, rec_res, tick_res = await asyncio.gather(
-                llm_router.fast_ddgs_text(q_ddg_native, max_results=10),
-                llm_router.fast_ddgs_text(q_ddg_en, max_results=10),
+                llm_router.fast_ddgs_text(q_ddg_native, max_results=12),
+                llm_router.fast_ddgs_text(q_ddg_en, max_results=12),
                 self._fetch_open_prices_receipt_proofs(
                     client, curr, country_code, clean_en.split() + clean_native.split()
                 ),
@@ -836,7 +887,6 @@ class AbsolutePhysicalPricingEngine:
                     if sector_emp_anchor < gram_local:
                         sector_emp_anchor = round(gram_local * (20.0 if is_wholesale_band else 4.0), 2)
 
-            # Universal physical FX floor (>= $0.35 USD equivalent) blocks cross-border $ leaks (e.g. ARS 100)
             fx_floor_local = round(fx_rate_per_usd * 0.35, 2) if fx_rate_per_usd > 0 else 0.5
             if sector_emp_anchor > 0:
                 min_local = max(fx_floor_local, 1.0, round(sector_emp_anchor * 0.18, 2))
@@ -856,59 +906,74 @@ class AbsolutePhysicalPricingEngine:
             if isinstance(ddg_en_res, list):
                 all_hits.extend(ddg_en_res)
 
-            curr_up = curr.upper()
-            for hit in all_hits:
-                hit_url = hit.get("href", "").strip()
-                snippet_txt = f"{hit.get('title', '')} {hit.get('body', '')}"
-                snippet_low = snippet_txt.lower()
-                if self._is_foreign_usd_leak(hit_url, snippet_low, curr_up, country_code):
-                    continue
-                if is_equipment_contamination(f"{hit_url} {snippet_txt}", clean_en):
-                    continue
-                if product_tokens and not any(tok in snippet_low for tok in product_tokens):
-                    continue
-                for p_val in self._extract_prices_from_text(snippet_txt, currency_tokens, fx_rate_per_usd):
-                    if min_local <= p_val <= max_local:
-                        ask_samples.append({
-                            "price": round(p_val, 2),
-                            "title": hit.get("title", ""),
-                            "url": hit_url,
-                            "snippet": hit.get("body", "")[:160],
-                        })
+            # Transient empty-search protection (single jittered retry)
+            if not all_hits:
+                await asyncio.sleep(0.35 + _random.uniform(0.1, 0.35))
+                r1, r2 = await asyncio.gather(
+                    llm_router.fast_ddgs_text(f"{clean_native} {native_price_word}", max_results=12),
+                    llm_router.fast_ddgs_text(f"buy {clean_en} {curr_up}", max_results=12),
+                    return_exceptions=True,
+                )
+                if isinstance(r1, list): all_hits.extend(r1)
+                if isinstance(r2, list): all_hits.extend(r2)
+
+            _harvest_hits(all_hits, min_local, max_local)
 
             if len(ask_samples) < 6 and all_hits:
                 deep_samples = await self._crawl_relevant_commerce_urls(
-                    client,
-                    all_hits,
-                    product_tokens,
-                    country_code,
-                    curr,
-                    currency_tokens,
-                    fx_rate_per_usd,
-                    target_item=clean_en,
+                    client, all_hits, product_tokens, country_code, curr,
+                    currency_tokens, fx_rate_per_usd, target_item=clean_en,
+                    already_crawled=crawled_urls, max_urls=8,
                 )
                 for ds in deep_samples:
-                    p_val = float(ds.get("price") or 0.0)
-                    if min_local <= p_val <= max_local:
-                        ask_samples.append({
-                            "price": round(p_val, 2),
-                            "title": ds.get("title", ""),
-                            "url": ds.get("url", ""),
-                            "snippet": ds.get("snippet", ""),
-                        })
+                    _add_sample(ds.get("price"), ds.get("title", ""), ds.get("url", ""), ds.get("snippet", ""), min_local, max_local)
 
-        effective_sector = "wholesale_lot" if is_wholesale_band else (sector_name or search_item)
-        ask_candidates, _guard_stats = filter_scraped_prices(
-            ask_samples,
-            sector_name=effective_sector,
-            item_name=clean_en,
-            fx_local_per_usd=fx_rate_per_usd,
-            ppp_ratio=ppp_ratio,
-        )
+            ask_candidates, _guard_stats = filter_scraped_prices(
+                ask_samples, sector_name=effective_sector, item_name=clean_en,
+                fx_local_per_usd=fx_rate_per_usd, ppp_ratio=ppp_ratio,
+            )
+
+            # Stage 2: Country-level native-language ecommerce ladder (drops hyper-local neighborhood noise)
+            if len(ask_samples) < 3 or len(ask_candidates) < 2:
+                stages_run = 2
+                head_words = " ".join(clean_native.split()[:3])
+                s2_queries = [
+                    f"{clean_native} {_buy_cue} {native_sym}".strip(),
+                    f"{head_words} {native_price_word} {curr_up}".strip(),
+                ]
+                if len(cc_low) == 2 and cc_low not in ("us", "eu", "gb"):
+                    s2_queries.append(f"site:.{cc_low} {head_words} {native_price_word}".strip())
+                elif cc_low == "gb":
+                    s2_queries.append(f"site:.co.uk {head_words} price".strip())
+                else:
+                    s2_queries.append(f"{clean_en} price shop {curr_up}".strip())
+
+                s2_res = await asyncio.gather(
+                    *(llm_router.fast_ddgs_text(q, max_results=12) for q in s2_queries),
+                    return_exceptions=True,
+                )
+                s2_hits: List[Dict[str, str]] = []
+                for block in s2_res:
+                    if isinstance(block, list):
+                        s2_hits.extend(block)
+                _harvest_hits(s2_hits, min_local, max_local)
+                if s2_hits:
+                    s2_deep = await self._crawl_relevant_commerce_urls(
+                        client, s2_hits, product_tokens, country_code, curr,
+                        currency_tokens, fx_rate_per_usd, target_item=clean_en,
+                        already_crawled=crawled_urls, max_urls=8, structured_only=True,
+                    )
+                    for ds in s2_deep:
+                        _add_sample(ds.get("price"), ds.get("title", ""), ds.get("url", ""), ds.get("snippet", ""), min_local, max_local)
+                ask_candidates, _guard_stats = filter_scraped_prices(
+                    ask_samples, sector_name=effective_sector, item_name=clean_en,
+                    fx_local_per_usd=fx_rate_per_usd, ppp_ratio=ppp_ratio,
+                )
 
         stats = self._compute_order_book_clearing_stats(ask_candidates, receipt_candidates)
         stats["receipt_samples"] = len(receipt_candidates)
         stats["exchange_tick"] = exchange_tick
+        stats["query_stages_run"] = stages_run
         return stats
 
     async def get_absolute_street_price(

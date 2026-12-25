@@ -1585,9 +1585,19 @@ export default function BusinessDashboard() {
     const pppRatio = pricing.world_bank_ppp_price_level_ratio;
     const sectorBreakdown = Array.isArray(pricing.sector_breakdown) ? pricing.sector_breakdown : [];
 
-    const hasDigitalShare = floatM.digital_tender_share_estimate != null && Number.isFinite(Number(floatM.digital_tender_share_estimate));
+    const digitalProv = String(floatM.digital_tender_share_provenance || '');
+    const isDigitalVerified = Boolean(floatM.is_digital_tender_verified);
+    const hasDigitalShare =
+      digitalProv !== 'NO_CICO_OR_TENDER_SENSOR' &&
+      floatM.digital_tender_share_estimate != null &&
+      Number.isFinite(Number(floatM.digital_tender_share_estimate));
     const digitalPct = hasDigitalShare ? Math.round(Math.max(0, Math.min(100, Number(floatM.digital_tender_share_estimate) * 100))) : null;
     const cashPct = digitalPct != null ? Math.max(0, 100 - digitalPct) : null;
+    const tenderBadge = !hasDigitalShare
+      ? 'NO SENSOR'
+      : !isDigitalVerified
+      ? (digitalProv.includes('PRIOR') ? 'UNVERIFIED PRIOR' : 'ESTIMATED')
+      : null;
     const inTransitFloat = Number(floatM.in_transit_settlement_float_local ?? 0);
     const dsoDays = floatM.days_sales_outstanding_dso;
     const dioDays = floatM.days_inventory_outstanding_dio;
@@ -1672,7 +1682,7 @@ export default function BusinessDashboard() {
       localCurrency, effectiveFx, officialFx, fxSpreadPct, isOpen,
       hourlyBenchmark, hourlyLive, dailyCashflow, next24hHourly, proj24hTotal, proj7dTotal, mlR2,
       clearingTicket, livePriceCoverage, verifiedListings, pppRatio, sectorBreakdown,
-      digitalPct, cashPct, inTransitFloat, dsoDays, dioDays, cicoNodes, switchMs, rails,
+      digitalPct, cashPct, digitalProv, isDigitalVerified, tenderBadge, inTransitFloat, dsoDays, dioDays, cicoNodes, switchMs, rails,
       liveBuyers, tradingBuyers, visitorsHr, convertingHr, convPct, dwellMins, congestionRatio, eventPulse,
       openHr, closeHr, localHr, ianaTimezone, tempC, rainMm, phase, resolvedCity, countryCode, h3Cell, verifiedMerchants,
       series7d, series24h, hourlyOccupancy, peakOccObj, quietOccObj,
@@ -2087,8 +2097,8 @@ export default function BusinessDashboard() {
   const settlementPie =
     telemetry.cashPct != null && telemetry.digitalPct != null
       ? [
-          { name: 'Physical Cash', value: telemetry.cashPct, fill: '#ffffff' },
-          { name: 'Digital Rails', value: telemetry.digitalPct, fill: '#10b981' },
+          { name: 'Physical Cash', value: telemetry.cashPct, fill: telemetry.isDigitalVerified ? '#ffffff' : 'rgba(255,255,255,0.42)' },
+          { name: 'Digital Rails', value: telemetry.digitalPct, fill: telemetry.isDigitalVerified ? '#10b981' : 'rgba(16,185,129,0.42)' },
         ]
       : [];
 
@@ -2588,7 +2598,7 @@ export default function BusinessDashboard() {
                       <div style={{ fontFamily: mono, fontSize: '34px', fontWeight: '700', color: '#ffffff', letterSpacing: '-0.04em', fontVariantNumeric: 'tabular-nums' }}>
                         {cashChartRange === '7D' ? fmt(telemetry.dailyCashflow) : fmt(telemetry.proj24hTotal)}
                       </div>
-                      <span style={{ fontFamily: mono, fontSize: '11px', color: '#10b981', fontWeight: '600' }}>
+                      <span style={{ fontFamily: mono, fontSize: '11px', color: (cashChartRange === '7D' ? telemetry.dailyCashflow > 0 : telemetry.proj24hTotal > 0) ? '#10b981' : '#71717a', fontWeight: '600' }}>
                         {cashChartRange === '7D'
                           ? `${fmt(telemetry.hourlyBenchmark)}/hr active benchmark`
                           : `${fmt(telemetry.next24hHourly)}/hr projected${telemetry.mlR2 != null ? ` · R² ${Number(telemetry.mlR2).toFixed(2)}` : ''}`}
@@ -2606,12 +2616,23 @@ export default function BusinessDashboard() {
                             content={<ChartTooltip valueFormatter={(v) => fmt(v)} />}
                           />
                           <Bar dataKey="value" name={cashChartRange === '7D' ? 'Daily Volume' : 'Hourly Rate'} radius={[5, 5, 2, 2]}>
-                            {cashChartData.map((entry, idx) => (
-                              <Cell
-                                key={idx}
-                                fill={entry.isCurrent ? '#10b981' : idx === cashChartData.length - 1 ? '#ffffff' : 'rgba(255,255,255,0.16)'}
-                              />
-                            ))}
+                            {cashChartData.map((entry, idx) => {
+                              const hasVol = cashChartData.some((x) => Number(x.value) > 0);
+                              return (
+                                <Cell
+                                  key={idx}
+                                  fill={
+                                    !hasVol
+                                      ? 'rgba(255,255,255,0.10)'
+                                      : entry.isCurrent
+                                      ? '#10b981'
+                                      : idx === cashChartData.length - 1
+                                      ? '#ffffff'
+                                      : 'rgba(255,255,255,0.16)'
+                                  }
+                                />
+                              );
+                            })}
                           </Bar>
                         </BarChart>
                       </ResponsiveContainer>
@@ -2620,9 +2641,28 @@ export default function BusinessDashboard() {
 
                   {/* Settlement Split & CICO Infrastructure */}
                   <div style={{ background: '#060606', border: '1px solid rgba(255,255,255,0.08)', borderRadius: '12px', padding: '26px', display: 'flex', flexDirection: 'column' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13.5px', fontWeight: '600', color: '#ffffff' }}>
-                      {Icons.clearing(14)}
-                      How Customers Clear Payments
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13.5px', fontWeight: '600', color: '#ffffff' }}>
+                        {Icons.clearing(14)}
+                        How Customers Clear Payments
+                      </div>
+                      {telemetry.tenderBadge && (
+                        <span
+                          style={{
+                            fontFamily: mono,
+                            fontSize: '8.5px',
+                            fontWeight: '700',
+                            letterSpacing: '0.04em',
+                            color: telemetry.cashPct != null ? '#f59e0b' : '#71717a',
+                            background: telemetry.cashPct != null ? 'rgba(245,158,11,0.10)' : 'rgba(255,255,255,0.04)',
+                            border: telemetry.cashPct != null ? '1px solid rgba(245,158,11,0.35)' : '1px solid rgba(255,255,255,0.10)',
+                            borderRadius: '4px',
+                            padding: '2px 6px',
+                          }}
+                        >
+                          {telemetry.tenderBadge}
+                        </span>
+                      )}
                     </div>
                     <div style={{ fontSize: '12px', color: '#71717a', marginTop: '3px' }}>
                       Avg basket {fmt(telemetry.clearingTicket, false)} · {telemetry.cicoNodes} nearby CICO nodes
@@ -2641,8 +2681,8 @@ export default function BusinessDashboard() {
                       </ResponsiveContainer>
                       <div style={{ position: 'absolute', top: '50%', left: '50%', transform: 'translate(-50%, -50%)', textAlign: 'center' }}>
                         <div style={{ fontFamily: mono, fontSize: '9px', color: '#71717a', letterSpacing: '0.08em' }}>SPLIT</div>
-                        <div style={{ fontFamily: mono, fontSize: '16px', fontWeight: '700', color: '#ffffff' }}>
-                          {telemetry.cashPct}/{telemetry.digitalPct}
+                        <div style={{ fontFamily: mono, fontSize: '16px', fontWeight: '700', color: telemetry.cashPct != null ? (telemetry.isDigitalVerified ? '#ffffff' : '#d4d4d8') : '#71717a' }}>
+                          {telemetry.cashPct != null && telemetry.digitalPct != null ? `${telemetry.cashPct}/${telemetry.digitalPct}` : 'N/A'}
                         </div>
                       </div>
                     </div>
@@ -2687,7 +2727,7 @@ export default function BusinessDashboard() {
 
                 <SectionAISynthesis
                   sectionTag="01 / CASHFLOW"
-                  interpretation={`Your surrounding corridor in ${telemetry.resolvedCity} is clearing ${fmt(telemetry.dailyCashflow)} per trading day (${fmt(telemetry.hourlyBenchmark)}/hr active benchmark), with ${telemetry.cashPct}% settling in physical cash and ${telemetry.digitalPct}% via digital rails across ${telemetry.cicoNodes} mapped CICO touchpoints.`}
+                  interpretation={`Your surrounding corridor in ${telemetry.resolvedCity} is clearing ${fmt(telemetry.dailyCashflow)} per trading day (${fmt(telemetry.hourlyBenchmark)}/hr active benchmark)${telemetry.cashPct != null ? `, with ${telemetry.cashPct}% settling in physical cash and ${telemetry.digitalPct}% via digital rails${telemetry.tenderBadge ? ` (${telemetry.tenderBadge.toLowerCase()})` : ''}` : ''} across ${telemetry.cicoNodes} mapped CICO touchpoints.`}
                   pointer={`Prepare daily till liquidity and instant-transfer confirmation around an average basket of ${fmt(telemetry.clearingTicket, false)}. Next-24h ML projection expects ${fmt(telemetry.proj24hTotal)} across active trading hours — align inventory restock before opening ramp.`}
                 />
               </section>
