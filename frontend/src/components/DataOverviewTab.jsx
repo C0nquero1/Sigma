@@ -1185,10 +1185,40 @@ const PeakLowWindowsCard = ({ card, ctx, onCiteCard }) => {
 /* --- CARD 6: STRATEGIC PLAYBOOK & COMMERCIAL ACTIONS --- */
 const StrategicPlaybookCard = ({ card, ctx, onCiteCard }) => {
   const [checkedMap, setCheckedMap] = useState({});
-  const stepCandidates = Array.isArray(card?.visual_spec?.steps) && card.visual_spec.steps.length > 0
-    ? card.visual_spec.steps
-    : Array.isArray(card?.data_breakdown?.steps) && card.data_breakdown.steps.length > 0
-    ? card.data_breakdown.steps
+  const [copiedBrief, setCopiedBrief] = useState(false);
+
+  const db = card?.data_breakdown || {};
+  const vs = card?.visual_spec || {};
+  const isOpenNow =
+    typeof db.is_open_now === 'boolean'
+      ? db.is_open_now
+      : typeof vs.is_open_now === 'boolean'
+      ? vs.is_open_now
+      : !String(ctx.operatingPhase || '').toUpperCase().includes('CLOSED');
+  const activeSignals = Array.isArray(vs.active_signals)
+    ? vs.active_signals
+    : Array.isArray(db.active_signals)
+    ? db.active_signals
+    : [];
+  const localHourLabel =
+    typeof db.local_hour === 'number' ? `${String(db.local_hour).padStart(2, '0')}:00` : null;
+  const phaseLabel = String(db.realtime_phase || vs.realtime_phase || ctx.operatingPhase || '').replace(/_/g, ' ');
+  const waText = ctx.commercialActions?.morning_floor_brief_whatsapp?.whatsapp_ready_text || '';
+
+  const urgencyColor = (u) => {
+    switch (String(u || '').toUpperCase()) {
+      case 'CRITICAL': return '#f87171';
+      case 'NOW': return '#10b981';
+      case 'HIGH': return '#f59e0b';
+      case 'PRE-OPEN': return '#38bdf8';
+      default: return '#a1a1aa';
+    }
+  };
+
+  const stepCandidates = Array.isArray(vs.steps) && vs.steps.length > 0
+    ? vs.steps
+    : Array.isArray(db.steps) && db.steps.length > 0
+    ? db.steps
     : Array.isArray(card?.actions) && card.actions.length > 0
     ? card.actions
     : Array.isArray(ctx.commercialActions) && ctx.commercialActions.length > 0
@@ -1198,11 +1228,12 @@ const StrategicPlaybookCard = ({ card, ctx, onCiteCard }) => {
         .filter(([, v]) => v && (typeof v === 'string' || typeof v === 'object'))
         .map(([k, v]) =>
           typeof v === 'string'
-            ? { id: k, title: v, priority: 'HIGH', category: k.replace(/_/g, ' ').toUpperCase() }
+            ? { id: k, title: v, urgency: 'HIGH', category: k.replace(/_/g, ' ').toUpperCase() }
             : {
                 id: v.id || k,
                 title: v.title || v.action || v.directive || v.headline || v.recommendation || v.summary || v.message || '',
-                priority: String(v.priority || v.urgency || 'HIGH').toUpperCase(),
+                urgency: String(v.urgency || v.priority || 'HIGH').toUpperCase(),
+                trigger: v.trigger || '',
                 impact: v.impact || v.expected_impact || v.metric_target || v.category || k.replace(/_/g, ' ').toUpperCase(),
               }
         )
@@ -1211,49 +1242,115 @@ const StrategicPlaybookCard = ({ card, ctx, onCiteCard }) => {
 
   const actions = stepCandidates.slice(0, 4).map((a, idx) => {
     if (typeof a === 'string') {
-      return { id: `act-${idx}`, title: a, priority: 'HIGH', impact: 'LIVE' };
+      return { id: `act-${idx}`, title: a, urgency: 'HIGH', trigger: '', impact: 'LIVE' };
     }
+    const rawUrg = a.urgency ? String(a.urgency).toUpperCase() : '';
+    const fallbackPri = typeof a.priority === 'string' ? a.priority.toUpperCase() : '';
     return {
       id: a.id || `act-${idx}`,
       title: a.title || a.action || a.directive || a.headline || a.recommendation || a.step || a.summary || '',
-      priority: String(a.priority || a.urgency || 'HIGH').toUpperCase(),
-      impact: a.impact || a.expected_impact || a.metric_target || a.category || '',
+      urgency: rawUrg || fallbackPri || 'HIGH',
+      trigger: a.trigger ? String(a.trigger) : '',
+      impact: String(a.impact || a.expected_impact || a.metric_target || a.category || '').replace(/_/g, ' '),
     };
   }).filter((item) => Boolean(item.title));
 
   const doneCount = Object.values(checkedMap).filter(Boolean).length;
+  const congVal = typeof db.congestion_ratio === 'number' ? `${db.congestion_ratio.toFixed(2)}x` : null;
+  const incVal = typeof db.tomtom_incidents_count === 'number' ? db.tomtom_incidents_count : 0;
+  const fxVal = typeof db.fx_spread_pct === 'number' ? `${db.fx_spread_pct > 0 ? '+' : ''}${db.fx_spread_pct.toFixed(1)}%` : '0.0%';
+
+  const handleCopyBrief = (e) => {
+    e.stopPropagation();
+    if (!waText) return;
+    try {
+      navigator.clipboard?.writeText(waText);
+      setCopiedBrief(true);
+      setTimeout(() => setCopiedBrief(false), 1800);
+    } catch (_) {}
+  };
 
   return (
     <InteractiveNode
       cardId={card?.card_id || 'strategic_playbook'}
-      title={card?.title || 'Strategic Playbook'}
+      title={card?.title || (isOpenNow ? 'Live Trading Playbook' : 'Pre-Open Prep Playbook')}
       icon={<IconPlaybook size={13} />}
-      live={false}
+      live={isOpenNow}
       headerRight={
-        actions.length > 0 ? (
-          <span style={{ fontFamily: mono, fontSize: '9px', color: '#10b981', fontWeight: '700' }}>
-            {doneCount}/{actions.length}
-          </span>
-        ) : null
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+          {waText && (
+            <button
+              type="button"
+              onClick={handleCopyBrief}
+              style={{
+                fontFamily: mono,
+                fontSize: '8.5px',
+                padding: '2px 6px',
+                borderRadius: '4px',
+                background: copiedBrief ? 'rgba(16, 185, 129, 0.2)' : 'rgba(255,255,255,0.05)',
+                border: copiedBrief ? '1px solid rgba(16, 185, 129, 0.45)' : '1px solid rgba(255,255,255,0.12)',
+                color: copiedBrief ? '#10b981' : '#d4d4d8',
+                cursor: 'pointer',
+              }}
+            >
+              {copiedBrief ? 'COPIED' : 'COPY BRIEF'}
+            </button>
+          )}
+          {actions.length > 0 && (
+            <span style={{ fontFamily: mono, fontSize: '9px', color: '#10b981', fontWeight: '700' }}>
+              {doneCount}/{actions.length}
+            </span>
+          )}
+        </div>
       }
       onCiteCard={onCiteCard}
       deepMetrics={[
-        { label: 'Directives', val: String(actions.length) },
-        { label: 'Completed', val: `${doneCount}/${actions.length}` },
-        { label: 'Phase', val: ctx.operatingPhase.slice(0, 12) },
-        { label: 'Confidence', val: `${Math.round(ctx.priceCoveragePct)}% LIVE` },
+        { label: 'Clock', val: localHourLabel || phaseLabel.slice(0, 12) },
+        { label: 'State', val: isOpenNow ? 'LIVE OPEN' : (typeof db.hours_until_open === 'number' ? `CLOSED · ${db.hours_until_open === 0 ? '<1h' : `~${db.hours_until_open}h`}` : 'CLOSED') },
+        { label: 'Traffic', val: congVal ? `${congVal} · ${incVal} inc` : 'UNVERIFIED' },
+        { label: 'FX / Cov', val: `${fxVal} · ${Math.round(db.live_price_coverage_pct ?? ctx.priceCoveragePct)}%` },
       ]}
       aiInsight={
         card?.ai_synthesis ||
         card?.summary ||
         ctx.scanData?.deep_analysis_ui?.macro_thesis?.slice(0, 220) ||
-        'Prioritized operator directives synthesized directly from live velocity, pricing coverage, and clock-phase telemetry.'
+        'Prioritized operator directives synthesized directly from live clock phase, traffic incidents, weather, pulse, and clearing prices.'
       }
     >
+      {(card?.subtitle || activeSignals.length > 0) && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '5px', marginBottom: '8px' }}>
+          {card?.subtitle && (
+            <div style={{ fontFamily: mono, fontSize: '9.5px', color: isOpenNow ? '#a7f3d0' : '#bae6fd', letterSpacing: '0.02em' }}>
+              {card.subtitle}
+            </div>
+          )}
+          {activeSignals.length > 0 && (
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px' }}>
+              {activeSignals.slice(0, 4).map((sig, i) => (
+                <span
+                  key={`${sig}-${i}`}
+                  style={{
+                    fontFamily: mono,
+                    fontSize: '8px',
+                    padding: '2px 5px',
+                    borderRadius: '3px',
+                    background: 'rgba(255,255,255,0.04)',
+                    border: '1px solid rgba(255,255,255,0.09)',
+                    color: '#a1a1aa',
+                  }}
+                >
+                  {String(sig)}
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
       <div style={{ display: 'flex', flexDirection: 'column', gap: '7px' }}>
         {actions.length > 0 ? (
           actions.map((act) => {
             const isDone = Boolean(checkedMap[act.id]);
+            const uColor = urgencyColor(act.urgency);
             return (
               <div
                 key={act.id}
@@ -1302,13 +1399,27 @@ const StrategicPlaybookCard = ({ card, ctx, onCiteCard }) => {
                   >
                     {act.title}
                   </div>
-                  <div style={{ display: 'flex', gap: '8px', alignItems: 'center', marginTop: '4px', flexWrap: 'wrap' }}>
-                    <span style={{ fontFamily: mono, fontSize: '8.5px', color: '#10b981', letterSpacing: '0.05em' }}>
-                      [{act.priority}]
+                  <div style={{ display: 'flex', gap: '6px', alignItems: 'center', marginTop: '4px', flexWrap: 'wrap' }}>
+                    <span style={{ fontFamily: mono, fontSize: '8.5px', color: uColor, fontWeight: '700', letterSpacing: '0.05em' }}>
+                      [{act.urgency}]
                     </span>
+                    {act.trigger && (
+                      <span
+                        style={{
+                          fontFamily: mono,
+                          fontSize: '8.5px',
+                          color: '#d4d4d8',
+                          padding: '1px 5px',
+                          borderRadius: '3px',
+                          background: 'rgba(255,255,255,0.06)',
+                        }}
+                      >
+                        {act.trigger}
+                      </span>
+                    )}
                     {act.impact && (
-                      <span style={{ fontFamily: mono, fontSize: '9px', color: '#71717a' }}>
-                        {String(act.impact).slice(0, 42)}
+                      <span style={{ fontFamily: mono, fontSize: '8.5px', color: '#71717a' }}>
+                        {String(act.impact).slice(0, 32)}
                       </span>
                     )}
                   </div>

@@ -406,9 +406,13 @@ class DynamicCardOrchestrator:
         so business owners, distributors, founders, and local marketers can act outside Sigma immediately.
         """
         raw_crowd = (crowd_payload or {}).get("raw_physical_telemetry", {})
+        temp_mob = (temporal_payload or {}).get("mobile_device_telemetry", {})
         planet = (temporal_payload or {}).get("planetary_physics", {})
         treasury = metrics_payload.get("treasury_float_metrics", {})
         basket = pricing_payload.get("basket_price_distribution", {})
+        is_open = bool(metrics_payload.get("is_physically_open_now", True))
+        phase = str(metrics_payload.get("realtime_market_phase", "ACTIVE_TRADING"))
+        social_mult = float(temp_mob.get("live_event_pulse_multiplier", 1.0) or 1.0)
 
         open_hr = int(empirical_scope.get("open_hour", 8))
         close_hr = int(empirical_scope.get("close_hour", 19))
@@ -479,12 +483,31 @@ class DynamicCardOrchestrator:
         # 2. Morning Floor Brief + Price-Guard Strip (WhatsApp / Slack 1-tap share)
         repricing_buffer_pct = round(max(0.0, fx_spread), 2)
         price_guard_floor = round(clearing_ticket * (1.0 + repricing_buffer_pct / 100.0), 2) if clearing_ticket > 0 else 0.0
+        _disp_open_hr = (open_hr - 1) % 24
+        _fx_tag = f"FX {eff_fx:,.2f} [{fx_spread:+.1f}%]" if fx_spread > 0 else f"FX {eff_fx:,.2f} (0% spread)"
+        _pulse_tag = f" | Pulse {social_mult:.2f}x" if (social_mult >= 1.10 or social_mult <= 0.85) else ""
+        if not is_open:
+            _hrs_to_open = (open_hr - local_hr) % 24
+            _open_eta = "<1h" if _hrs_to_open == 0 else f"~{_hrs_to_open}h"
+            _wa_action = (
+                f"Market closed — stage stock for {_disp_open_hr:02d}:00–{peak_start:02d}:00 "
+                f"ahead of {open_hr:02d}:00 open ({_open_eta})"
+                + (f"; confirm detour around {inc_count} active incidents." if (inc_count >= 3 or queue_m >= 500) else ".")
+            )
+        elif rain_mm >= 3.0:
+            _wa_action = f"Pause outdoor push (rain {rain_mm:.1f}mm) and protect perishable stock through {close_hr:02d}:00."
+        elif inc_count >= 5 or queue_m >= 1500 or cong_ratio >= 1.35:
+            _wa_action = f"Reroute supplier drops around {inc_count} incidents ({queue_m:,}m queue, {cong_ratio:.2f}x traffic)."
+        elif repricing_buffer_pct >= 1.5:
+            _wa_action = f"Hold margin floor +{repricing_buffer_pct}% for FX replacement cost."
+        else:
+            _wa_action = f"Anchor near clearing band and focus floor staff for {peak_start:02d}:00–{peak_end:02d}:00 peak."
         whatsapp_lines = [
-            f"SIGMA FLOOR BRIEF | {target_location} ({commodity})",
-            f"• Clock: {local_hr:02d}:00 local ({metrics_payload.get('realtime_market_phase')}) | Peak: {peak_start:02d}:00–{peak_end:02d}:00",
-            f"• Price Guard: Clear {_fmt_money(clearing_ticket, local_currency)} (Floor {_fmt_money(price_guard_floor, local_currency)} | FX {eff_fx:,.2f} [{fx_spread:+.1f}%])",
-            f"• Street & Weather: {cong_ratio:.2f}x traffic ({inc_count} incidents, {queue_m}m queue) | Rain {rain_mm:.1f}mm" + (f" ({temp_c:.0f}°C)" if temp_c is not None else ""),
-            f"• Action: {'Hold retail margin floor +' + str(repricing_buffer_pct) + '% for FX replacement cost' if repricing_buffer_pct >= 1.5 else 'Match clearing band and front-load stock before peak'} ({peak_start:02d}:00).",
+            f"SIGMA {'LIVE' if is_open else 'PREP'} BRIEF | {target_location} ({commodity})",
+            f"• Clock: {local_hr:02d}:00 local ({phase}) | Hours: {open_hr:02d}:00–{close_hr:02d}:00 | Peak: {peak_start:02d}:00–{peak_end:02d}:00",
+            f"• Price Guard: Clear {_fmt_money(clearing_ticket, local_currency)} (Floor {_fmt_money(price_guard_floor, local_currency)} | {_fx_tag})",
+            f"• Street & Weather: {cong_ratio:.2f}x traffic ({inc_count} incidents, {queue_m:,}m queue) | Rain {rain_mm:.1f}mm" + (f" ({temp_c:.0f}°C)" if temp_c is not None else "") + _pulse_tag,
+            f"• Action: {_wa_action}",
         ]
         morning_floor_brief = {
             "artifact_type": "WHATSAPP_MORNING_FLOOR_BRIEF",
@@ -522,7 +545,14 @@ class DynamicCardOrchestrator:
             "live_congestion_ratio": cong_ratio,
             "active_incidents": inc_count,
             "active_queue_meters": queue_m,
-            "recommended_dispatch_window": f"{max(5, open_hr - 1):02d}:00-{peak_start:02d}:00 (pre-peak clearance)",
+            "recommended_dispatch_window": (
+                f"{_disp_open_hr:02d}:00-{peak_start:02d}:00 "
+                + (
+                    f"(bypass {inc_count} incidents / {queue_m:,}m queue)"
+                    if (inc_count >= 3 or queue_m >= 500 or cong_ratio >= 1.35)
+                    else ("(next-open pre-peak clearance)" if not is_open else "(pre-peak clearance)")
+                )
+            ),
             "top_sub_block_stops": route_stops,
             "supplier_leverage_benchmark": {
                 "clearing_unit_local": clearing_ticket,
@@ -533,13 +563,23 @@ class DynamicCardOrchestrator:
         }
 
         # 4. Geo-Ad Window & Radius Brief (Local Brands / Performance Marketers)
-        ad_start_hr = max(0, peak_start - 1)
-        ad_end_hr = min(23, peak_end)
+        ad_start_hr = (peak_start - 1) % 24
+        ad_end_hr = peak_end % 24
+        ad_status = (
+            "PAUSED_HEAVY_RAIN"
+            if rain_mm >= 3.0
+            else (
+                "STANDBY_CLOSED"
+                if not is_open
+                else ("LIVE_PUSH_NOW" if phase in ("PEAK_TRADING_WINDOW", "OPEN_ACTIVE_TRADING") else "WINDING_DOWN")
+            )
+        )
         geo_ad_brief = {
             "artifact_type": "GEO_AD_WINDOW_AND_RADIUS_BRIEF",
             "pin_coordinates": {"lat": top_lat, "lon": top_lon},
             "recommended_radius_meters": max(500, min(2000, radius_10m)),
             "recommended_ad_window_local": f"{ad_start_hr:02d}:00-{ad_end_hr:02d}:00",
+            "ad_status": ad_status,
             "pause_if_rain_mm_gte": 3.0,
             "active_rain_pause_triggered": rain_mm >= 3.0,
             "audience_conversion_anchor": f"{conv_pct:.1f}% physical conversion | {_fmt_money(clearing_ticket, local_currency)} clearing ticket",
@@ -1168,53 +1208,280 @@ class DynamicCardOrchestrator:
                 "ai_synthesis": " ".join(reality_delta["what_static_reports_miss"][:2]),
             }
 
-        # 12. STRATEGIC PLAYBOOK (ALWAYS CARD 6)
+        # 12. STRATEGIC PLAYBOOK (ALWAYS CARD 6 — REAL-TIME, SIGNAL-DRIVEN)
         price_guard = commercial_actions["morning_floor_brief_whatsapp"]["price_guard_strip"]
         dispatch = commercial_actions["dispatch_route_and_supplier_pack"]
         geo_ad = commercial_actions["geo_ad_window_brief"]
-        steps = [
-            {
-                "priority": 1,
-                "category": "PRICING_AND_MARGIN",
+
+        _live_price_cov = float(pricing_payload.get("live_data_coverage_pct", 0.0) or 0.0)
+        _verified_pts = int(pricing_payload.get("verified_data_points", 0) or 0)
+        _fx_makers = int(forex_payload.get("active_market_makers_count", 0) or 0)
+        _traffic_src = str(raw_crowd.get("traffic_source") or "UNVERIFIED")
+        _has_live_traffic = _traffic_src.upper() not in ("", "UNVERIFIED", "NONE", "UNKNOWN")
+        _dio_days = treasury.get("days_inventory_outstanding_dio")
+        _p25 = price_guard.get("p25_local")
+        _p75 = price_guard.get("p75_local")
+        _disp_start = (open_hr - 1) % 24
+        _hrs_until_open = (open_hr - local_hr) % 24
+        _hrs_until_close = (close_hr - local_hr) % 24
+        _open_eta = "<1h" if _hrs_until_open == 0 else f"~{_hrs_until_open}h"
+        _close_eta = "<1h" if _hrs_until_close == 0 else f"~{_hrs_until_close}h"
+        _live_vs_bench_pct = round((live_vel / trading_vel) * 100.0, 1) if (is_open and trading_vel > 0) else 0.0
+
+        _URG_RANK = {"CRITICAL": 0, "NOW": 1, "HIGH": 2, "PRE-OPEN": 3, "WATCH": 4}
+        candidates: List[Dict[str, Any]] = []
+        active_signals: List[str] = []
+
+        # Signal A: Active traffic incidents / road disruption / congestion
+        if inc_cnt >= 3 or queue_m >= 500 or cong_ratio >= 1.25:
+            _is_severe_trf = inc_cnt >= 5 or queue_m >= 1500 or cong_ratio >= 1.40
+            _trf_trig = f"{inc_cnt} inc · {queue_m:,}m q" if queue_m > 0 else f"{cong_ratio:.2f}x traffic"
+            active_signals.append(f"TRAFFIC:{_trf_trig}")
+            candidates.append({
+                "urgency": "CRITICAL" if _is_severe_trf else "HIGH",
+                "category": "TRAFFIC_REROUTE",
+                "trigger": _trf_trig,
                 "action": (
-                    f"Anchor selling price near {_fmt_money(price_guard['recommended_margin_floor_local'], local_currency)} "
-                    + (
-                        f"(clearing {_fmt_money(clearing_ticket, local_currency)}, FX buffer +{price_guard['fx_repricing_buffer_pct']}%)."
-                        if price_guard["fx_repricing_buffer_pct"] > 0
-                        else f"(aligned with clearing band {_fmt_money(clearing_ticket, local_currency)}; zero FX spread)."
+                    (
+                        f"Pre-route next-morning supplier drops around {inc_cnt} active incidents "
+                        f"({queue_m:,}m queue, {cong_ratio:.2f}x traffic) ahead of the {_disp_start:02d}:00 dispatch window."
+                    )
+                    if not is_open
+                    else (
+                        f"Reroute active supplier drops around {inc_cnt} live incidents "
+                        f"({queue_m:,}m queue, {cong_ratio:.2f}x perimeter congestion) using the Block #1 navigation pin."
                     )
                 ),
-            },
-            {
-                "priority": 2,
-                "category": "TIMING_AND_DISPATCH",
+            })
+
+        # Signal B: Live weather hazards (rain / wind / thermal stress)
+        if rain_mm >= 3.0 or wind_kmh >= 30.0:
+            _wx_trig = f"Rain {rain_mm:.1f}mm" if rain_mm >= 3.0 else f"Wind {wind_kmh:.0f} km/h"
+            active_signals.append(f"WEATHER:{_wx_trig}")
+            candidates.append({
+                "urgency": "CRITICAL" if (is_open and rain_mm >= 5.0) else ("NOW" if is_open else "HIGH"),
+                "category": "WEATHER_PAUSE",
+                "trigger": _wx_trig,
                 "action": (
-                    f"Complete stock replenishment during {dispatch['recommended_dispatch_window']} to beat "
-                    f"{cong_ratio:.2f}x street congestion and capture the {peak_start:02d}:00–{peak_end:02d}:00 peak."
+                    f"Pause outdoor geo-ads and cover open stalls — live {_wx_trig.lower()} is active; "
+                    f"shift promo spend to indoor pickup/delivery until conditions clear."
                 ),
-            },
-            {
-                "priority": 3,
+            })
+        elif rain_mm >= 1.0:
+            active_signals.append(f"WEATHER:Light rain {rain_mm:.1f}mm")
+            candidates.append({
+                "urgency": "WATCH",
+                "category": "WEATHER_WATCH",
+                "trigger": f"Rain {rain_mm:.1f}mm",
+                "action": (
+                    f"Monitor light rain ({rain_mm:.1f}mm); hold outdoor banners on standby and keep rain-cover stock accessible."
+                ),
+            })
+        elif temp_c is not None and (temp_c >= 36.0 or temp_c <= 2.0):
+            _th_trig = f"{temp_c:.0f}°C thermal"
+            active_signals.append(f"WEATHER:{_th_trig}")
+            candidates.append({
+                "urgency": "WATCH",
+                "category": "THERMAL_ADJUST",
+                "trigger": _th_trig,
+                "action": (
+                    f"Account for extreme ambient temperature ({temp_c:.0f}°C) in cold-chain staging and midday footfall timing."
+                ),
+            })
+
+        # Signal C: 14-day event / social pulse surge or slump
+        if social_mult >= 1.15:
+            _pct_up = round((social_mult - 1.0) * 100.0)
+            active_signals.append(f"PULSE:+{_pct_up}% ({social_mult:.2f}x)")
+            candidates.append({
+                "urgency": "NOW" if is_open else "HIGH",
+                "category": "DEMAND_SURGE",
+                "trigger": f"Pulse {social_mult:.2f}x (+{_pct_up}%)",
+                "action": (
+                    f"Stage extra fast-moving stock and floor staff — 14d local news/social pulse is running "
+                    f"{social_mult:.2f}x (+{_pct_up}% above baseline)."
+                ),
+            })
+        elif social_mult <= 0.85:
+            _pct_dn = round((1.0 - social_mult) * 100.0)
+            active_signals.append(f"PULSE:-{_pct_dn}% ({social_mult:.2f}x)")
+            candidates.append({
+                "urgency": "WATCH",
+                "category": "SOFT_DEMAND",
+                "trigger": f"Pulse {social_mult:.2f}x (-{_pct_dn}%)",
+                "action": (
+                    f"Trim perishable over-orders — 14d local news/social pulse is soft at {social_mult:.2f}x (-{_pct_dn}% vs baseline)."
+                ),
+            })
+
+        # Signal D: Live phase-specific execution directive (always 1 core operational step)
+        if not is_open:
+            _open_label = f"Opens {open_hr:02d}:00 ({_open_eta})"
+            active_signals.append(f"CLOSED:{_open_eta}")
+            candidates.append({
+                "urgency": "PRE-OPEN" if _hrs_until_open <= 4 else "HIGH",
+                "category": "OPENING_PREP",
+                "trigger": _open_label,
+                "action": (
+                    f"Queue replenishment for {dispatch['recommended_dispatch_window']} "
+                    f"and keep geo-ads scheduled for {geo_ad['recommended_ad_window_local']} within {geo_ad['recommended_radius_meters']}m."
+                ),
+            })
+        elif phase == "CLOSING_HOUR":
+            active_signals.append(f"CLOSING:{_close_eta}")
+            candidates.append({
+                "urgency": "NOW",
+                "category": "CLOSING_SWEEP",
+                "trigger": f"Closes {close_hr:02d}:00 ({_close_eta})",
+                "action": (
+                    f"Run closing-hour sweep before {close_hr:02d}:00 local: reconcile POS/cash drawers, push end-of-day perishables, "
+                    f"and lock tomorrow's {_disp_start:02d}:00 restock quantities."
+                ),
+            })
+        elif phase == "PEAK_TRADING_WINDOW":
+            active_signals.append(f"PEAK:{_live_vs_bench_pct:.0f}% run-rate")
+            candidates.append({
+                "urgency": "NOW",
                 "category": "DEMAND_CAPTURE",
+                "trigger": f"LIVE PEAK · {live_buyers} buyers",
                 "action": (
-                    f"Focus sales reps and local geo-promos within {geo_ad['recommended_radius_meters']}m of Block #1 "
-                    f"between {geo_ad['recommended_ad_window_local']} local"
-                    + (" (hold outdoor push while raining)." if rain_mm >= 2.0 else ".")
+                    f"Capture active peak now ({_fmt_money(live_vel, local_currency)}/hr vs {_fmt_money(trading_vel, local_currency)}/hr benchmark, "
+                    f"{conv_pct:.1f}% conv) — push reps & geo-promos within {geo_ad['recommended_radius_meters']}m of Block #1."
+                    if rain_mm < 3.0
+                    else f"Keep checkout velocity high for {live_buyers} active buyers ({_fmt_money(live_vel, local_currency)}/hr live) with indoor fulfillment."
                 ),
-            },
+            })
+        else:
+            candidates.append({
+                "urgency": "HIGH",
+                "category": "DEMAND_CAPTURE",
+                "trigger": f"Peak {peak_start:02d}:00–{peak_end:02d}:00",
+                "action": (
+                    f"Market is open ({_fmt_money(live_vel, local_currency)}/hr live). Front-load replenishment before {peak_start:02d}:00 "
+                    f"and activate geo-promos within {geo_ad['recommended_radius_meters']}m during {geo_ad['recommended_ad_window_local']}."
+                ),
+            })
+
+        # Signal E: Pricing & FX spread honesty
+        _fx_buf = float(price_guard["fx_repricing_buffer_pct"] or 0.0)
+        _band_txt = (
+            f" (observed band {_fmt_money(_p25, local_currency)}–{_fmt_money(_p75, local_currency)})"
+            if isinstance(_p25, (int, float)) and isinstance(_p75, (int, float)) and _p25 > 0 and _p75 > 0
+            else ""
+        )
+        if _fx_buf >= 1.5:
+            active_signals.append(f"FX:+{_fx_buf:.1f}%")
+            candidates.append({
+                "urgency": "CRITICAL" if _fx_buf >= 5.0 else "HIGH",
+                "category": "FX_PRICING",
+                "trigger": f"FX spread +{_fx_buf:.1f}%",
+                "action": (
+                    f"Defend {_fmt_money(price_guard['recommended_margin_floor_local'], local_currency)} unit floor "
+                    f"(clearing {_fmt_money(clearing_ticket, local_currency)} + {_fx_buf:.1f}% FX replacement buffer{_band_txt})."
+                ),
+            })
+        else:
+            candidates.append({
+                "urgency": "PRE-OPEN" if not is_open else ("HIGH" if _fx_buf >= 0.5 else "WATCH"),
+                "category": "PRICING_FLOOR",
+                "trigger": "FX 0% spread" if _fx_buf == 0 else f"FX +{_fx_buf:.1f}%",
+                "action": (
+                    f"Anchor unit pricing near {_fmt_money(clearing_ticket, local_currency)}{_band_txt} — "
+                    + (
+                        "zero FX spread detected; compete on fulfillment speed, not FX markup."
+                        if _fx_buf == 0
+                        else f"minimal {_fx_buf:.1f}% FX buffer; hold clearing band."
+                    )
+                ),
+            })
+
+        # Signal F: Fast/Slow Inventory Turnover (DIO)
+        if _dio_days is not None and float(_dio_days) <= 2.0:
+            candidates.append({
+                "urgency": "HIGH",
+                "category": "INVENTORY_PACE",
+                "trigger": f"DIO {float(_dio_days):.1f}d turn",
+                "action": (
+                    f"Rapid stock turn ({float(_dio_days):.1f}d DIO) — keep safety buffer stocked before "
+                    f"{peak_start:02d}:00–{peak_end:02d}:00 to prevent stockouts."
+                ),
+            })
+        elif _dio_days is not None and float(_dio_days) >= 30.0:
+            candidates.append({
+                "urgency": "WATCH",
+                "category": "INVENTORY_PACE",
+                "trigger": f"DIO {float(_dio_days):.0f}d slow",
+                "action": (
+                    f"Slow inventory turn ({float(_dio_days):.0f}d DIO) — favor small-batch replenishment over bulk tie-up."
+                ),
+            })
+
+        # Signal G: Low live price coverage warning
+        if _live_price_cov < 40.0:
+            active_signals.append(f"LOW_COV:{_live_price_cov:.0f}%")
+            candidates.append({
+                "urgency": "HIGH",
+                "category": "DATA_CAUTION",
+                "trigger": f"Price cov {_live_price_cov:.0f}%",
+                "action": (
+                    f"Verify physical quotes on-site before committing large POs — only {_live_price_cov:.0f}% "
+                    f"live price coverage ({_verified_pts} verified listings)."
+                ),
+            })
+
+        candidates.sort(key=lambda s: _URG_RANK.get(s["urgency"], 9))
+        steps = [
+            {"priority": i + 1, **item}
+            for i, item in enumerate(candidates[:4])
         ]
+
+        if not is_open:
+            _pb_title = "Pre-Open Prep Playbook" if _hrs_until_open <= 4 else "Next-Session Playbook"
+            _pb_subtitle = f"Closed @ {local_hr:02d}:00 local · Opens {open_hr:02d}:00 ({_open_eta}) · {target_location}"
+            _pb_badge = "CLOSED_PREP_MODE"
+        elif phase == "CLOSING_HOUR":
+            _pb_title = "Closing-Hour Execution"
+            _pb_subtitle = f"LIVE @ {local_hr:02d}:00 local · Closes {close_hr:02d}:00 ({_close_eta}) · {_fmt_money(live_vel, local_currency)}/hr"
+            _pb_badge = "LIVE_SENSOR" if (_has_live_traffic and _live_price_cov >= 50.0) else "MIXED_TELEMETRY"
+        elif phase == "PEAK_TRADING_WINDOW":
+            _pb_title = "Live Peak Playbook"
+            _pb_subtitle = f"PEAK @ {local_hr:02d}:00 local · {_fmt_money(live_vel, local_currency)}/hr · Closes {close_hr:02d}:00 ({_close_eta})"
+            _pb_badge = "LIVE_SENSOR" if (_has_live_traffic and _live_price_cov >= 50.0) else "MIXED_TELEMETRY"
+        else:
+            _pb_title = "Live Trading Playbook"
+            _pb_subtitle = f"OPEN @ {local_hr:02d}:00 local · {_fmt_money(live_vel, local_currency)}/hr · Peak {peak_start:02d}:00–{peak_end:02d}:00"
+            _pb_badge = "LIVE_SENSOR" if (_has_live_traffic and _live_price_cov >= 50.0) else "MIXED_TELEMETRY"
+
+        _lead_action = steps[0]["action"] if steps else ""
+        if not is_open:
+            _det_syn = (
+                f"{target_location} is currently closed at {local_hr:02d}:00 local (opens {open_hr:02d}:00, {_open_eta}). "
+                f"{_lead_action}"
+            )
+        else:
+            _det_syn = (
+                f"Live at {local_hr:02d}:00 local ({phase}): {_fmt_money(live_vel, local_currency)}/hr "
+                f"against {_fmt_money(trading_vel, local_currency)}/hr benchmark. {_lead_action}"
+            )
+
         return {
             "slot": slot,
             "card_id": "strategic_playbook",
-            "title": "What To Do Right Now",
-            "subtitle": f"Actionable execution playbook for {target_location}",
-            "provenance_badge": "LIVE_SENSOR",
+            "title": _pb_title,
+            "subtitle": _pb_subtitle,
+            "provenance_badge": _pb_badge,
             "sensor_receipt": [
-                "Synthesized from live FX, clearing P25/P50/P75, TomTom traffic, weather & operating hours",
-                "Linked to 4 portable Commercial Action exports",
+                f"Clock: {local_hr:02d}:00 local ({phase} | Hours {open_hr:02d}:00–{close_hr:02d}:00)",
+                f"Traffic ({_traffic_src}): {cong_ratio:.2f}x congestion | {inc_cnt} incidents | {queue_m:,}m queue",
+                f"Pricing: {_verified_pts} live listings ({_live_price_cov:.0f}% coverage) | FX spread {fx_spread:+.1f}% ({_fx_makers} live OTC makers)",
+                f"Weather: {rain_mm:.1f}mm rain" + (f", {temp_c:.0f}°C" if temp_c is not None else "") + f" | 14d Pulse: {social_mult:.2f}x",
             ],
             "visual_spec": {
                 "chart_type": "action_checklist",
+                "is_open_now": is_open,
+                "realtime_phase": phase,
+                "local_hour": local_hr,
+                "active_signals": active_signals,
                 "steps": steps,
                 "available_exports": [
                     "site_lease_viability_pack",
@@ -1224,18 +1491,37 @@ class DynamicCardOrchestrator:
                 ],
             },
             "data_breakdown": {
+                "is_open_now": is_open,
+                "realtime_phase": phase,
+                "local_hour": local_hr,
+                "operating_window": f"{open_hr:02d}:00–{close_hr:02d}:00",
+                "hours_until_open": _hrs_until_open if not is_open else 0,
+                "hours_until_close": _hrs_until_close if is_open else 0,
+                "live_hourly_velocity_local": live_vel,
+                "trading_benchmark_hourly_local": trading_vel,
+                "live_vs_benchmark_pct": _live_vs_bench_pct,
+                "congestion_ratio": cong_ratio,
+                "tomtom_incidents_count": inc_cnt,
+                "queue_meters": queue_m,
+                "traffic_source": _traffic_src,
+                "precipitation_mm": rain_mm,
+                "ambient_temperature_c": temp_c,
+                "wind_speed_kmh": wind_kmh,
+                "event_pulse_multiplier": social_mult,
+                "fx_spread_pct": fx_spread,
+                "fx_live_makers_count": _fx_makers,
+                "clearing_ticket_local": clearing_ticket,
                 "recommended_margin_floor_local": price_guard["recommended_margin_floor_local"],
+                "live_price_coverage_pct": _live_price_cov,
+                "dio_days": _dio_days,
                 "recommended_dispatch_window": dispatch["recommended_dispatch_window"],
                 "recommended_ad_window": geo_ad["recommended_ad_window_local"],
                 "recommended_radius_m": geo_ad["recommended_radius_meters"],
+                "active_signals": active_signals,
                 "steps": steps,
                 "timestamp_utc": now_utc,
             },
-            "ai_synthesis": (
-                f"To capture maximum return at {target_location} today, defend a {_fmt_money(price_guard['recommended_margin_floor_local'], local_currency)} "
-                f"unit floor against FX spread, finish deliveries before {peak_start:02d}:00, and concentrate staff and geo-targeted promos "
-                f"within {geo_ad['recommended_radius_meters']}m during the {geo_ad['recommended_ad_window_local']} peak window."
-            ),
+            "ai_synthesis": _det_syn,
         }
 
     async def _hydrate_batched_card_synthesis(
@@ -1266,7 +1552,7 @@ class DynamicCardOrchestrator:
             "Below are 6 verified telemetry cards. Write a distinct, sharp 2-3 sentence `ai_synthesis` "
             "for EVERY single card (all 6). STRICT RULES:\n"
             "1. Only reference numbers that appear inside that specific card's `data_breakdown`.\n"
-            "2. Never invent statistics, never repeat Card 1's summary on other cards, and if `is_open_now` is false, state clearly the market is currently closed.\n"
+            "2. Never invent statistics, never repeat Card 1's summary on other cards, and if `is_open_now` is false, state clearly the market is currently closed. For `strategic_playbook`, tie urgency strictly to `local_hour`, `realtime_phase`, and `active_signals`, and never mention FX spread protection when `fx_spread_pct` is 0.\n"
             "3. Directly tie each card's explanation back to the user's prompt.\n"
             "4. Never use the word 'article' or 'articles' — always refer to them as 'news' or 'socials'.\n\n"
             f"Cards JSON:\n{json.dumps(compact_cards, ensure_ascii=False)}\n\n"
