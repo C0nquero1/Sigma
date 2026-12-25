@@ -268,18 +268,11 @@ class DynamicTemporalEngine:
         city_label = clean_city or f"{lat:.4f},{lon:.4f}"
         full_addr = loc_meta.get("label") or loc_meta.get("display_name") or city_label
 
-        if venue_hint and self.is_clean_venue_name(venue_hint, dynamic_admins):
-            clean_v = venue_hint.strip()
-            return clean_v, f"{clean_v}, {city_label}", active_count, spatial_snapshot
-
-        for osm_n in osm_names:
-            if self.is_clean_venue_name(osm_n, dynamic_admins):
-                return osm_n.strip(), full_addr, active_count, spatial_snapshot
-
-        for p in pois:
-            name = str(p.get("title") or "").strip()
-            if self.is_clean_venue_name(name, dynamic_admins):
-                return name, f"{name}, {city_label}", active_count, spatial_snapshot
+        if venue_hint:
+            clean_v = re.sub(r"\s+", " ", venue_hint).strip()
+            bad = ("\u00b7", "\u22c5", "\u2022", "[", "]", "{", "}", "=", ";", "\\", "<", ">", "+")
+            if 3 <= len(clean_v) <= 80 and not any(ch in clean_v for ch in bad):
+                return clean_v, (clean_v if city_label.lower() in clean_v.lower() else f"{clean_v}, {city_label}"), active_count, spatial_snapshot
 
         return full_addr, full_addr, active_count, spatial_snapshot
 
@@ -347,6 +340,31 @@ class DynamicTemporalEngine:
                 logger.debug(f"GDELT fetch pivot: {e}")
         return []
 
+    async def _fetch_google_news_rss_safe(self, client: httpx.AsyncClient, query: str, days: int = 14, max_results: int = 8) -> List[Dict[str, str]]:
+        import xml.etree.ElementTree as ET
+        from email.utils import parsedate_to_datetime
+        from urllib.parse import quote_plus
+        cq = re.sub(r"\b(?:retail|commercial|shopping|trade)\s+corridor\b", "", query or "", flags=re.I)
+        cq = re.sub(r"\b\d{2,6}\s+(?=[NSEWnsew]{1,2}\b|\d+(?:st|nd|rd|th)|[A-Za-z])", "", cq).strip()
+        if not cq: return []
+        url = f"https://news.google.com/rss/search?q={quote_plus(cq)}&hl=en-US&gl=US&ceid=US:en"
+        cutoff, out = datetime.now(timezone.utc) - timedelta(days=days), []
+        try:
+            r = await client.get(url, headers={"User-Agent": "Mozilla/5.0 (compatible; StreetAI/9.6)"}, timeout=4.5)
+            if r.status_code != 200 or not r.content: return []
+            for el in ET.fromstring(r.content).findall("./channel/item"):
+                t, pub, lk = (el.findtext("title") or "").strip(), (el.findtext("pubDate") or "").strip(), (el.findtext("link") or "").strip()
+                if not t: continue
+                if pub:
+                    try:
+                        dt = parsedate_to_datetime(pub)
+                        if (dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)) < cutoff: continue
+                    except Exception: pass
+                out.append({"title": t, "url": lk, "date": pub})
+                if len(out) >= max_results: break
+        except Exception as e: logger.debug(f"GNews RSS ({cq}): {type(e).__name__}")
+        return out
+
     async def _probe_gdelt_and_bluesky_pulse(
         self, client: httpx.AsyncClient, venue_name: str, clean_city: str
     ) -> Dict[str, Any]:
@@ -365,7 +383,7 @@ class DynamicTemporalEngine:
 
         tasks: List[Any] = [
             self._fetch_gdelt_articles_safe(gdelt_query),
-            llm_router.fast_ddgs_news(f'"{clean_v}" {clean_city}'.strip(), max_results=8, timelimit="m"),
+            self._fetch_google_news_rss_safe(client, f'"{clean_v}" {clean_city}'.strip(), days=14, max_results=8),
             client.get(
                 "https://mastodon.social/api/v2/search",
                 params={"q": search_phrase, "type": "statuses", "limit": 15},
@@ -557,10 +575,10 @@ class DynamicTemporalEngine:
                         live_occupancy_browser.fetch_live_place_telemetry(
                             lat, lon, venue_name, clean_city, local_hour
                         ),
-                        timeout=12.0,
+                        timeout=18.0,
                     )
                 except asyncio.TimeoutError:
-                    logger.warning(f"⚠️ GMaps Playwright timed out (>12s) for '{venue_name}'; using sensor fallback.")
+                    logger.warning(f"⚠️ GMaps Playwright timed out (>18s) for '{venue_name}'; using sensor fallback.")
                     pw_data = {"browser_verified": False}
                 llm_router.set_cached(
                     pw_ck,
@@ -799,6 +817,8 @@ class DynamicTemporalEngine:
             "osm_opening_hours_evaluated": osm_evaluated_count,
             "schedule_observations_count": len(observed_states),
             "schedule_provenance": schedule_source,
+            "browser_is_open_now": b_open,
+            "browser_hours_text": b_hours_txt,
             "local_minute": local_minute,
             "local_time_hhmm": local_time_hhmm,
             "live_event_pulse_multiplier": social_mult,

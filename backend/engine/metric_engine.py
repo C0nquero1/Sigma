@@ -46,16 +46,14 @@ class MetricExecutionEngine:
             (clock_open_ratio >= 0.20) if clock_open_ratio is not None else None
         )
 
-        # Preserve explicit live evening extensions (e.g. night markets active past nominal close_hr)
+        # Preserve explicit live evening extensions only when >=3 OSM schedules corroborate
         if not in_window:
             evening_live_open = (
                 close_m > open_m
-                and close_m <= cur_m <= (23 * 60 + 59)
+                and osm_schedules_count >= 3
+                and close_m <= cur_m <= min(23 * 60 + 59, close_m + 180)
                 and clock_open_ratio is not None
-                and (
-                    clock_open_ratio >= 0.35
-                    or (clock_open_ratio >= 0.15 and cur_m <= min(23 * 60 + 59, close_m + 240))
-                )
+                and clock_open_ratio >= 0.35
             )
             if evening_live_open:
                 return "CLOSING_HOUR", True
@@ -187,6 +185,24 @@ class MetricExecutionEngine:
             or 1.0
         )
         osm_schedules_count = int(temp_mob.get("osm_opening_hours_evaluated", 0) or 0)
+        _b_open = temp_mob.get("browser_is_open_now")
+        _b_hours = str(temp_mob.get("browser_hours_text") or "")
+        _sched_prov = str(temp_mob.get("schedule_provenance") or "")
+        if _b_open is False and clock_open_ratio == 0.0 and (_b_hours or "GMAPS_LIVE_BADGE" in _sched_prov):
+            import re as _re
+            _om = _re.search(
+                r"\bopens\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b(?!\s*(?:mon|tue|wed|thu|fri|sat|sun))",
+                _b_hours or _sched_prov,
+                flags=_re.IGNORECASE,
+            )
+            if _om:
+                _oh, _omin, _ap = int(_om.group(1)), int(_om.group(2) or 0), _om.group(3).lower()
+                if _ap == "pm" and _oh < 12: _oh += 12
+                elif _ap == "am" and _oh == 12: _oh = 0
+                if (_oh * 60 + _omin) > (local_hour * 60 + local_min):
+                    open_hr, open_min = _oh, _omin
+                    if (close_hr * 60 + close_min) > (open_hr * 60 + open_min):
+                        active_hrs = max(1.0, ((close_hr * 60 + close_min) - (open_hr * 60 + open_min)) / 60.0)
 
         realtime_phase, is_open_now = self._classify_realtime_market_phase(
             local_hour,
@@ -353,6 +369,7 @@ class MetricExecutionEngine:
         live_price_coverage_pct = float(pricing_info.get("live_data_coverage_pct", 0.0) or 0.0)
 
         emp_spend_scope = float((empirical_scope or {}).get("typical_visitor_spend_local", 0.0) or 0.0)
+        corpus_guardrail_applied = False
         if exact_unit_price > 0:
             effective_stall_ticket = round(exact_unit_price, 2)
             effective_visitor_spend = round(exact_unit_price * buys_per_visitor, 2)
@@ -366,9 +383,11 @@ class MetricExecutionEngine:
                 live_w = max(0.20, min(0.50, live_price_coverage_pct / 100.0))
                 effective_visitor_spend = round((effective_visitor_spend ** live_w) * (emp_spend_scope ** (1.0 - live_w)), 2)
                 effective_stall_ticket = round(effective_visitor_spend / max(1.0, buys_per_visitor), 2)
+                corpus_guardrail_applied = True
         else:
             effective_visitor_spend = round(emp_spend_scope, 2)
             effective_stall_ticket = round(effective_visitor_spend / max(1.0, buys_per_visitor), 2)
+        spend_basis = "LIVE_VERIFIED_PRICE" if (exact_unit_price > 0 and live_price_coverage_pct >= 75.0) else ("PARTIAL_LIVE_CORPUS_GUARDRAILED" if (exact_unit_price > 0 and corpus_guardrail_applied) else ("PARTIAL_LIVE_ONLY_PRICE" if exact_unit_price > 0 else ("CORPUS_REFERENCE_SPEND" if emp_spend_scope > 0 else "UNVERIFIED_ZERO")))
 
         hourly_velocity_local = round(hourly_converting_buyers_trading * effective_visitor_spend, 2)
         live_instantaneous_velocity_local: float = (
@@ -507,13 +526,31 @@ class MetricExecutionEngine:
             "otc_liquidity_to_daily_cashflow_ratio": otc_float_coverage_ratio,
         }
 
+        try:
+            _cur_local_hr = int(str(local_time_hhmm).split(":")[0])
+        except Exception:
+            _cur_local_hr = open_hr
+        evening_extended_by_osm = bool(
+            is_open_now and close_hr > open_hr and _cur_local_hr >= close_hr
+        )
+        effective_close_hr = min(24, _cur_local_hr + 1) if evening_extended_by_osm else close_hr
+        dwell_verified = dwell_exact > 0.0
+        active_buyers_provenance = (
+            "LITTLES_LAW_DWELL_MODELED" if dwell_verified else "UNVERIFIED_ZERO_DWELL_INPUT"
+        )
+        _active_buyers_disp = (
+            f"{active_buyers_trading_window:,} / {active_buyers_now_clock:,}"
+            if dwell_verified
+            else "N/A / N/A (no dwell sensor)"
+        )
+
         logger.info(
-            f"💰 Empirical Cash Velocity Locked [{realtime_phase} @ {local_time_hhmm} local | Hours {open_hr:02d}:{open_min:02d}-{close_hr:02d}:{close_min:02d} | {visitor_provenance}] | "
+            f"💰 Empirical Cash Velocity Locked [{realtime_phase} @ {local_time_hhmm} local | Hours {open_hr:02d}:{open_min:02d}-{close_hr:02d}:{close_min:02d}{' (ext)' if evening_extended_by_osm else ''} | {visitor_provenance}] | "
             f"Trading Benchmark Visitors: {hourly_visitors_trading:,}/hr ({daily_visitors_trading:,}/day) | "
             f"LIVE NOW Visitors: {instantaneous_visitors_hr:,}/hr | "
-            f"Active Buyers (Trading / LIVE NOW): {active_buyers_trading_window:,} / {active_buyers_now_clock:,} "
+            f"Active Buyers (Trading / LIVE NOW): {_active_buyers_disp} "
             f"({hourly_converting_buyers_trading:,} trading buyers/hr @ {dwell_exact:.1f}m dwell, {conversion_rate_pct:.1f}% conv) | "
-            f"Clearing Spend: {effective_visitor_spend:,.2f} (Ticket: {effective_stall_ticket:,.2f} | Live Price Coverage: {live_price_coverage_pct}%) | "
+            f"Clearing Spend: {effective_visitor_spend:,.2f} (Ticket: {effective_stall_ticket:,.2f} | Live Price Coverage: {live_price_coverage_pct}% | Basis: {spend_basis}) | "
             f"Trading Hourly: {hourly_velocity_local:,.2f} | LIVE NOW Hourly: {live_instantaneous_velocity_local:,.2f} | "
             f"Daily Cashflow: {daily_cashflow_local:,.2f} | Float: {in_transit_settlement_float:,.2f} (DIO: {dio_days}d, DSO: {dso_days}d)"
         )
@@ -522,6 +559,12 @@ class MetricExecutionEngine:
             # Clock-accurate LIVE NOW telemetry (strictly 0 / 0.0 when closed!)
             "is_currently_open": is_open_now,
             "is_physically_open_now": is_open_now,
+            "open_hour_used": open_hr,
+            "close_hour_used": close_hr,
+            "effective_close_hour": effective_close_hr,
+            "evening_extended_by_osm": evening_extended_by_osm,
+            "dwell_verified": dwell_verified,
+            "active_buyers_provenance": active_buyers_provenance,
             "market_operating_state": realtime_phase,
             "realtime_market_phase": realtime_phase,
             "hourly_visitors_footfall": instantaneous_visitors_hr,
@@ -544,6 +587,8 @@ class MetricExecutionEngine:
             "hourly_velocity_p75_local": hourly_velocity_p75,
             "projected_daily_cashflow_local": daily_cashflow_local,
             "purchases_per_visitor": round(buys_per_visitor, 2),
+            "spend_basis": spend_basis,
+            "clearing_spend_formula": f"ticket({effective_stall_ticket:.2f}) x purchases_per_visitor({round(buys_per_visitor, 2):.2f})",
             "physical_conversion_rate_pct": conversion_rate_pct,
             "average_visitor_spend_local": effective_visitor_spend,
             "average_stall_ticket_local": effective_stall_ticket,

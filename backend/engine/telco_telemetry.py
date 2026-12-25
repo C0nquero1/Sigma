@@ -27,25 +27,58 @@ _WEEKDAYS_NOISE = {
 }
 _PROTOBUF_TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{20,}$")
 _URL_DOMAIN_RE = re.compile(r"^(https?://)?[a-z0-9.-]+\.[a-z]{2,}(/.*)?$", re.IGNORECASE)
+_NON_RETAIL_OR_DEFUNCT_CICO_RE = re.compile(
+    r"\b(?:"
+    # Central banks / monetary authorities (not retail CICO nodes)
+    r"federal\s+reserve|central\s+bank\s+of|bank\s+of\s+canada|bank\s+of\s+england|"
+    r"european\s+central\s+bank|banque\s+centrale|banco\s+central|cbn\b|"
+    # Non-banking / insolvency / false-positive 'bank' POIs
+    r"bankruptcy|insolvency|debt\s+relief|collection\s+agency|bail\s+bonds|"
+    r"blood\s+bank|food\s+bank|river\s+bank|power\s+bank|memory\s+bank|bank\s+street|"
+    r"law\s+office|attorney|accountant|cpa\b|real\s+estate|mortgage\s+broker|"
+    r"title\s+company|insurance\s+agency|wealth\s+management|financial\s+advisor|"
+    r"private\s+equity|hedge\s+fund|"
+    # Unambiguously defunct / absorbed retail bank names still lingering in OSM
+    r"oceanic\s+bank|intercontinental\s+bank|diamond\s+bank|skye\s+bank|"
+    r"bank\s+phb|afribank|finbank|banknorth|washington\s+mutual|wamu|"
+    r"wachovia|bb&t|suntrust|bank\s+one|fleet\s+bank|first\s+union|"
+    r"countrywide|lehman\s+brothers|"
+    r"payday|direct\s+cash|cash\s+advance|quick\s+cash|fast\s+cash|instant\s+cash|"
+    r"short[-\s]?term\s+loan|\bloans?\b|title\s+loan|pawn\s*shop|check\s+cashing|"
+    r"cheque\s+cashing|lending\b|money\s+tree|stockopedia|morningstar|investing\.com|"
+    r"repair\s+my\s+phone|phone\s+repair|mobile\s+repair|cell\s+phone\s+repair"
+    r")\b",
+    re.IGNORECASE,
+)
+
+
+def is_valid_cico_entity(raw_name: str) -> bool:
+    name = re.sub(r"\s+", " ", str(raw_name or "")).strip(" ,.-|")
+    if len(name) < 2 or len(name) > 60:
+        return False
+    low = name.lower()
+    if low in _WEEKDAYS_NOISE:
+        return False
+    if _PROTOBUF_TOKEN_RE.match(name) or "2ahuke" in low:
+        return False
+    if _URL_DOMAIN_RE.match(name):
+        return False
+    if _NON_RETAIL_OR_DEFUNCT_CICO_RE.search(name):
+        return False
+    if low.endswith("district") or low in ("seoul", "dublin", "kampala", "bogota", "warsaw"):
+        return False
+    return True
 
 
 def sanitize_cico_rail_names(raw_rails: List[str], limit: int = 10) -> List[str]:
-    """Strip Google protobuf ved tokens, weekday strings, bare domains, and pure district noise."""
+    """Strip Google protobuf tokens, central/defunct banks, non-CICO POIs, and bare domains."""
     cleaned: List[str] = []
     seen = set()
     for item in raw_rails or []:
         name = re.sub(r"\s+", " ", str(item or "")).strip(" ,.-|")
-        if len(name) < 2 or len(name) > 60:
+        if not is_valid_cico_entity(name):
             continue
         low = name.lower()
-        if low in _WEEKDAYS_NOISE:
-            continue
-        if _PROTOBUF_TOKEN_RE.match(name) or "2ahuke" in low:
-            continue
-        if _URL_DOMAIN_RE.match(name):
-            continue
-        if low.endswith("district") or low in ("seoul", "dublin", "kampala", "bogota", "warsaw"):
-            continue
         if low not in seen:
             seen.add(low)
             cleaned.append(name)
@@ -178,10 +211,18 @@ class TripartiteGlobalGateway:
         if spatial_snapshot:
             cico_count = int(spatial_snapshot.get("osm_cico_count", 0) or 0)
             local_domains.extend(spatial_snapshot.get("cico_domains", []))
+            dropped_invalid = 0
             for poi in spatial_snapshot.get("cico_pois", []):
                 t_name = str(poi.get("title") or "").strip()
-                if t_name and t_name not in discovered_rails:
+                if not t_name:
+                    continue
+                if _NON_RETAIL_OR_DEFUNCT_CICO_RE.search(t_name):
+                    dropped_invalid += 1
+                    continue
+                if t_name not in discovered_rails:
                     discovered_rails.append(t_name)
+            if dropped_invalid > 0:
+                cico_count = max(0, cico_count - dropped_invalid)
         else:
             cico_count = 0
 
@@ -212,8 +253,10 @@ class TripartiteGlobalGateway:
                     if r_arc.status_code == 200:
                         for cand in r_arc.json().get("candidates", []):
                             attrs = cand.get("attributes", {})
-                            cico_count += 1
                             p_name = str(attrs.get("PlaceName") or "").strip()
+                            if p_name and _NON_RETAIL_OR_DEFUNCT_CICO_RE.search(p_name):
+                                continue
+                            cico_count += 1
                             p_url = str(attrs.get("URL") or "").strip()
                             if p_name and p_name not in ordered_rails:
                                 ordered_rails.append(p_name)

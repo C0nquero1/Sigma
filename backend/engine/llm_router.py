@@ -418,8 +418,11 @@ class ResilientFreeLLMRouter:
         n = len(self.providers)
         start_i = ResilientFreeLLMRouter._rr_index % n
 
-        async with httpx.AsyncClient(timeout=24.0) as client:
+        _deadline = time.monotonic() + 28.0
+        async with httpx.AsyncClient(timeout=httpx.Timeout(12.0, connect=4.0)) as client:
             for offset in range(n):
+                if offset > 0 and time.monotonic() >= _deadline:
+                    break
                 prov = self.providers[(start_i + offset) % n]
                 pid = prov["id"]
                 if self._cooldowns.get(pid, 0.0) > now:

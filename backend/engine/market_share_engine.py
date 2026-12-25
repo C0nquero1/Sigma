@@ -27,7 +27,13 @@ class MarketShareEngine:
 
         # Tier 1: Exact OSM Polygon Surface Area Distribution
         for poly in polygons:
-            dist = math.hypot(poly["lon"] - lon, poly["lat"] - lat)
+            p_lat, p_lon = poly.get("lat"), poly.get("lon")
+            if (p_lat is None or p_lon is None) and poly.get("coords"):
+                cs = poly["coords"]
+                p_lat, p_lon = sum(c[0] for c in cs)/len(cs), sum(c[1] for c in cs)/len(cs)
+            if p_lat is None or p_lon is None:
+                continue
+            dist = math.hypot(float(p_lon) - lon, float(p_lat) - lat)
             area = float(poly.get("area_sqm", 0.0) or 0.0)
             if area <= 0:
                 continue

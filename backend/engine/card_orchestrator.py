@@ -290,9 +290,13 @@ class DynamicCardOrchestrator:
         )
 
         static_ref_spend = float((empirical_scope or {}).get("typical_visitor_spend_local", 0.0) or 0.0)
+        buys_per_vis = max(1.0, float(metrics_payload.get("purchases_per_visitor", 1.0) or 1.0))
         live_spend = float(metrics_payload.get("average_visitor_spend_local", 0.0) or 0.0)
-        if static_ref_spend > 0 and live_spend > 0 and (0.2 <= (live_spend / static_ref_spend) <= 5.0):
-            price_drift_pct = round(((live_spend - static_ref_spend) / static_ref_spend) * 100.0, 1)
+        live_ticket = float(metrics_payload.get("average_stall_ticket_local", 0.0) or 0.0) or (live_spend / buys_per_vis if live_spend > 0 else 0.0)
+        _live_cov = float(pricing_payload.get("live_data_coverage_pct", 0.0) or 0.0)
+        _ver_pts = int(pricing_payload.get("verified_data_points", 0) or 0)
+        if _ver_pts > 0 and _live_cov > 0 and static_ref_spend > 0 and live_ticket > 0 and (0.2 <= (live_ticket / static_ref_spend) <= 5.0):
+            price_drift_pct = round(((live_ticket - static_ref_spend) / static_ref_spend) * 100.0, 1)
         else:
             price_drift_pct = 0.0
 
@@ -326,13 +330,21 @@ class DynamicCardOrchestrator:
                 "severity": "HIGH" if abs(fx_drift_pct) >= 5.0 else ("MODERATE" if abs(fx_drift_pct) >= 1.5 else "LOW"),
             },
             {
-                "dimension": "Clearing Basket Ticket",
+                "dimension": "Single-Transaction Ticket",
                 "static_baseline": (
                     f"{_fmt_money(static_ref_spend, local_currency)} (Published Corpus Ref)"
                     if static_ref_spend > 0
                     else "No Static Benchmark"
                 ),
-                "live_reality": f"{_fmt_money(live_spend, local_currency)} ({pricing_payload.get('verified_data_points', 0)} live listings)",
+                "live_reality": (
+                    f"{_fmt_money(live_ticket, local_currency)} ({_ver_pts} live listings)"
+                    if (_ver_pts > 0 and _live_cov >= 100.0)
+                    else (
+                        f"{_fmt_money(live_ticket, local_currency)} (blended · {_live_cov:.0f}% live, {_ver_pts} listings)"
+                        if (_ver_pts > 0 and _live_cov > 0)
+                        else f"{_fmt_money(live_ticket, local_currency)} (no live listings · modeled fallback)"
+                    )
+                ),
                 "drift_pct": price_drift_pct,
                 "severity": "HIGH" if abs(price_drift_pct) >= 20.0 else ("MODERATE" if abs(price_drift_pct) >= 8.0 else "LOW"),
             },
@@ -546,11 +558,15 @@ class DynamicCardOrchestrator:
             "active_incidents": inc_count,
             "active_queue_meters": queue_m,
             "recommended_dispatch_window": (
-                f"{_disp_open_hr:02d}:00-{peak_start:02d}:00 "
+                f"{_disp_open_hr:02d}:00-{(peak_start if peak_start > _disp_open_hr else (_disp_open_hr + 1) % 24):02d}:00 "
                 + (
                     f"(bypass {inc_count} incidents / {queue_m:,}m queue)"
-                    if (inc_count >= 3 or queue_m >= 500 or cong_ratio >= 1.35)
-                    else ("(next-open pre-peak clearance)" if not is_open else "(pre-peak clearance)")
+                    if (inc_count >= 3 or queue_m >= 500)
+                    else (
+                        f"(buffer for {cong_ratio:.2f}x traffic; no active incidents)"
+                        if cong_ratio >= 1.35
+                        else ("(next-open pre-peak clearance)" if not is_open else "(pre-peak clearance)")
+                    )
                 )
             ),
             "top_sub_block_stops": route_stops,
@@ -1108,7 +1124,7 @@ class DynamicCardOrchestrator:
                 "card_id": card_id,
                 "title": f"Highest-Demand Sectors — {target_location}",
                 "subtitle": f"Live sector cashflow decomposition ({local_currency})",
-                "provenance_badge": "LIVE_SENSOR" if pricing_payload.get("is_price_empirically_verified") else "CORPUS_BENCHMARK",
+                "provenance_badge": "LIVE_SENSOR" if float(pricing_payload.get("live_data_coverage_pct", 0.0) or 0.0) >= 75.0 else ("MIXED_TELEMETRY" if float(pricing_payload.get("live_data_coverage_pct", 0.0) or 0.0) > 0 else "CORPUS_BENCHMARK"),
                 "sensor_receipt": [
                     f"Resolved Ecosystem: {pricing_payload.get('resolved_commodity', commodity)}",
                     f"Live Verified Price Points: {pricing_payload.get('verified_data_points', 0)}",
@@ -1237,22 +1253,10 @@ class DynamicCardOrchestrator:
             _is_severe_trf = inc_cnt >= 5 or queue_m >= 1500 or cong_ratio >= 1.40
             _trf_trig = f"{inc_cnt} inc · {queue_m:,}m q" if queue_m > 0 else f"{cong_ratio:.2f}x traffic"
             active_signals.append(f"TRAFFIC:{_trf_trig}")
-            candidates.append({
-                "urgency": "CRITICAL" if _is_severe_trf else "HIGH",
-                "category": "TRAFFIC_REROUTE",
-                "trigger": _trf_trig,
-                "action": (
-                    (
-                        f"Pre-route next-morning supplier drops around {inc_cnt} active incidents "
-                        f"({queue_m:,}m queue, {cong_ratio:.2f}x traffic) ahead of the {_disp_start:02d}:00 dispatch window."
-                    )
-                    if not is_open
-                    else (
-                        f"Reroute active supplier drops around {inc_cnt} live incidents "
-                        f"({queue_m:,}m queue, {cong_ratio:.2f}x perimeter congestion) using the Block #1 navigation pin."
-                    )
-                ),
-            })
+            _in = "incident" if inc_cnt == 1 else "incidents"
+            _qp = f"{queue_m:,}m queue, " if queue_m > 0 else ""
+            _ta = (f"Pre-route next-morning supplier drops around {inc_cnt} active {_in} ({_qp}{cong_ratio:.2f}x traffic) ahead of the {_disp_start:02d}:00 dispatch window." if not is_open else f"Reroute active supplier drops around {inc_cnt} live {_in} ({_qp}{cong_ratio:.2f}x perimeter congestion) using the Block #1 navigation pin.") if inc_cnt > 0 else (f"Stage next-morning supplier drops with buffer for {cong_ratio:.2f}x perimeter traffic (no active incidents reported) ahead of the {_disp_start:02d}:00 dispatch window." if not is_open else f"Add dispatch buffer for {cong_ratio:.2f}x perimeter congestion (no active incidents reported) and prioritize the Block #1 drop-off pin.")
+            candidates.append({"urgency": "CRITICAL" if _is_severe_trf else "HIGH", "category": "TRAFFIC_REROUTE", "trigger": _trf_trig, "action": _ta})
 
         # Signal B: Live weather hazards (rain / wind / thermal stress)
         if rain_mm >= 3.0 or wind_kmh >= 30.0:
@@ -1328,16 +1332,29 @@ class DynamicCardOrchestrator:
                 ),
             })
         elif phase == "CLOSING_HOUR":
-            active_signals.append(f"CLOSING:{_close_eta}")
-            candidates.append({
-                "urgency": "NOW",
-                "category": "CLOSING_SWEEP",
-                "trigger": f"Closes {close_hr:02d}:00 ({_close_eta})",
-                "action": (
-                    f"Run closing-hour sweep before {close_hr:02d}:00 local: reconcile POS/cash drawers, push end-of-day perishables, "
-                    f"and lock tomorrow's {_disp_start:02d}:00 restock quantities."
-                ),
-            })
+            _eff_close_hr = int(metrics_payload.get("effective_close_hour") or close_hr)
+            if local_hr >= close_hr:
+                active_signals.append("EXTENDED_EVENING_OPEN")
+                candidates.append({
+                    "urgency": "NOW",
+                    "category": "CLOSING_SWEEP",
+                    "trigger": "Extended evening open",
+                    "action": (
+                        f"Nominal {close_hr:02d}:00 close has passed (live OSM schedules still active): reconcile active POS/cash drawers, "
+                        f"push end-of-day perishables, and lock tomorrow's {_disp_start:02d}:00 restock quantities."
+                    ),
+                })
+            else:
+                active_signals.append(f"CLOSING:{_close_eta}")
+                candidates.append({
+                    "urgency": "NOW",
+                    "category": "CLOSING_SWEEP",
+                    "trigger": f"Closes {close_hr:02d}:00 ({_close_eta})",
+                    "action": (
+                        f"Run closing-hour sweep before {close_hr:02d}:00 local: reconcile POS/cash drawers, push end-of-day perishables, "
+                        f"and lock tomorrow's {_disp_start:02d}:00 restock quantities."
+                    ),
+                })
         elif phase == "PEAK_TRADING_WINDOW":
             active_signals.append(f"PEAK:{_live_vs_bench_pct:.0f}% run-rate")
             candidates.append({
@@ -1349,6 +1366,17 @@ class DynamicCardOrchestrator:
                     f"{conv_pct:.1f}% conv) — push reps & geo-promos within {geo_ad['recommended_radius_meters']}m of Block #1."
                     if rain_mm < 3.0
                     else f"Keep checkout velocity high for {live_buyers} active buyers ({_fmt_money(live_vel, local_currency)}/hr live) with indoor fulfillment."
+                ),
+            })
+        elif local_hr >= peak_end:
+            _eff_close_hr = int(metrics_payload.get("effective_close_hour") or close_hr)
+            candidates.append({
+                "urgency": "HIGH",
+                "category": "DEMAND_CAPTURE",
+                "trigger": f"Post-peak · Closes {_eff_close_hr:02d}:00",
+                "action": (
+                    f"Market is open ({_fmt_money(live_vel, local_currency)}/hr live); today's {peak_start:02d}:00–{peak_end:02d}:00 peak has passed. "
+                    f"Focus on evening turnover until {_eff_close_hr:02d}:00 and stage replenishment ahead of tomorrow's {peak_start:02d}:00 peak."
                 ),
             })
         else:
@@ -1435,22 +1463,42 @@ class DynamicCardOrchestrator:
             for i, item in enumerate(candidates[:4])
         ]
 
+        def _find_obs_occ(o):
+            if not isinstance(o, dict): return None
+            for k in ("observed_current_hour_occupancy_pct","observed_trading_window_occupancy_pct","observed_live_busyness_pct"):
+                if o.get(k) is not None: return o.get(k)
+            for v in o.values():
+                if isinstance(v, dict):
+                    r = _find_obs_occ(v)
+                    if r is not None: return r
+        _obs_occ_val = _find_obs_occ(temporal_payload)
+        _has_obs_occ = _obs_occ_val is not None
+        _pb_badge_val = "LIVE_SENSOR" if (_has_live_traffic and _has_obs_occ and _live_price_cov >= 75.0) else ("MIXED_TELEMETRY" if (_has_live_traffic or _live_price_cov > 0) else "CORPUS_BENCHMARK")
         if not is_open:
             _pb_title = "Pre-Open Prep Playbook" if _hrs_until_open <= 4 else "Next-Session Playbook"
             _pb_subtitle = f"Closed @ {local_hr:02d}:00 local · Opens {open_hr:02d}:00 ({_open_eta}) · {target_location}"
             _pb_badge = "CLOSED_PREP_MODE"
         elif phase == "CLOSING_HOUR":
-            _pb_title = "Closing-Hour Execution"
-            _pb_subtitle = f"LIVE @ {local_hr:02d}:00 local · Closes {close_hr:02d}:00 ({_close_eta}) · {_fmt_money(live_vel, local_currency)}/hr"
-            _pb_badge = "LIVE_SENSOR" if (_has_live_traffic and _live_price_cov >= 50.0) else "MIXED_TELEMETRY"
+            _pb_title = "Extended Evening Playbook" if local_hr >= close_hr else "Closing-Hour Execution"
+            _pb_subtitle = (
+                f"LIVE @ {local_hr:02d}:00 local · Past nominal {close_hr:02d}:00 close (OSM active) · {_fmt_money(live_vel, local_currency)}/hr"
+                if local_hr >= close_hr
+                else f"LIVE @ {local_hr:02d}:00 local · Closes {close_hr:02d}:00 ({_close_eta}) · {_fmt_money(live_vel, local_currency)}/hr"
+            )
+            _pb_badge = _pb_badge_val
         elif phase == "PEAK_TRADING_WINDOW":
             _pb_title = "Live Peak Playbook"
             _pb_subtitle = f"PEAK @ {local_hr:02d}:00 local · {_fmt_money(live_vel, local_currency)}/hr · Closes {close_hr:02d}:00 ({_close_eta})"
-            _pb_badge = "LIVE_SENSOR" if (_has_live_traffic and _live_price_cov >= 50.0) else "MIXED_TELEMETRY"
+            _pb_badge = _pb_badge_val
         else:
+            _eff_c = int(metrics_payload.get("effective_close_hour") or close_hr)
             _pb_title = "Live Trading Playbook"
-            _pb_subtitle = f"OPEN @ {local_hr:02d}:00 local · {_fmt_money(live_vel, local_currency)}/hr · Peak {peak_start:02d}:00–{peak_end:02d}:00"
-            _pb_badge = "LIVE_SENSOR" if (_has_live_traffic and _live_price_cov >= 50.0) else "MIXED_TELEMETRY"
+            _pb_subtitle = (
+                f"OPEN @ {local_hr:02d}:00 local · {_fmt_money(live_vel, local_currency)}/hr · Post-peak (next peak {"tomorrow " if peak_start <= local_hr else ""}{peak_start:02d}:00, closes {_eff_c:02d}:00)"
+                if local_hr >= peak_end
+                else f"OPEN @ {local_hr:02d}:00 local · {_fmt_money(live_vel, local_currency)}/hr · Peak {peak_start:02d}:00–{peak_end:02d}:00"
+            )
+            _pb_badge = _pb_badge_val
 
         _lead_action = steps[0]["action"] if steps else ""
         if not is_open:

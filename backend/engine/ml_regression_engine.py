@@ -127,24 +127,35 @@ class PhysicalForecastingEngine:
         active_operating_hours: float = 11.0,
     ) -> Dict[str, Any]:
         valid_rows: List[Tuple[Dict[str, Any], float]] = []
+        recorded_rows: List[Tuple[Dict[str, Any], float]] = []
         for row in historical_7d_chart:
             vol_raw = row.get("hourly_velocity_local")
             if vol_raw is None:
                 vol_raw = row.get("verified_volume")
-            if vol_raw is not None and float(vol_raw) > 0:
+            if vol_raw is None or float(vol_raw) <= 0:
+                continue
+            prov = str(row.get("provenance") or "")
+            if prov == "IMMUTABLE_LEDGER_RECORDED":
+                recorded_rows.append((row, float(vol_raw)))
+                valid_rows.append((row, float(vol_raw)))
+            elif prov != "SATELLITE_METEOROLOGICAL_BACKCAST":
                 valid_rows.append((row, float(vol_raw)))
 
-        # Defer cleanly instead of throwing HTTP 500 when no verified velocity data exists
-        if len(valid_rows) < 2 and current_velocity <= 0:
-            logger.warning(f"⚠️ ML Regression deferred at {lat},{lon}: 0 verified velocity samples.")
+        # Defer cleanly when <3 real recorded ledger days exist (no circular R^2 on synthetic backcasts)
+        if len(recorded_rows) < 3:
+            logger.warning(
+                f"⚠️ ML Regression deferred at {lat},{lon}: only {len(recorded_rows)}/3 recorded ledger days "
+                f"(synthetic meteorological backcasts excluded from R^2 fitting)."
+            )
             return {
                 "status": "INSUFFICIENT_EMPIRICAL_HISTORY_DEFERRED",
                 "model_architecture": "Z-Score Standardized L2-Regularized Multivariate Ridge Regression",
+                "training_samples_count": len(recorded_rows),
                 "r2_goodness_of_fit": None,
                 "rain_sensitivity_beta": None,
                 "thermal_sensitivity_beta": None,
-                "next_24h_projected_hourly_velocity_local": 0.0,
-                "projected_7d_cumulative_cashflow_local": 0.0,
+                "next_24h_projected_hourly_velocity_local": round(current_velocity, 2) if current_velocity > 0 else 0.0,
+                "projected_7d_cumulative_cashflow_local": round(current_velocity * active_operating_hours * 7.0, 2) if current_velocity > 0 else 0.0,
                 "forward_7d_horizon": [],
             }
 

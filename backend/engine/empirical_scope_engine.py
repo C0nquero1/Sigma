@@ -326,7 +326,12 @@ class EmpiricalScopeEngine:
             corridor_span_m = 0
 
         mapped_total = mapped_merchants + indoor_units
-        floor_capacity_stalls = int(round((osm_3d_sqm * 0.65) / 9.0)) if osm_3d_sqm >= 150.0 else 0
+        if mapped_total >= 10:
+            _est_cap = int(round(osm_3d_sqm / 250.0)) if osm_3d_sqm >= 250.0 else 0
+            floor_capacity_stalls = min(_est_cap, int(round(mapped_total * 1.25)))
+        else:
+            _raw_floor = int(round((osm_3d_sqm * 0.65) / 18.0)) if osm_3d_sqm >= 150.0 else 0
+            floor_capacity_stalls = min(_raw_floor, 600)
         observed_structural_stalls = max(mapped_total, floor_capacity_stalls)
 
         return {
@@ -351,7 +356,7 @@ class EmpiricalScopeEngine:
         spatial_snapshot: Dict[str, Any],
     ) -> Dict[str, Any]:
         clean_comm = re.sub(r"[^a-z0-9]+", "_", (commodity or "general_merchandise").strip().lower()).strip("_") or "general_merchandise"
-        cache_key = f"scope_v4:{round(lat, 3)}:{round(lon, 3)}:{local_currency}:{clean_comm}"
+        cache_key = f"scope_v5:{round(lat, 3)}:{round(lon, 3)}:{local_currency}:{clean_comm}"
         if cache_key in self._scope_cache:
             return self._scope_cache[cache_key]
 

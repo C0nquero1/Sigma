@@ -113,6 +113,33 @@ class LivingCitationLedger:
             "trading_daily_visitors": int(live_det.get("daily_visitors_footfall", 0) or 0),
             "clearing_ticket_local": float(live_det.get("average_stall_ticket_local", 0.0) or 0.0),
             "verified_price_points": int(pricing.get("verified_data_points", 0) or 0),
+            "live_data_coverage_pct": float(pricing.get("live_data_coverage_pct", 0.0) or 0.0),
+            "price_verification_tier": str(pricing.get("price_verification_tier") or "UNKNOWN"),
+            "spend_basis": str(live_det.get("spend_basis") or "UNKNOWN"),
+            "brief_id": str((scan_payload.get("card_routing_meta") or {}).get("archetype") or scan_payload.get("brief_type") or (focused_card or {}).get("card_id") or "CORE_CASH_VELOCITY_BRIEF"),
+            "active_buyers_now": (
+                live_det.get("active_buyers_live")
+                if bool(live_det.get("is_physically_open_now", True))
+                else live_det.get("trading_benchmark_active_buyers")
+            ),
+            "dwell_minutes": (
+                live_det.get("dwell_time_minutes")
+                or (scan_payload.get("physical_funnel") or {}).get("dwell_time_minutes")
+                or crowd.get("device_dwell_time_minutes") or crowd.get("dwell_time_minutes")
+            ),
+            "conversion_pct": (
+                live_det.get("physical_conversion_rate_pct")
+                or (scan_payload.get("physical_funnel") or {}).get("conversion_rate_pct")
+            ),
+            "digital_tender_share": (
+                (live_det.get("treasury_float_metrics") or fin.get("treasury_float_metrics") or {}).get("digital_tender_share_estimate")
+            ),
+            "digital_tender_verified": bool(
+                (live_det.get("treasury_float_metrics") or fin.get("treasury_float_metrics") or {}).get("is_digital_tender_verified", False)
+            ),
+            "digital_tender_provenance": str(
+                (live_det.get("treasury_float_metrics") or fin.get("treasury_float_metrics") or {}).get("digital_tender_share_provenance") or ""
+            ),
             "street_fx_rate": float(fx.get("effective_rate", 0.0) or 0.0),
             "official_fx_rate": float(fx.get("official_spot_rate", 0.0) or 0.0),
             "otc_makers_count": int(fx.get("active_market_makers_count", 0) or 0),
@@ -134,7 +161,7 @@ class LivingCitationLedger:
         _raw_base = (base_url or "").strip().rstrip("/")
         clean_base = (
             os.getenv("PUBLIC_API_BASE_URL", "https://api.1ntegr.app").rstrip("/")
-            if (not _raw_base or _raw_base == "https://sigma.live")
+            if (not _raw_base or _raw_base == "https://1ntegr.app")
             else _raw_base
         )
         verify_url = f"{clean_base}/api/v1/ref/{ref_id}"
@@ -186,7 +213,7 @@ class LivingCitationLedger:
         prompt: str,
         scan_payload: Dict[str, Any],
         card_id: Optional[str] = None,
-        base_url: str = "https://sigma.live",
+        base_url: str = "https://1ntegr.app",
     ) -> Dict[str, Any]:
         now_dt = datetime.now(timezone.utc)
         now_utc = now_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -242,7 +269,7 @@ class LivingCitationLedger:
             "formats": formats,
         }
 
-    def get_citation(self, ref_id: str, base_url: str = "https://sigma.live") -> Optional[Dict[str, Any]]:
+    def get_citation(self, ref_id: str, base_url: str = "https://1ntegr.app") -> Optional[Dict[str, Any]]:
         clean_id = (ref_id or "").strip().upper()
         if not clean_id:
             return None
@@ -326,61 +353,246 @@ class LivingCitationLedger:
         }
 
     @staticmethod
-    def render_embed_svg(record: Dict[str, Any]) -> str:
-        """Generates a crisp, watermarked SVG intelligence card for Notion, Google Docs, decks & newsletters."""
+    def _card_view_model(record: Dict[str, Any]) -> Dict[str, Any]:
+        import os
         s = record.get("frozen_summary") or {}
-        curr = html.escape(str(s.get("local_currency") or "USD"))
-        loc = html.escape(str(s.get("location_label") or "Verified Location")[:48])
-        comm = html.escape(str(s.get("commodity") or "Commercial Ecosystem")[:42])
-        ref_id = html.escape(str(record.get("ref_id") or "SG-VERIFIED"))
-        ts = html.escape(str(record.get("captured_at_utc") or ""))
-        h3 = html.escape(str(s.get("h3_cell") or "H3"))
-        sha = html.escape(str(record.get("sha256_fixity") or "")[:12])
-        phase = html.escape(str(s.get("realtime_market_phase") or "VERIFIED"))
+        curr = str(s.get("local_currency") or "USD").upper()
+        sym_map = {"USD": "$", "EUR": "€", "GBP": "£", "NGN": "₦", "JPY": "¥", "CAD": "C$", "AUD": "A$", "INR": "₹"}
+        loc = str(s.get("location_label") or "Active Corridor Telemetry")
+        ref_id = str(record.get("ref_id") or "1n-ref")
+        h3_raw = str(s.get("h3_cell") or "H3").upper().rstrip("F")[:11]
+        brief = str(s.get("brief_id") or "CORE_CASH_VELOCITY_BRIEF").upper()[:28]
+        sha = str(record.get("sha256_fixity") or "")[:8].upper()
         is_open = bool(s.get("is_currently_open", True))
+        phase = str(s.get("realtime_market_phase") or ("PEAK_TRADING" if is_open else "CLOSED_PRE_OPEN")).upper()
+        tier = str(s.get("price_verification_tier") or "UNKNOWN").upper()
+        cov = float(s.get("live_data_coverage_pct", 0.0) or 0.0)
+        pts = int(s.get("verified_price_points", 0) or 0)
+        delta_pct = float(s.get("max_reality_delta_pct", 0.0) or 0.0)
 
-        daily_cf_str = html.escape(_fmt_short(float(s.get("projected_daily_cashflow_local", 0.0) or 0.0), curr))
-        ticket_str = html.escape(_fmt_short(float(s.get("clearing_ticket_local", 0.0) or 0.0), curr))
-        live_vis_str = html.escape(f"{int(s.get('live_visitors_hr', 0) or 0):,}/hr" if is_open else "0/hr (Closed)")
-        fx_str = html.escape(f"1 USD = {float(s.get('street_fx_rate', 0.0) or 0.0):,.2f} {curr}")
-        pill_color = "#10b981" if is_open else "#f59e0b"
-        pill_text = "LIVE SENSOR VERIFIED" if is_open else "VERIFIED · AFTER HOURS"
+        live_hr = float(s.get("live_hourly_velocity_local", 0.0) or 0.0)
+        bench_hr = float(s.get("trading_hourly_benchmark_local", 0.0) or 0.0)
+        daily_cf = float(s.get("projected_daily_cashflow_local", 0.0) or 0.0)
+        ticket = float(s.get("clearing_ticket_local", 0.0) or 0.0)
+        vis_hr = int(s.get("live_visitors_hr", 0) or 0)
 
-        return f"""<svg xmlns="http://www.w3.org/2000/svg" width="680" height="270" viewBox="0 0 680 270" role="img" aria-label="Sigma Living Citation {ref_id}">
-  <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#0b1020"/>
-      <stop offset="100%" stop-color="#111827"/>
-    </linearGradient>
-  </defs>
-  <rect width="680" height="270" rx="14" fill="url(#bg)" stroke="#1f2937" stroke-width="1.5"/>
-  <text x="24" y="32" fill="#9ca3af" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="11" font-weight="700" letter-spacing="1.4">SIGMA PHYSICAL REALITY ENGINE · LIVING CITATION</text>
-  <rect x="470" y="16" width="186" height="24" rx="12" fill="{pill_color}" fill-opacity="0.16" stroke="{pill_color}" stroke-width="1"/>
-  <circle cx="484" cy="28" r="4" fill="{pill_color}"/>
-  <text x="494" y="32" fill="{pill_color}" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="10.5" font-weight="700">{pill_text}</text>
+        verified_live = is_open and tier == "FULL_LIVE" and pts > 0
+        if not is_open:
+            d_txt = "PRE-OPEN // BENCHMARK MODE"
+            d_tone = "amber"
+        elif tier == "UNVERIFIED_ZERO" or pts <= 0:
+            d_txt = "UNVERIFIED PRICE // 0 PTS"
+            d_tone = "amber"
+        elif tier == "PARTIAL_LIVE":
+            d_txt = f"{delta_pct:+.1f}% · PARTIAL ({cov:.0f}%)" if delta_pct else f"PARTIAL LIVE · {cov:.0f}% COV"
+            d_tone = "amber"
+        else:
+            d_txt = f"{delta_pct:+.1f}% VERIFIED" if delta_pct else "BASELINE VERIFIED"
+            d_tone = "green"
 
-  <text x="24" y="66" fill="#f9fafb" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="21" font-weight="700">{loc}</text>
-  <text x="24" y="88" fill="#93c5fd" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="13">{comm} · {phase}</text>
+        buyers = s.get("active_buyers_now")
+        dwell = s.get("dwell_minutes")
+        conv = s.get("conversion_pct")
+        if buyers is not None and int(buyers) > 0:
+            t2_lbl, t2_val = ("LIVE ACTIVE BUYERS" if is_open else "PEAK ACTIVE BUYERS"), f"{int(buyers):,}"
+            parts = []
+            if dwell: parts.append(f"Dwell: {int(round(float(dwell)))}m")
+            if conv: parts.append(f"{int(round(float(conv)))}% conv")
+            t2_sub = " · ".join(parts) if parts else f"{vis_hr:,} visitors/hr"
+        else:
+            t2_lbl = "LIVE VISITORS / HR" if is_open else "TRADING VISITORS / HR"
+            t2_val = f"{vis_hr:,}" if vis_hr > 0 else "0"
+            t2_sub = f"Congestion: {float(s.get('congestion_ratio', 1.0) or 1.0):.2f}x live"
 
-  <rect x="24" y="108" width="200" height="92" rx="10" fill="#161f33" stroke="#243047"/>
-  <text x="38" y="130" fill="#9ca3af" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="11">DAILY CASHFLOW BENCHMARK</text>
-  <text x="38" y="162" fill="#f9fafb" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="20" font-weight="700">{daily_cf_str}</text>
-  <text x="38" y="185" fill="#6ee7b7" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="11">FX: {fx_str}</text>
+        dig = s.get("digital_tender_share")
+        dig_ver = bool(s.get("digital_tender_verified", False))
+        dig_prov = str(s.get("digital_tender_provenance") or "")
+        if dig is not None and 0.0 <= float(dig) <= 1.0:
+            dig_pct = int(round(float(dig) * 100))
+            cash_pct = 100 - dig_pct
+            t4_val = f"{cash_pct} / {dig_pct}"
+            t4_sub = "Cash vs. Digital rails" if dig_ver else ("Neutral prior (unverified)" if "PRIOR" in dig_prov else "Cash vs. Digital est.")
+        else:
+            t4_val = "N/A"
+            t4_sub = "No tender sensor"
 
-  <rect x="240" y="108" width="200" height="92" rx="10" fill="#161f33" stroke="#243047"/>
-  <text x="254" y="130" fill="#9ca3af" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="11">LIVE CLEARING TICKET</text>
-  <text x="254" y="162" fill="#f9fafb" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="20" font-weight="700">{ticket_str}</text>
-  <text x="254" y="185" fill="#93c5fd" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="11">{int(s.get('verified_price_points', 0) or 0)} live retail listings</text>
+        host = os.getenv("PUBLIC_APP_DOMAIN", "1ntegr.app").strip().replace("https://", "").replace("http://", "").rstrip("/")
+        return {
+            "curr": curr, "sym": sym_map.get(curr, f"{curr} "), "loc": loc,
+            "eyebrow": f"{brief} // H3: {h3_raw}", "phase": phase, "is_open": is_open,
+            "d_txt": d_txt, "d_tone": d_tone, "verified_live": verified_live,
+            "t1_lbl": "HOURLY CASH VELOCITY" if is_open else "TRADING BENCHMARK / HR",
+            "t1_num": live_hr if (is_open and live_hr > 0) else bench_hr,
+            "daily_cf": daily_cf, "ticket": ticket,
+            "t2_lbl": t2_lbl, "t2_val": t2_val, "t2_sub": t2_sub,
+            "t3_sub": (f"{cov:.0f}% live price lock" if cov > 0 else f"{pts} live listings"),
+            "t4_val": t4_val, "t4_sub": t4_sub,
+            "footer_l": f"LIVING CITATION // SHA-256 VERIFIED{(' · ' + sha) if sha else ''}",
+            "footer_r": f"{host}/ref/{ref_id}", "ref_id": ref_id,
+        }
 
-  <rect x="456" y="108" width="200" height="92" rx="10" fill="#161f33" stroke="#243047"/>
-  <text x="470" y="130" fill="#9ca3af" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="11">CLOCK-HOUR LIVE FLOW</text>
-  <text x="470" y="162" fill="#f9fafb" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="20" font-weight="700">{live_vis_str}</text>
-  <text x="470" y="185" fill="#fcd34d" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="11">Congestion: {float(s.get('congestion_ratio', 1.0) or 1.0):.2f}x live</text>
-
-  <line x1="24" y1="220" x2="656" y2="220" stroke="#1f2937"/>
-  <text x="24" y="244" fill="#9ca3af" font-family="Consolas,monospace" font-size="10.5">Ref: {ref_id} · H3: {h3} · SHA-256: {sha}</text>
-  <text x="656" y="244" text-anchor="end" fill="#6b7280" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="10.5">Captured {ts}</text>
+    @staticmethod
+    def render_embed_svg(record: Dict[str, Any]) -> str:
+        vm = LivingCitationLedger._card_view_model(record)
+        def _ms(v: float) -> str:
+            sym = vm["sym"]
+            if v >= 1_000_000: return f"{sym}{v/1_000_000:.2f}M"
+            if v >= 1_000: return f"{sym}{v/1_000:.1f}K"
+            return f"{sym}{v:,.2f}"
+        ac = "#10b981" if vm["d_tone"] == "green" else "#f59e0b"
+        abg = "#051b13" if vm["d_tone"] == "green" else "#221706"
+        abd = "#10734e" if vm["d_tone"] == "green" else "#9a670f"
+        pc = "#20d694" if vm["is_open"] else "#fbbf24"
+        pbg = "#071d15" if vm["is_open"] else "#241806"
+        pbd = "#107d56" if vm["is_open"] else "#a16c0c"
+        e = html.escape
+        return f"""<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="620" viewBox="0 0 1200 620" role="img" aria-label="1ntegr Living Citation {e(vm['ref_id'])}">
+  <rect width="1200" height="620" fill="#020403"/>
+  <rect x="10" y="10" width="1180" height="600" rx="20" fill="#060908" stroke="#1a2420" stroke-width="2"/>
+  <path d="M4 32 V4 H32 M1168 4 H1196 V32 M4 588 V616 H32 M1168 616 H1196 V588" fill="none" stroke="{ac}" stroke-width="3"/>
+  <text x="46" y="60" fill="#6c7a75" font-family="Liberation Mono,Consolas,monospace" font-size="16">{e(vm['eyebrow'])}</text>
+  <text x="46" y="102" fill="#f3f7f5" font-family="Inter,Liberation Sans,Arial,sans-serif" font-size="34" font-weight="700">{e(vm['loc'][:38])}</text>
+  <rect x="926" y="48" width="228" height="46" rx="8" fill="{pbg}" stroke="{pbd}" stroke-width="2"/>
+  <text x="1040" y="77" text-anchor="middle" fill="{pc}" font-family="Liberation Mono,Consolas,monospace" font-size="17" font-weight="700">{e(vm['phase'][:16])}</text>
+  <line x1="46" y1="126" x2="1154" y2="126" stroke="#18221e" stroke-width="2"/>
+  <rect x="46" y="148" width="1108" height="62" rx="10" fill="{abg}" stroke="{abd}" stroke-width="2"/>
+  <text x="70" y="185" fill="#d9f7ea" font-family="Liberation Mono,Consolas,monospace" font-size="18" font-weight="700">REALITY DELTA // STREET VS. BASELINE</text>
+  <text x="1130" y="186" text-anchor="end" fill="{ac}" font-family="Liberation Mono,Consolas,monospace" font-size="20" font-weight="700">{e(vm['d_txt'])}</text>
+  <rect x="46" y="234" width="538" height="130" rx="12" fill="#0a0e0d" stroke="#1c2622" stroke-width="2"/>
+  <text x="70" y="266" fill="#6f7f79" font-family="Liberation Mono,Consolas,monospace" font-size="15">{e(vm['t1_lbl'])}</text>
+  <text x="70" y="314" fill="#f3f7f5" font-family="Liberation Mono,Consolas,monospace" font-size="34" font-weight="700">{e(_ms(vm['t1_num']))}</text>
+  <text x="70" y="346" fill="#8f9e98" font-family="Inter,Liberation Sans,Arial,sans-serif" font-size="19">Daily: {e(_ms(vm['daily_cf']))}</text>
+  <rect x="616" y="234" width="538" height="130" rx="12" fill="#0a0e0d" stroke="#1c2622" stroke-width="2"/>
+  <text x="640" y="266" fill="#6f7f79" font-family="Liberation Mono,Consolas,monospace" font-size="15">{e(vm['t2_lbl'])}</text>
+  <text x="640" y="314" fill="#f3f7f5" font-family="Liberation Mono,Consolas,monospace" font-size="34" font-weight="700">{e(vm['t2_val'])}</text>
+  <text x="640" y="346" fill="#8f9e98" font-family="Inter,Liberation Sans,Arial,sans-serif" font-size="19">{e(vm['t2_sub'])}</text>
+  <rect x="46" y="384" width="538" height="130" rx="12" fill="#0a0e0d" stroke="#1c2622" stroke-width="2"/>
+  <text x="70" y="416" fill="#6f7f79" font-family="Liberation Mono,Consolas,monospace" font-size="15">CLEARING BASKET</text>
+  <text x="70" y="464" fill="#f3f7f5" font-family="Liberation Mono,Consolas,monospace" font-size="34" font-weight="700">{e(_ms(vm['ticket']))}</text>
+  <text x="70" y="496" fill="#8f9e98" font-family="Inter,Liberation Sans,Arial,sans-serif" font-size="19">{e(vm['t3_sub'])}</text>
+  <rect x="616" y="384" width="538" height="130" rx="12" fill="#0a0e0d" stroke="#1c2622" stroke-width="2"/>
+  <text x="640" y="416" fill="#6f7f79" font-family="Liberation Mono,Consolas,monospace" font-size="15">SETTLEMENT SPLIT</text>
+  <text x="640" y="464" fill="#f3f7f5" font-family="Liberation Mono,Consolas,monospace" font-size="34" font-weight="700">{e(vm['t4_val'])}</text>
+  <text x="640" y="496" fill="#8f9e98" font-family="Inter,Liberation Sans,Arial,sans-serif" font-size="19">{e(vm['t4_sub'])}</text>
+  <line x1="46" y1="542" x2="1154" y2="542" stroke="#18221e" stroke-width="2"/>
+  <text x="46" y="576" fill="#6c7a75" font-family="Liberation Mono,Consolas,monospace" font-size="16">{e(vm['footer_l'])}</text>
+  <text x="1154" y="576" text-anchor="end" fill="#f3f7f5" font-family="Liberation Mono,Consolas,monospace" font-size="17" font-weight="700">{e(vm['footer_r'])}</text>
 </svg>"""
+
+    @staticmethod
+    def render_embed_png(record: Dict[str, Any]) -> bytes:
+        import io, os
+        from PIL import Image, ImageDraw, ImageFont
+
+        def _font(sz: int, bold: bool = False, mono: bool = False):
+            cands = (
+                [
+                    "/usr/share/fonts/truetype/liberation/LiberationMono-Bold.ttf" if bold else "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf",
+                    "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf",
+                ] if mono else [
+                    "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf" if bold else "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+                    "/usr/share/fonts/truetype/liberation/LiberationMono-Bold.ttf" if bold else "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+                ]
+            )
+            for c in cands:
+                if os.path.exists(c): return ImageFont.truetype(c, sz)
+            return ImageFont.load_default()
+
+        def _safe_sym(f, sym: str, curr: str) -> str:
+            if len(sym.strip()) == 1 and ord(sym.strip()) > 127:
+                try:
+                    if f.getmask(sym.strip()).tobytes() == f.getmask("\u0378").tobytes():
+                        return f"{curr} "
+                except Exception:
+                    return f"{curr} "
+            return sym
+
+        def _money(v: float, sym: str) -> str:
+            if v >= 1_000_000: return f"{sym}{v/1_000_000:.2f}M"
+            if v >= 1_000: return f"{sym}{v/1_000:.1f}K"
+            return f"{sym}{v:,.2f}"
+
+        vm = LivingCitationLedger._card_view_model(record)
+        W, H = 1200, 620
+        img = Image.new("RGB", (W, H), (2, 4, 3))
+        d = ImageDraw.Draw(img)
+
+        f_eye = _font(16, mono=True)
+        f_title = _font(34, bold=True)
+        f_pill = _font(17, bold=True, mono=True)
+        f_ban_l = _font(18, bold=True, mono=True)
+        f_ban_r = _font(20, bold=True, mono=True)
+        f_klbl = _font(15, mono=True)
+        f_kval = _font(35, bold=True, mono=True)
+        f_ksub = _font(19)
+        f_foot_l = _font(16, mono=True)
+        f_foot_r = _font(17, bold=True, mono=True)
+
+        sym_big = _safe_sym(f_kval, vm["sym"], vm["curr"])
+        sym_sub = _safe_sym(f_ksub, vm["sym"], vm["curr"])
+
+        ac = (16, 185, 129) if vm["d_tone"] == "green" else (245, 158, 11)
+        abg = (5, 27, 19) if vm["d_tone"] == "green" else (34, 23, 6)
+        abd = (16, 115, 78) if vm["d_tone"] == "green" else (154, 103, 15)
+        pc = (32, 214, 148) if vm["is_open"] else (251, 191, 36)
+        pbg = (7, 29, 21) if vm["is_open"] else (36, 24, 6)
+        pbd = (16, 125, 86) if vm["is_open"] else (161, 108, 12)
+
+        # Shell + emerald L-corner brackets
+        d.rounded_rectangle([10, 10, W - 10, H - 10], radius=20, fill=(6, 9, 8), outline=(26, 36, 32), width=2)
+        arm, t = 28, 3
+        for pts in (
+            [(4, arm), (4, 4), (arm, 4)],
+            [(W - arm, 4), (W - 4, 4), (W - 4, arm)],
+            [(4, H - arm), (4, H - 4), (arm, H - 4)],
+            [(W - arm, H - 4), (W - 4, H - 4), (W - 4, H - arm)],
+        ):
+            d.line(pts, fill=ac, width=t)
+
+        # Header + right status pill
+        d.text((46, 44), vm["eyebrow"], font=f_eye, fill=(108, 122, 117))
+        pill_txt = vm["phase"][:18]
+        pw = d.textbbox((0, 0), pill_txt, font=f_pill)[2]
+        px1 = W - 46; px0 = px1 - pw - 40
+        d.rounded_rectangle([px0, 48, px1, 94], radius=8, fill=pbg, outline=pbd, width=2)
+        d.text((px0 + 20, 62), pill_txt, font=f_pill, fill=pc)
+
+        loc = vm["loc"]
+        max_tw = px0 - 70
+        while len(loc) > 6 and d.textbbox((0, 0), loc, font=f_title)[2] > max_tw:
+            loc = loc[:-2].rstrip() + "…"
+        d.text((46, 69), loc, font=f_title, fill=(243, 247, 245))
+
+        d.line([(46, 126), (W - 46, 126)], fill=(24, 34, 30), width=2)
+
+        # Reality Delta banner
+        d.rounded_rectangle([46, 148, W - 46, 210], radius=10, fill=abg, outline=abd, width=2)
+        d.text((70, 169), "REALITY DELTA // STREET VS. BASELINE", font=f_ban_l, fill=(217, 247, 234))
+        rw = d.textbbox((0, 0), vm["d_txt"], font=f_ban_r)[2]
+        d.text((W - 70 - rw, 168), vm["d_txt"], font=f_ban_r, fill=ac)
+
+        # 2x2 KPI Grid
+        tiles = [
+            (46, 234, vm["t1_lbl"], _money(vm["t1_num"], sym_big), f"Daily: {_money(vm['daily_cf'], sym_sub)}"),
+            (616, 234, vm["t2_lbl"], vm["t2_val"], vm["t2_sub"]),
+            (46, 384, "CLEARING BASKET", _money(vm["ticket"], sym_big), vm["t3_sub"]),
+            (616, 384, "SETTLEMENT SPLIT", vm["t4_val"], vm["t4_sub"]),
+        ]
+        for x0, y0, lbl, val, sub in tiles:
+            d.rounded_rectangle([x0, y0, x0 + 538, y0 + 130], radius=12, fill=(10, 14, 13), outline=(28, 38, 34), width=2)
+            d.text((x0 + 24, y0 + 20), lbl, font=f_klbl, fill=(111, 127, 121))
+            d.text((x0 + 24, y0 + 48), val, font=f_kval, fill=(243, 247, 245))
+            d.text((x0 + 24, y0 + 93), sub, font=f_ksub, fill=(143, 158, 152))
+
+        # Footer
+        d.line([(46, 542), (W - 46, 542)], fill=(24, 34, 30), width=2)
+        d.text((46, 566), vm["footer_l"], font=f_foot_l, fill=(108, 122, 117))
+        fw = d.textbbox((0, 0), vm["footer_r"], font=f_foot_r)[2]
+        d.text((W - 46 - fw, 565), vm["footer_r"], font=f_foot_r, fill=(243, 247, 245))
+
+        buf = io.BytesIO()
+        img.save(buf, format="PNG", optimize=True)
+        return buf.getvalue()
 
 
 citation_ledger = LivingCitationLedger()

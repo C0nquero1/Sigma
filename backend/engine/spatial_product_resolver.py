@@ -148,7 +148,7 @@ class SpatialProductResolver:
                 "Decompose the ENTIRE named market complex into its 4 TRUE dominant real-world product sectors "
                 "(do NOT narrow a giant market down to a single side alley).\n"
                 "CRITICAL:\n"
-                "- Name each sector by the real-world goods traded there (NOT generic labels like 'Shopping Center').\n"
+                "- Name each sector by the real-world physical goods or consumer retail traded there (NOT generic labels like 'Shopping Center', and NEVER include banks, ATMs, financial services, insurance, accounting, legal, or real estate offices).\n"
                 "- 'search_item': 2-3 word concrete English product sold in that sector.\n"
                 f"- 'search_item_native': 2-3 word concrete product name in ISO language '{commercial_lang}' used on local e-commerce/classifieds.\n"
                 f"- 'sector_clearing_ticket_local': realistic local street clearing price in {curr_str} at {fx_str} (or 0.0 if unknown).\n"

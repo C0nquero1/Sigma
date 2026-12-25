@@ -191,9 +191,10 @@ class LiveInfrastructureEngine:
     _wigle_exhausted: bool = False
 
     OVERPASS_MIRRORS = [
+        "https://overpass.kumi.systems/api/interpreter",
+        "https://overpass.private.coffee/api/interpreter",
         "https://overpass.maprva.org/api/interpreter",
         "https://overpass-api.de/api/interpreter",
-        "https://overpass.private.coffee/api/interpreter",
     ]
 
     def __init__(self):
@@ -259,7 +260,7 @@ class LiveInfrastructureEngine:
                     )
                     return res
             except asyncio.TimeoutError:
-                logger.warning(f"⚠️ Overture PyArrow timed out after 20s for ({lat:.4f},{lon:.4f}).")
+                logger.warning(f"⚠️ Overture PyArrow timed out after 6s for ({lat:.4f},{lon:.4f}).")
             except Exception as e:
                 logger.warning(f"⚠️ Overture PyArrow failed: {repr(e)}")
         return {}
@@ -356,6 +357,48 @@ class LiveInfrastructureEngine:
                 f"📍 LocationIQ Nearby Locked ({lat:.4f},{lon:.4f}): "
                 f"{len(shops)} shops, {len(cico)} banks/ATMs, {transit_count} transit hubs."
             )
+        return out
+
+    @staticmethod
+    def _poly_area_sqm(geom):
+        import math
+        if not isinstance(geom, list) or len(geom) < 3: return 0.0
+        lat0 = sum(float(pt["lat"]) for pt in geom if "lat" in pt) / max(1, len(geom))
+        kx, ky = 111320.0 * math.cos(math.radians(lat0)), 110540.0
+        pts = [(float(pt["lon"]) * kx, float(pt["lat"]) * ky) for pt in geom if "lat" in pt and "lon" in pt]
+        return 0.0 if len(pts) < 3 else abs(sum(pts[i][0]*pts[(i+1)%len(pts)][1]-pts[(i+1)%len(pts)][0]*pts[i][1] for i in range(len(pts))))*0.5
+
+    async def _fetch_overpass_buildings(self, lat: float, lon: float) -> Dict[str, Any]:
+        ck = f"ovp_bldg_v2:{round(lat,4)}:{round(lon,4)}"; cached = llm_router.get_cached(ck)
+        if isinstance(cached, dict) and cached.get("osm_buildings_count", 0) > 0: return cached
+        d = 0.0018; q = f'[out:json][timeout:5];way["building"]({lat-d:.5f},{lon-d:.5f},{lat+d:.5f},{lon+d:.5f});out geom tags qt 80;'
+        nm = time.monotonic(); eps = [ep for ep in self._build_overpass_endpoints() if LiveInfrastructureEngine._overpass_mirror_cooldowns.get(ep[0], 0.0) <= nm] or self._build_overpass_endpoints()
+        els = []
+        async with llm_router.get_overpass_semaphore():
+            async with httpx.AsyncClient(timeout=httpx.Timeout(5.5, connect=2.5), headers=self.headers) as c:
+                for lbl, url, _, _ in eps[:2]:
+                    try:
+                        r = await c.post(url, data={"data": q})
+                        if r.status_code == 200:
+                            cand = r.json().get("elements", [])
+                            if isinstance(cand, list) and cand: els = cand; break
+                        elif r.status_code in (429, 502, 503, 504): LiveInfrastructureEngine._overpass_mirror_cooldowns[lbl] = time.monotonic() + 180.0
+                    except Exception: LiveInfrastructureEngine._overpass_mirror_cooldowns[lbl] = time.monotonic() + 180.0
+        skip = {"house","residential","apartments","detached","terrace","semidetached_house","dormitory","garage","garages","carport","shed","hut","barn","greenhouse","church","chapel","cathedral","mosque","temple","synagogue","school","kindergarten","university","college","hospital","clinic","parking","bunker","cabin","static_caravan"}
+        a2, a3, lt, cnt, polys = 0.0, 0.0, 0, 0, []
+        for el in els:
+            t = el.get("tags") or {}
+            if str(t.get("building") or "").lower() in skip and not t.get("shop"): continue
+            g = el.get("geometry") or []; a = self._poly_area_sqm(g)
+            pts = [(float(pt["lat"]), float(pt["lon"])) for pt in g if "lat" in pt and "lon" in pt]
+            if not pts or a < 12.0 or a > 250000.0: continue
+            m = re.match(r"^(\d+)", str(t.get("building:levels") or "").strip())
+            lv = max(1, min(60, int(m.group(1)))) if m else 1
+            lt += (1 if m else 0); a2 += a; a3 += a * lv; cnt += 1
+            if len(polys) < 80:
+                polys.append({"lat": round(sum(x[0] for x in pts)/len(pts), 6), "lon": round(sum(x[1] for x in pts)/len(pts), 6), "area_sqm": round(a, 2)})
+        out = {"overture_release": "OVERPASS_OSM_GEOM", "osm_buildings_count": cnt, "osm_levels_tagged_count": lt, "total_osm_footprint_sqm": round(a2, 2), "total_osm_3d_gross_floor_sqm": round(a3, 2), "polygons": polys}
+        if polys: llm_router.set_cached(ck, out, ttl_seconds=604800)
         return out
 
     def _build_overpass_endpoints(self) -> List[Tuple[str, str, Optional[Any], Optional[str]]]:
@@ -878,15 +921,18 @@ class LiveInfrastructureEngine:
             )
 
             bldg_count = int(overture_data.get("osm_buildings_count", 0) or 0)
+            bldg_origin = "OVERTURE" if bldg_count > 0 else ""
+            if bldg_count == 0:
+                ovp_b = await inst._fetch_overpass_buildings(lat, lon)
+                if int(ovp_b.get("osm_buildings_count", 0) or 0) > 0:
+                    overture_data = {**overture_data, **ovp_b}
+                    bldg_count = int(ovp_b["osm_buildings_count"])
+                    bldg_origin = "OVERPASS"
             levels_tagged = int(overture_data.get("osm_levels_tagged_count", 0) or 0)
             footprint_2d = float(overture_data.get("total_osm_footprint_sqm", 0.0) or 0.0)
             footprint_3d = float(overture_data.get("total_osm_3d_gross_floor_sqm", 0.0) or 0.0)
             polygons = list(overture_data.get("polygons", []))
-            geometry_source = (
-                f"OVERTURE_{overture_data.get('overture_release', 'PYARROW')}"
-                if bldg_count > 0
-                else "POI_ONLY_NO_POLYGON"
-            )
+            geometry_source = f"OVERTURE_{overture_data.get('overture_release', 'PYARROW')}" if bldg_origin == "OVERTURE" else ("OVERPASS_OSM_3D_POLYGONS" if bldg_origin == "OVERPASS" else "POI_ONLY_NO_POLYGON")
 
             overture_places = list(overture_data.get("overture_places", []))
             liq_shops = list(liq_data.get("shops", []))

@@ -455,7 +455,7 @@ class LivePhysicalConversionEngine:
             is_dwell_observed = True
         else:
             dwell_time_min = self._compute_physical_traversal_floor_minutes(venues, snapshot, lat, lon)
-            dwell_source = "PHYSICAL_CORRIDOR_TRAVERSAL_FLOOR"
+            dwell_source = "PHYSICAL_CORRIDOR_TRAVERSAL_FLOOR" if dwell_time_min > 0 else "UNVERIFIED_NO_GEOMETRY"
             is_dwell_observed = False
 
         total_observed_pay = pay_nodes["total_observed_payment_nodes"] + edge_data["edge_pos_handshakes"]

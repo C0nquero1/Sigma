@@ -584,15 +584,24 @@ const MacroVelocityHeroCard = ({ card, ctx, fmt, onCiteCard }) => {
 
           <div style={{ width: '148px', height: '40px', flexShrink: 0 }}>
             <svg width="100%" height="100%" viewBox="0 0 156 40" style={{ overflow: 'visible' }}>
-              <defs>
-                <linearGradient id="sigmaVelArea" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="#10b981" stopOpacity="0.28" />
-                  <stop offset="100%" stopColor="#10b981" stopOpacity="0" />
-                </linearGradient>
-              </defs>
-              <path d={svgPoints.area} fill="url(#sigmaVelArea)" />
-              <path d={svgPoints.line} fill="none" stroke="#10b981" strokeWidth="1.5" strokeLinejoin="round" />
-              <circle cx={svgPoints.last.x} cy={svgPoints.last.y} r="2.4" fill="#ffffff" />
+              {Number(displayMain) > 0 || Number(dailyCashflow) > 0 ? (
+                <>
+                  <defs>
+                    <linearGradient id="sigmaVelArea" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor="#10b981" stopOpacity="0.28" />
+                      <stop offset="100%" stopColor="#10b981" stopOpacity="0" />
+                    </linearGradient>
+                  </defs>
+                  <path d={svgPoints.area} fill="url(#sigmaVelArea)" />
+                  <path d={svgPoints.line} fill="none" stroke="#10b981" strokeWidth="1.5" strokeLinejoin="round" />
+                  <circle cx={svgPoints.last.x} cy={svgPoints.last.y} r="2.4" fill="#ffffff" />
+                </>
+              ) : (
+                <>
+                  <line x1="0" y1="32" x2="156" y2="32" stroke="#52525b" strokeWidth="1.5" strokeDasharray="3 3" />
+                  <circle cx="156" cy="32" r="2.2" fill="#71717a" />
+                </>
+              )}
             </svg>
           </div>
         </div>
@@ -607,7 +616,7 @@ const MacroVelocityHeroCard = ({ card, ctx, fmt, onCiteCard }) => {
                 {fmt(proj24hTotal, true)}
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '6px' }}>
-                <span style={{ fontFamily: mono, fontSize: '10px', color: '#10b981', fontWeight: '600' }}>
+                <span style={{ fontFamily: mono, fontSize: '10px', color: Number(proj24hTotal) > 0 ? '#10b981' : '#71717a', fontWeight: '600' }}>
                   {delta24hPct >= 0 ? '+' : ''}{delta24hPct.toFixed(1)}% vs baseline
                 </span>
                 {r2Score != null && (
@@ -620,15 +629,24 @@ const MacroVelocityHeroCard = ({ card, ctx, fmt, onCiteCard }) => {
 
             <div style={{ width: '148px', height: '40px', flexShrink: 0 }}>
               <svg width="100%" height="100%" viewBox="0 0 156 40" style={{ overflow: 'visible' }}>
-                <defs>
-                  <linearGradient id="sigmaProjArea" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor="#ffffff" stopOpacity="0.18" />
-                    <stop offset="100%" stopColor="#10b981" stopOpacity="0" />
-                  </linearGradient>
-                </defs>
-                <path d={svgPoints.area} fill="url(#sigmaProjArea)" />
-                <path d={svgPoints.line} fill="none" stroke="#10b981" strokeWidth="1.5" strokeDasharray="3.5 2.5" strokeLinejoin="round" />
-                <circle cx={svgPoints.last.x} cy={svgPoints.last.y} r="2.6" fill="#10b981" stroke="#ffffff" strokeWidth="1" />
+                {Number(proj24hTotal) > 0 ? (
+                  <>
+                    <defs>
+                      <linearGradient id="sigmaProjArea" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stopColor="#ffffff" stopOpacity="0.18" />
+                        <stop offset="100%" stopColor="#10b981" stopOpacity="0" />
+                      </linearGradient>
+                    </defs>
+                    <path d={svgPoints.area} fill="url(#sigmaProjArea)" />
+                    <path d={svgPoints.line} fill="none" stroke="#10b981" strokeWidth="1.5" strokeDasharray="3.5 2.5" strokeLinejoin="round" />
+                    <circle cx={svgPoints.last.x} cy={svgPoints.last.y} r="2.6" fill="#10b981" stroke="#ffffff" strokeWidth="1" />
+                  </>
+                ) : (
+                  <>
+                    <line x1="0" y1="32" x2="156" y2="32" stroke="#52525b" strokeWidth="1.5" strokeDasharray="3 3" />
+                    <circle cx="156" cy="32" r="2.2" fill="#71717a" />
+                  </>
+                )}
               </svg>
             </div>
           </div>
@@ -848,9 +866,10 @@ const SevenDayLedgerCard = ({ card, ctx, fmt, onCiteCard }) => {
 
           <div style={{ display: 'grid', gridTemplateColumns: `repeat(${ledgerDays.length}, 1fr)`, gap: '6px', alignItems: 'end', height: '74px', paddingTop: '8px' }}>
             {ledgerDays.map((d) => {
-              const pct = Math.max(14, Math.round((d.value / maxDayVal) * 100));
-              const isPeak = d.idx === peakDay?.idx;
-              const isLatest = d.idx === ledgerDays.length - 1;
+              const hasVolume = Number(weekTotal) > 0 && ledgerDays.some((x) => Number(x.value) > 0);
+              const pct = hasVolume && Number(d.value) > 0 ? Math.max(14, Math.round((d.value / maxDayVal) * 100)) : 8;
+              const isPeak = hasVolume && d.idx === peakDay?.idx;
+              const isLatest = hasVolume && d.idx === ledgerDays.length - 1;
               return (
                 <div
                   key={`bar-${d.idx}`}
@@ -1020,8 +1039,17 @@ const FlowChannelSplitCard = ({ card, ctx, fmt, onCiteCard }) => {
   const gw = ctx.gateway;
   const forex = ctx.forex;
 
-  const digitalPct = Math.round(Math.max(0, Math.min(100, Number(floatM.digital_tender_share_estimate || 0.32) * 100)));
-  const cashPct = Math.max(0, 100 - digitalPct);
+  const rawDigShare = floatM.digital_tender_share_estimate;
+  const digProv = String(floatM.digital_tender_share_provenance || '');
+  const isDigVerified = Boolean(floatM.is_digital_tender_verified);
+  const hasTenderSensor = digProv !== 'NO_CICO_OR_TENDER_SENSOR' && rawDigShare != null && Number.isFinite(Number(rawDigShare));
+  const digitalPct = hasTenderSensor ? Math.round(Math.max(0, Math.min(100, Number(rawDigShare) * 100))) : 0;
+  const cashPct = hasTenderSensor ? Math.max(0, 100 - digitalPct) : 0;
+  const tenderBadge = !hasTenderSensor
+    ? 'NO SENSOR'
+    : !isDigVerified
+    ? (digProv.includes('PRIOR') ? 'UNVERIFIED PRIOR' : 'ESTIMATED')
+    : null;
   const cicoNodes = Number(gw.cico_nodes_count ?? gw.mapped_cico_nodes ?? 0);
   const switchMs = Number(gw.switch_latency_ms ?? gw.sovereign_switch_latency_ms ?? 0);
   const dsoDays = floatM.days_sales_outstanding_dso;
@@ -1036,35 +1064,66 @@ const FlowChannelSplitCard = ({ card, ctx, fmt, onCiteCard }) => {
       live={false}
       onCiteCard={onCiteCard}
       deepMetrics={[
-        { label: 'Physical Cash', val: `${cashPct}%` },
-        { label: 'Digital Rails', val: `${digitalPct}%` },
+        { label: 'Physical Cash', val: hasTenderSensor ? `${cashPct}%` : 'N/A' },
+        { label: 'Digital Rails', val: hasTenderSensor ? `${digitalPct}%` : 'N/A' },
         { label: 'CICO Nodes', val: String(cicoNodes) },
         { label: 'Switch Ping', val: switchMs > 0 ? `${Math.round(switchMs)}ms` : '—' },
       ]}
       aiInsight={
         card?.ai_synthesis ||
         card?.summary ||
-        `${cashPct}% physical cash vs. ${digitalPct}% digital settlement across ${cicoNodes} verified nearby CICO nodes. In-transit float: ${fmt(inTransit, true)}${dsoDays != null ? ` (DSO ${dsoDays}d)` : ''}.`
+        (hasTenderSensor
+          ? `${cashPct}% physical cash vs. ${digitalPct}% digital settlement${tenderBadge ? ` (${tenderBadge.toLowerCase()})` : ''} across ${cicoNodes} verified nearby CICO nodes. In-transit float: ${fmt(inTransit, true)}${dsoDays != null ? ` (DSO ${dsoDays}d)` : ''}.`
+          : `No live tender-share sensor or split estimate observed for this corridor (${cicoNodes} nearby CICO nodes).`)
       }
     >
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: '8px' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-          <span style={{ fontFamily: mono, fontSize: '15px', fontWeight: '700', color: '#ffffff' }}>
-            {cashPct}% <span style={{ fontSize: '9.5px', color: '#71717a', fontWeight: '500' }}>CASH</span>
-          </span>
-          <span style={{ color: 'rgba(255,255,255,0.2)' }}>/</span>
-          <span style={{ fontFamily: mono, fontSize: '15px', fontWeight: '700', color: '#10b981' }}>
-            {digitalPct}% <span style={{ fontSize: '9.5px', color: '#71717a', fontWeight: '500' }}>DIGITAL</span>
-          </span>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: '8px', gap: '8px', flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+          {hasTenderSensor ? (
+            <>
+              <span style={{ fontFamily: mono, fontSize: '15px', fontWeight: '700', color: '#ffffff' }}>
+                {cashPct}% <span style={{ fontSize: '9.5px', color: '#71717a', fontWeight: '500' }}>CASH</span>
+              </span>
+              <span style={{ color: 'rgba(255,255,255,0.2)' }}>/</span>
+              <span style={{ fontFamily: mono, fontSize: '15px', fontWeight: '700', color: isDigVerified ? '#10b981' : '#a1a1aa' }}>
+                {digitalPct}% <span style={{ fontSize: '9.5px', color: '#71717a', fontWeight: '500' }}>DIGITAL</span>
+              </span>
+            </>
+          ) : (
+            <span style={{ fontFamily: mono, fontSize: '12px', fontWeight: '600', color: '#71717a' }}>
+              TENDER SPLIT UNAVAILABLE
+            </span>
+          )}
+          {tenderBadge && (
+            <span
+              style={{
+                fontFamily: mono,
+                fontSize: '8.5px',
+                fontWeight: '700',
+                letterSpacing: '0.04em',
+                color: hasTenderSensor ? '#f59e0b' : '#71717a',
+                background: hasTenderSensor ? 'rgba(245,158,11,0.10)' : 'rgba(255,255,255,0.04)',
+                border: hasTenderSensor ? '1px solid rgba(245,158,11,0.35)' : '1px solid rgba(255,255,255,0.10)',
+                borderRadius: '4px',
+                padding: '1px 5px',
+              }}
+            >
+              {tenderBadge}
+            </span>
+          )}
         </div>
         <span style={{ fontFamily: mono, fontSize: '9.5px', color: '#a1a1aa' }}>
           {cicoNodes} CICO · {switchMs > 0 ? `${Math.round(switchMs)}ms` : 'LIVE'}
         </span>
       </div>
 
-      <div style={{ display: 'flex', width: '100%', height: '6px', borderRadius: '3px', overflow: 'hidden', gap: '2px', background: '#0b0e0d', marginBottom: '10px' }}>
-        <div style={{ width: `${cashPct}%`, background: '#ffffff', transition: 'width 0.3s ease' }} />
-        <div style={{ width: `${digitalPct}%`, background: '#10b981', transition: 'width 0.3s ease' }} />
+      <div style={{ display: 'flex', width: '100%', height: '6px', borderRadius: '3px', overflow: 'hidden', gap: '2px', background: '#141918', marginBottom: '10px' }}>
+        {hasTenderSensor && (
+          <>
+            <div style={{ width: `${cashPct}%`, background: isDigVerified ? '#ffffff' : 'rgba(255,255,255,0.45)', transition: 'width 0.3s ease' }} />
+            <div style={{ width: `${digitalPct}%`, background: isDigVerified ? '#10b981' : 'rgba(16,185,129,0.45)', transition: 'width 0.3s ease' }} />
+          </>
+        )}
       </div>
 
       {rails.length > 0 && (

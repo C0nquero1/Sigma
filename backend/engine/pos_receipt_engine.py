@@ -101,10 +101,10 @@ class RealLifePOSReceiptEngine:
             scope_tag = f"NATIONAL_CURRENCY_RECEIPTS_{c_up}" if use_country_matched else f"CURRENCY_ONLY_RECEIPTS_{c_up}"
             receipt_confidence = "LOW_SAMPLE_NATIONAL"
             sample_sufficient = False
-        elif n_receipts < self.HIGH_CONFIDENCE_RECEIPTS:
+        elif n_receipts < max(15, self.HIGH_CONFIDENCE_RECEIPTS):
             scope_tag = f"NATIONAL_CURRENCY_RECEIPTS_{c_up}" if use_country_matched else f"CURRENCY_ONLY_RECEIPTS_{c_up}"
-            receipt_confidence = "MODERATE_SAMPLE_NATIONAL"
-            sample_sufficient = True
+            receipt_confidence = "LOW_SAMPLE_NATIONAL"
+            sample_sufficient = False
         else:
             scope_tag = f"NATIONAL_CURRENCY_RECEIPTS_{c_up}" if use_country_matched else f"CURRENCY_ONLY_RECEIPTS_{c_up}"
             receipt_confidence = "VERIFIED_NATIONAL_SAMPLE" if use_country_matched else "MODERATE_SAMPLE_CURRENCY"
@@ -119,6 +119,8 @@ class RealLifePOSReceiptEngine:
             "receipt_scope": scope_tag,
             "receipt_confidence": receipt_confidence,
             "receipt_sample_sufficient": sample_sufficient,
+            "is_corridor_local": False,
+            "receipt_scope_warning": "NATIONAL_OR_CURRENCY_SAMPLE_NOT_CORRIDOR_LOCAL" if n_receipts > 0 else "NO_PUBLIC_RECEIPTS",
         }
 
     async def _fetch_public_payment_switch_macro(

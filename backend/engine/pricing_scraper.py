@@ -1090,20 +1090,11 @@ class AbsolutePhysicalPricingEngine:
         ):
             use_live_only = True
 
-        if use_live_only:
-            composite_clearing_price = live_geo
-            is_price_empirically_verified = True
-            clearing_method = "LIVE_ONLY_GEOMETRIC_MEAN"
-        elif live_priced_sectors and blend_geo > 0:
-            composite_clearing_price = blend_geo
-            is_price_empirically_verified = True
-            clearing_method = "LIVE_BLENDED_PORTFOLIO_GEOMEAN"
-        else:
-            composite_clearing_price = 0.0
-            is_price_empirically_verified = False
-            clearing_method = "UNVERIFIED_ZERO"
-
         live_coverage_pct = round((len(live_priced_sectors) / max(1, len(portfolio))) * 100.0, 1)
+        is_price_empirically_verified = bool(live_priced_sectors) and (live_coverage_pct >= 75.0)
+        price_verification_tier = "FULL_LIVE" if is_price_empirically_verified else ("PARTIAL_LIVE" if live_priced_sectors else "UNVERIFIED_ZERO")
+        composite_clearing_price = live_geo if (live_priced_sectors and live_geo > 0) else 0.0
+        clearing_method = "LIVE_ONLY_GEOMETRIC_MEAN" if is_price_empirically_verified else ("PARTIAL_LIVE_ONLY_GEOMEAN" if (live_priced_sectors and live_geo > 0) else "UNVERIFIED_ZERO")
 
         sectors_log = ", ".join(
             f"{s['sector_name']}: {curr} {s['median_clearing_price_local']:,.2f} "
@@ -1111,7 +1102,7 @@ class AbsolutePhysicalPricingEngine:
             for s in priced_sectors
         )
         
-        if not is_price_empirically_verified and scope_mode == "SPECIFIC_COMMODITY" and _allow_ecosystem_fallback:
+        if total_verified_points == 0 and scope_mode == "SPECIFIC_COMMODITY" and _allow_ecosystem_fallback:
             logger.info(
                 f"🔄 Specific commodity '{commodity}' returned 0 verified listings; falling back to LOCATION_ECOSYSTEM."
             )
@@ -1137,14 +1128,18 @@ class AbsolutePhysicalPricingEngine:
             )
 
         logger.info(
-            f"💵 Physical Price Matrix Locked ({scope_mode} | Live PPP={ppp_ratio} | Live Coverage={live_coverage_pct}% | Verified={is_price_empirically_verified}): "
+            f"💵 Physical Price Matrix Locked ({scope_mode} | Live PPP={ppp_ratio} | Live Coverage={live_coverage_pct}% | Verified={is_price_empirically_verified} | Tier={price_verification_tier}): "
             f"{curr} {composite_clearing_price:,.2f} {clearing_method} "
             f"({total_verified_points} verified listings, {total_receipt_samples} OpenPrices receipts | Sectors: [{sectors_log}])"
         )
 
         return {
             "price": composite_clearing_price,
+            "clearing_method": clearing_method,
+            "live_only_geomean_local": live_geo,
+            "blended_geomean_local": blend_geo,
             "is_price_empirically_verified": is_price_empirically_verified,
+            "price_verification_tier": price_verification_tier,
             "currency": curr,
             "world_bank_ppp_price_level_ratio": ppp_ratio,
             "scope_mode": scope_mode,
@@ -1156,7 +1151,7 @@ class AbsolutePhysicalPricingEngine:
             "live_data_coverage_pct": live_coverage_pct,
             "basket_price_distribution": {
                 "p25_local": round(sum(p25_vals) / len(p25_vals), 2) if p25_vals else None,
-                "p50_clearing_local": composite_clearing_price if is_price_empirically_verified else None,
+                "p50_clearing_local": composite_clearing_price if (total_verified_points > 0 and composite_clearing_price > 0) else None,
                 "p75_local": round(sum(p75_vals) / len(p75_vals), 2) if p75_vals else None,
             },
             "provenance": (

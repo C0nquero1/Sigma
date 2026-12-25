@@ -29,9 +29,25 @@ _GENERAL_POI_QUALIFIER_GROUP = (
     r"(?:station|terminal|depot|junction|complex|hub|centre|center|square)"
 )
 _STREET_QUALIFIER_GROUP = (
-    r"(?:street|road|avenue|boulevard|lane|drive|way|alley|allee|rue|calle|"
-    r"avenida|rua|jalan)"
+    r"(?:street|st\.?|road|rd\.?|avenue|ave\.?|boulevard|blvd\.?|lane|ln\.?|"
+    r"drive|dr\.?|parkway|pkwy\.?|highway|hwy\.?|terrace|ter\.?|way|alley|"
+    r"allee|rue|calle|avenida|rua|jalan)"
 )
+_ADDRESS_NUM_PAT = re.compile(
+    r"\b(\d{2,6})\s+(?:[nsew]{1,2}\.?\s+)?(?:\d+(?:st|nd|rd|th)|[a-z]+)"
+    r"(?:\s+[a-z]+)?\s+(?:street|st\.?|road|rd\.?|avenue|ave\.?|boulevard|"
+    r"blvd\.?|lane|ln\.?|drive|dr\.?|parkway|pkwy\.?|way)\b",
+    re.IGNORECASE,
+)
+_CORRIDOR_NOISE_RE = re.compile(
+    r"\b(?:retail|commercial|shopping|trade|pedestrian|urban)\s+corridor\b|"
+    r"\bcorridor\b",
+    re.IGNORECASE,
+)
+_HIGHWAY_NOISE_VALS = {
+    "motorway", "trunk", "motorway_link", "trunk_link", "primary_link",
+    "secondary_link", "tertiary_link", "industrial",
+}
 _PREFIX_POI_GROUP = (
     r"(?:mercado|mercato|mercadillo|souk|souq|bazaar|bazar|plaza|mall|galleria|"
     r"pasar|feira|feirinha|galerie|galeria)"
@@ -126,7 +142,14 @@ def _restore_venue_qualifier(
     Leaves pure district/city prompts ('Wuse, Abuja', 'Kano') untouched.
     """
     sub = (subdistrict or "").strip()
+    pc = (raw_prompt or "").strip()
+    m_ap = _ADDRESS_NUM_PAT.search(pc) if pc else None
+    rqh = raw_loc_query.split(",", 1)[0].strip() if raw_loc_query else ""
+    if m_ap and not _ADDRESS_NUM_PAT.search(sub):
+        return rqh if (rqh and _ADDRESS_NUM_PAT.search(rqh) and len(rqh.split()) <= 7) else m_ap.group(0).strip()
     if not sub or _POI_QUALIFIER_PAT.search(sub):
+        if rqh and _ADDRESS_NUM_PAT.search(rqh) and not _ADDRESS_NUM_PAT.search(sub) and len(rqh.split()) <= 7:
+            return rqh
         return sub
 
     sub_low = sub.lower()
@@ -207,6 +230,8 @@ def _score_and_classify_candidate(
     wants_street: bool,
     city_anchor: Optional[Tuple[float, float]],
     arcgis_addr_type: str = "",
+    wants_address: bool = False,
+    street_number: str = "",
 ) -> Tuple[int, bool]:
     """
     Scores any geocoder candidate (Photon, LocationIQ, ArcGIS, Nominatim) and returns
@@ -272,6 +297,23 @@ def _score_and_classify_candidate(
 
     if v_low in ("monument", "memorial", "city", "administrative", "county", "state"):
         score -= 5
+    if v_low in _HIGHWAY_NOISE_VALS:
+        score -= 14
+
+    has_exact_addr_num = bool(
+        street_number and re.search(rf"\b{re.escape(street_number)}\b", full_low)
+    )
+    if wants_address:
+        if has_exact_addr_num:
+            score += 18
+        else:
+            score -= 15
+        if arc_low in ("pointaddress", "streetaddress", "subaddress"):
+            score += 14
+        elif arc_low in ("poi", "streetname") and has_exact_addr_num:
+            score += 6
+        elif is_broad_admin:
+            score -= 18
 
     if city_anchor:
         d_km = _haversine_km(city_anchor[0], city_anchor[1], lat_f, lon_f)
@@ -279,14 +321,27 @@ def _score_and_classify_candidate(
             score += 8
         elif d_km <= 12.0:
             score += 4
-        elif d_km > 25.0:
+        elif d_km <= 25.0 and wants_address and has_exact_addr_num:
+            score += 2
+        elif d_km > 35.0:
             score -= 12
-        elif d_km > 18.0:
-            score -= 7
+        elif d_km > 25.0 and not (wants_address and has_exact_addr_num):
+            score -= 8
 
-    # Classify whether this candidate is truly a specific POI match
-    is_specific = True
-    if wants_market:
+    # Classify whether this candidate is truly a specific POI/address match
+    is_specific = False
+    if v_low in _HIGHWAY_NOISE_VALS:
+        is_specific = False
+    elif wants_address:
+        if is_broad_admin:
+            is_specific = False
+        elif arc_low in ("pointaddress", "streetaddress", "subaddress") and (has_exact_addr_num or has_q_tok):
+            is_specific = True
+        elif has_exact_addr_num and has_q_tok:
+            is_specific = True
+        else:
+            is_specific = False
+    elif wants_market:
         if _NOISE_NAME_PAT.search(n_low) and not _NOISE_NAME_PAT.search(q_low):
             is_specific = False
         elif v_low in _NOISE_POI_VALS and not re.search(rf"\b{re.escape(v_low.replace('_', ' '))}\b", q_low):
@@ -301,15 +356,19 @@ def _score_and_classify_candidate(
             or (arc_low == "poi" and has_any_poi_noun)
         ):
             is_specific = True
-        else:
-            is_specific = False
     elif wants_street:
         if not has_q_tok or is_broad_admin:
             is_specific = False
-        elif (k_low == "highway" and v_low not in _NOISE_POI_VALS) or has_street_noun or arc_low == "streetname":
+        elif (k_low == "highway" and v_low not in _NOISE_POI_VALS and v_low not in _HIGHWAY_NOISE_VALS) or has_street_noun or arc_low in ("streetname", "pointaddress", "streetaddress"):
             is_specific = True
-        else:
-            is_specific = False
+    else:
+        if (
+            has_q_tok
+            and not is_broad_admin
+            and v_low not in _NOISE_POI_VALS
+            and not (_NOISE_NAME_PAT.search(n_low) and not _NOISE_NAME_PAT.search(q_low))
+        ):
+            is_specific = True
 
     return score, is_specific
 
@@ -403,7 +462,7 @@ async def _pre_verify_physical_location(
     if not clean_q:
         return None
 
-    cache_key = f"geo_v5:{clean_q.lower()}_{(city_hint or '').lower()}_{(country_iso2 or '').lower()}"
+    cache_key = f"geo_v7:{clean_q.lower()}_{(city_hint or '').lower()}_{(country_iso2 or '').lower()}"
     if cache_key in LOCATION_CACHE:
         return LOCATION_CACHE[cache_key]
 
@@ -415,10 +474,14 @@ async def _pre_verify_physical_location(
 
     city_anchor = await _resolve_city_anchor(city_hint or clean_q, country_iso2)
     q_low = clean_q.lower()
-    q_tokens = _extract_query_tokens(clean_q)
+    addr_match = _ADDRESS_NUM_PAT.search(clean_q)
+    street_num = addr_match.group(1) if addr_match else ""
+    wants_address = bool(street_num)
+    clean_no_corridor = re.sub(r"\s{2,}", " ", _CORRIDOR_NOISE_RE.sub("", clean_q)).strip(" ,.-")
+    q_tokens = _extract_query_tokens(clean_no_corridor or clean_q)
     wants_market = bool(_MARKET_PAT.search(q_low))
-    wants_street = bool(_STREET_PAT.search(q_low))
-    is_poi_query = wants_market or wants_street
+    wants_street = bool(_STREET_PAT.search(q_low)) or wants_address
+    is_poi_query = wants_market or wants_street or wants_address
 
     def _within_city(lat_c: float, lon_c: float) -> bool:
         if not city_anchor:
@@ -441,12 +504,24 @@ async def _pre_verify_physical_location(
         return out
 
     stripped_q = re.sub(r"^(?:calle|avenida|av\.?|rua|rue)\s+", "", clean_q, flags=re.IGNORECASE).strip()
+    no_corr_full = (
+        f"{clean_no_corridor}, {city_hint}"
+        if (clean_no_corridor and city_hint and city_hint.lower() not in clean_no_corridor.lower())
+        else clean_no_corridor
+    )
+    no_corr_cc = (
+        f"{no_corr_full}, {country_iso2.upper()}"
+        if (no_corr_full and country_iso2 and len(country_iso2) == 2)
+        else no_corr_full
+    )
     poi_variants = _dedupe([
+        no_corr_full if (clean_no_corridor and clean_no_corridor.lower() != clean_q.lower()) else None,
+        clean_no_corridor if (clean_no_corridor and clean_no_corridor.lower() != clean_q.lower()) else None,
         full_q,
         clean_q,
         f"{stripped_q}, {city_hint}" if (stripped_q and stripped_q.lower() != clean_q.lower() and city_hint) else None,
     ])
-    full_variants_cc = _dedupe([full_q_cc, full_q, clean_q])
+    full_variants_cc = _dedupe([no_corr_cc, no_corr_full, full_q_cc, full_q, clean_q])
 
     # Tuple format: (lat, lon, cc_val, d_km, source_name, score)
     best_distant_poi: Optional[Tuple[float, float, Optional[str], float, str, int]] = None
@@ -479,9 +554,10 @@ async def _pre_verify_physical_location(
             return None
         d_km = _haversine_km(city_anchor[0], city_anchor[1], lat_f, lon_f) if city_anchor else 0.0
         cand = (round(lat_f, 6), round(lon_f, 6), cc_val, d_km, source_name, score)
+        accept_radius_km = 30.0 if (wants_address and score >= 16) else 12.0
         if is_specific_poi:
-            if not city_anchor or d_km <= 12.0:
-                return _commit(lat_f, lon_f, cc_val, source_name, ttl=2592000, tag="POI" if is_poi_query else "")
+            if not city_anchor or d_km <= accept_radius_km:
+                return _commit(lat_f, lon_f, cc_val, source_name, ttl=2592000, tag="ADDR" if wants_address else ("POI" if is_poi_query else ""))
             if _better(best_distant_poi, cand):
                 best_distant_poi = cand
             return None
@@ -494,6 +570,66 @@ async def _pre_verify_physical_location(
         return None
 
     async with httpx.AsyncClient(timeout=6.5, headers=HEADERS) as client:
+        # ------------------------------------------------------------------
+        # TIER 0 (Numbered Street Addresses Only): Esri ArcGIS Rooftop Pin
+        # ------------------------------------------------------------------
+        if wants_address:
+            for variant in full_variants_cc[:3]:
+                try:
+                    arc_p: Dict[str, Any] = {
+                        "SingleLine": variant,
+                        "maxLocations": 6,
+                        "outFields": "Country,Addr_type,Match_addr",
+                        "f": "json",
+                    }
+                    if city_anchor:
+                        arc_p["location"] = f"{city_anchor[1]},{city_anchor[0]}"
+                    r_a0 = await client.get(
+                        "https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/findAddressCandidates",
+                        params=arc_p,
+                    )
+                    if r_a0.status_code == 200:
+                        scored_a0 = []
+                        for cand in r_a0.json().get("candidates", []):
+                            loc = cand.get("location", {})
+                            c_lat, c_lon = loc.get("y"), loc.get("x")
+                            if c_lat is None or c_lon is None:
+                                continue
+                            lat_f, lon_f = float(c_lat), float(c_lon)
+                            if not _within_city(lat_f, lon_f):
+                                continue
+                            attrs = cand.get("attributes") or {}
+                            match_addr = str(attrs.get("Match_addr") or cand.get("address") or "")
+                            addr_type = str(attrs.get("Addr_type") or "")
+                            prim = match_addr.split(",", 1)[0].strip()
+                            sc, spec = _score_and_classify_candidate(
+                                primary_name=prim,
+                                full_label=match_addr,
+                                osm_key="",
+                                osm_val="",
+                                lat_f=lat_f,
+                                lon_f=lon_f,
+                                clean_q=clean_q,
+                                q_tokens=q_tokens,
+                                wants_market=wants_market,
+                                wants_street=wants_street,
+                                city_anchor=city_anchor,
+                                arcgis_addr_type=addr_type,
+                                wants_address=wants_address,
+                                street_number=street_num,
+                            )
+                            scored_a0.append((spec, sc, lat_f, lon_f, addr_type))
+                        scored_a0.sort(key=lambda x: (1 if x[0] else 0, x[1]), reverse=True)
+                        if scored_a0 and scored_a0[0][0] and scored_a0[0][1] >= 16:
+                            _, sc0, lat0, lon0, at0 = scored_a0[0]
+                            accepted = _record_or_accept(
+                                lat0, lon0, country_iso2, f"Esri ArcGIS ({at0})", score=sc0, is_specific_poi=True
+                            )
+                            if accepted:
+                                return accepted
+                except Exception as e:
+                    logger.debug(f"ArcGIS Tier-0 address pivot ({variant}): {e}")
+
         # ------------------------------------------------------------------
         # TIER 1: Photon Komoot OpenStreetMap API (City-Biased & POI-Ranked)
         # ------------------------------------------------------------------
@@ -545,6 +681,8 @@ async def _pre_verify_physical_location(
                             wants_market=wants_market,
                             wants_street=wants_street,
                             city_anchor=city_anchor,
+                            wants_address=wants_address,
+                            street_number=street_num,
                         )
                         scored_feats.append((spec, sc, lat_f, lon_f, cc_feat))
                     scored_feats.sort(key=lambda x: (1 if x[0] else 0, x[1]), reverse=True)
@@ -598,6 +736,8 @@ async def _pre_verify_physical_location(
                                 wants_market=wants_market,
                                 wants_street=wants_street,
                                 city_anchor=city_anchor,
+                                wants_address=wants_address,
+                                street_number=street_num,
                             )
                             scored_liq.append((spec, sc, lat_f, lon_f, cc_item))
                         scored_liq.sort(key=lambda x: (1 if x[0] else 0, x[1]), reverse=True)
@@ -653,6 +793,8 @@ async def _pre_verify_physical_location(
                             wants_street=wants_street,
                             city_anchor=city_anchor,
                             arcgis_addr_type=addr_type,
+                            wants_address=wants_address,
+                            street_number=street_num,
                         )
                         scored_arc.append((spec, sc, lat_f, lon_f))
                     scored_arc.sort(key=lambda x: (1 if x[0] else 0, x[1]), reverse=True)
@@ -698,6 +840,8 @@ async def _pre_verify_physical_location(
                                 wants_market=wants_market,
                                 wants_street=wants_street,
                                 city_anchor=city_anchor,
+                                wants_address=wants_address,
+                                street_number=street_num,
                             )
                             scored_nom.append((spec, sc, lat_f, lon_f, cc_item))
                         scored_nom.sort(key=lambda x: (1 if x[0] else 0, x[1]), reverse=True)
@@ -764,7 +908,7 @@ async def compile_user_prompt(
     prompt = (
         "Extract the physical target location and economic commodity from the user prompt below.\n"
         f"User Prompt: {raw_prompt}\n\n"
-        "CRITICAL: Preserve venue type nouns (Market, Mall, Plaza, Bazaar, Souk, Mercado, Mercato, "
+        "CRITICAL: Preserve leading street/building numbers and directionals (e.g. 2090 NW 107th Avenue, 3600 Le Jeune Road, 320 Central Main Street) in BOTH raw_location_query and inferred_subdistrict--never drop house numbers. Preserve venue type nouns (Market, Mall, Plaza, Bazaar, Souk, Mercado, Mercato, "
         "Pasar, Arcade, Terminal, Station, Junction, Square, Street, Road) inside "
         "inferred_subdistrict whenever present in the user prompt—never shorten 'X Market' to just 'X'. "
         "Strip analytics/intent words (cashflow, check, footfall, retail footfall, traffic, velocity, "

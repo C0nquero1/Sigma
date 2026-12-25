@@ -754,7 +754,7 @@ async def _execute_street_intelligence(
 
         # Step 7: Dynamic LLM Executive Synthesis + 12-Card Orchestrator, Reality Delta & Commercial Actions (Concurrent!)
         intent_type = getattr(plan.economic, "intent_type", "cashflow_location")
-        display_location = f"{target_loc}, {city_name_str}".strip(", ") if target_loc else city_info.get("city_name", "Target Zone")
+        display_location = (target_loc if (city_name_str and city_name_str.lower() in target_loc.lower()) else f"{target_loc}, {city_name_str}".strip(", ")) if target_loc else city_info.get("city_name", "Target Zone")
         cap_state = str((capacity_payload or {}).get("depletion_state") or "").upper()
         structural_limit_flag = cap_state in ("DEPLETED", "CRITICAL_STOCKOUT", "LIMIT_REACHED")
 
@@ -810,10 +810,12 @@ async def _execute_street_intelligence(
 
         elapsed_time = time.time() - start_time
         city_info["port_corridor"] = (nearest_port or {}).get("port_name", "INLAND_CORRIDOR")
+        city_info["display_location"] = display_location
 
         final_payload = {
             "status": "TARGET_LOCKED",
             "execution_time_seconds": round(elapsed_time, 2),
+            "display_location": display_location,
             "city_overview": city_info,
             "chat_ui": {"target_locked_subtitle": synthesis_data["chat_subtitle"]},
             "data_overview_ui": build_overview_ui(plan, metrics_payload, gateway_payload, local_currency),
@@ -939,6 +941,33 @@ async def render_living_citation_svg(ref_id: str):
         content=svg_markup,
         media_type="image/svg+xml",
         headers={"Cache-Control": "public, max-age=300"},
+    )
+
+
+@app.get("/api/v1/embed/{ref_id}.png")
+async def render_living_citation_png(ref_id: str, allow_unverified: bool = False):
+    """Renders a 1200x630 email-safe PNG card (blocks zero-price unverified cards by default)."""
+    record = citation_ledger.get_citation(ref_id)
+    if not record:
+        raise HTTPException(status_code=404, detail=f"Citation reference '{ref_id}' not found.")
+    summ = record.get("frozen_summary") or {}
+    daily_cf = float(summ.get("projected_daily_cashflow_local", 0.0) or 0.0)
+    pts = int(summ.get("verified_price_points", 0) or 0)
+    tier = str(summ.get("price_verification_tier") or "UNKNOWN")
+    is_verified = (daily_cf > 0.0 and pts > 0 and tier != "UNVERIFIED_ZERO")
+    if not is_verified and not allow_unverified:
+        raise HTTPException(
+            status_code=422,
+            detail="Blocked unverified/zero-price citation card for email embed (pass ?allow_unverified=true to preview).",
+        )
+    png_bytes = citation_ledger.render_embed_png(record)
+    return Response(
+        content=png_bytes,
+        media_type="image/png",
+        headers={
+            "Cache-Control": "public, max-age=300",
+            "X-1ntegr-Citation-Verified": "true" if is_verified else "false",
+        },
     )
 
 

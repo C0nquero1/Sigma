@@ -533,6 +533,8 @@ class LiveOccupancyBrowser:
         if os.getenv("ENABLE_GMAPS_PLAYWRIGHT", "false").strip().lower() != "true":
             return {}
 
+        if time.monotonic() < float(getattr(cls, "_limited_view_cooldown_until", 0.0)):
+            return {"browser_verified": False, "observed_live_busyness_pct": None, "observed_current_hour_occupancy_pct": None, "observed_trading_window_occupancy_pct": None, "live_occupancy_status_text": None, "hourly_histogram": {}, "limited_view_cooldown": True}
         state_path = _resolve_storage_state_path()
         raw_profile = os.getenv("GMAPS_PROFILE_DIR", "secrets/gmaps_profile").strip()
         profile_path = Path(raw_profile)
@@ -783,6 +785,13 @@ class LiveOccupancyBrowser:
                         "has_limited_view_txt": "limited view" in low_body,
                         "has_login_link": has_login_link,
                     }
+                    if diag_info["has_limited_view_txt"] and diag_info["busy_arias"] == 0 and not parsed_xhr:
+                        cls._limited_view_streak = int(getattr(cls, "_limited_view_streak", 0)) + 1
+                        if cls._limited_view_streak >= 2:
+                            cls._limited_view_cooldown_until = time.monotonic() + 900.0
+                            logger.warning("[WARN] GMaps Limited View 2x; 15m cooldown armed.")
+                    elif diag_info["busy_arias"] > 0 or parsed_xhr:
+                        cls._limited_view_streak = 0; cls._limited_view_cooldown_until = 0.0
             except Exception as e:
                 logger.warning(f"⚠️ GMaps Playwright persistent fallback error ({venue_name}): {type(e).__name__}: {e}")
             finally:
@@ -796,17 +805,17 @@ class LiveOccupancyBrowser:
                         try:
                             for pg in list(target_ctx.pages):
                                 try:
-                                    await asyncio.wait_for(pg.unroute_all(behavior="ignoreErrors"), timeout=2.0)
+                                    await asyncio.wait_for(pg.unroute_all(behavior="ignoreErrors"), timeout=1.5)
                                 except Exception:
                                     pass
                                 try:
-                                    await asyncio.wait_for(pg.close(), timeout=2.0)
+                                    await asyncio.wait_for(pg.close(), timeout=1.5)
                                 except Exception:
                                     pass
                         except Exception:
                             pass
                         try:
-                            await asyncio.wait_for(target_ctx.close(), timeout=4.0)
+                            await asyncio.wait_for(target_ctx.close(), timeout=2.5)
                         except Exception:
                             pass
 
@@ -816,7 +825,11 @@ class LiveOccupancyBrowser:
                         try:
                             t = asyncio.create_task(_teardown_ctx(ctx_to_close))
                             cls._cleanup_tasks.add(t)
-                            t.add_done_callback(cls._cleanup_tasks.discard)
+                            def _dr(_f):
+                                cls._cleanup_tasks.discard(_f)
+                                try: _f.exception()
+                                except BaseException: pass
+                            t.add_done_callback(_dr)
                         except Exception:
                             pass
                         raise
