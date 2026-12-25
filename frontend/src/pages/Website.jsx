@@ -818,11 +818,12 @@ export default function Website({ onNavigate }) {
             style={{ display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap', paddingTop: '4px' }}
           >
             <button
-              onClick={() => enterPlatform('signup')}
+              type="button"
+              onClick={() => onNavigate && onNavigate('login')}
               style={{
-                background: 'rgba(2, 44, 22, 0.45)',
-                color: '#ecfdf5',
-                border: '1px solid rgba(16, 185, 129, 0.4)',
+                background: '#ffffff',
+                color: '#000000',
+                border: '1px solid #ffffff',
                 padding: '9px 18px',
                 borderRadius: '100px',
                 fontSize: '12.5px',
@@ -835,7 +836,7 @@ export default function Website({ onNavigate }) {
               }}
               className="btn-scale"
             >
-              Launch 1ntegr Platform <ArrowRight size={13} />
+              Sign in <ArrowRight size={13} />
             </button>
             <a
               href="#sensors"
