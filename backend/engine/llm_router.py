@@ -422,7 +422,7 @@ class ResilientFreeLLMRouter:
         except Exception:
             return None
 
-    def _classify_429(self, headers: Any, body_text: str) -> Tuple[float, bool, str]:
+    def _classify_429(self, headers: Any, body_text: str) -> tuple[float, bool, str]:
         import re
         hl = {str(k).lower(): str(v) for k, v in (headers or {}).items()}
         bl = (body_text or "").lower()
