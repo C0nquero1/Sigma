@@ -35,8 +35,9 @@ class GroundTruthCalibrator:
         return 0.0
 
     async def _query_secondary_overpass_mirror(self, lat: float, lon: float) -> Dict[str, int]:
+        from engine.llm_router import llm_router
         overpass_ql = f"""
-        [out:json][timeout:5];
+        [out:json][timeout:8][maxsize:16777216];
         (
           nwr["shop"](around:350,{lat},{lon});
           nwr["amenity"~"marketplace|restaurant|cafe|fast_food|bank|pharmacy"](around:350,{lat},{lon});
@@ -44,12 +45,21 @@ class GroundTruthCalibrator:
         );
         out tags;
         """
-        async with httpx.AsyncClient(timeout=6.0, headers={"User-Agent": "StreetAI-GroundTruth/9.0"}) as client:
-            for mirror_url in SECONDARY_OVERPASS_MIRRORS:
-                try:
-                    resp = await client.post(mirror_url, data={"data": overpass_ql})
-                    if resp.status_code == 200:
-                        elements = resp.json().get("elements", [])
+        ovp = LiveInfrastructureEngine()
+        all_eps = ovp._build_overpass_endpoints()
+        now_m = time.monotonic()
+        active_eps = [
+            ep for ep in all_eps
+            if LiveInfrastructureEngine._overpass_mirror_cooldowns.get(ep[0], 0.0) <= now_m
+        ] or all_eps
+        async with llm_router.get_overpass_semaphore():
+            async with httpx.AsyncClient(timeout=httpx.Timeout(9.5, connect=3.0), headers=ovp.headers) as client:
+                for label, mirror_url, pool_ref, key_used in active_eps[:3]:
+                    try:
+                        resp = await client.post(mirror_url, data={"data": overpass_ql})
+                        elements = ovp._parse_overpass_response(resp, label, pool_ref, key_used)
+                        if elements is None:
+                            continue
                         shops = 0
                         buildings = 0
                         for el in elements:
@@ -60,8 +70,9 @@ class GroundTruthCalibrator:
                                 buildings += 1
                         if (shops + buildings) > 0:
                             return {"shops": shops, "buildings": buildings}
-                except Exception as e:
-                    logger.debug(f"Secondary Overpass mirror {mirror_url} pivot: {e}")
+                    except Exception as e:
+                        LiveInfrastructureEngine._overpass_mirror_cooldowns[label] = time.monotonic() + 240.0
+                        logger.debug(f"Secondary Overpass mirror {label} pivot: {type(e).__name__}: {e}")
         return {"shops": 0, "buildings": 0}
 
     async def calculate_dynamic_multiplier(self, h3_cell: str, lat: float, lon: float) -> float:

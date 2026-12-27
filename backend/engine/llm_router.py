@@ -397,6 +397,96 @@ class ResilientFreeLLMRouter:
                     return None
         return None
 
+    @staticmethod
+    def _parse_wait_seconds(raw: Optional[str]) -> Optional[float]:
+        import re
+        from datetime import datetime, timezone
+        from email.utils import parsedate_to_datetime
+        s = (raw or "").strip()
+        if not s:
+            return None
+        try:
+            return max(0.0, float(s))
+        except ValueError:
+            pass
+        compact = re.sub(r"\s+", "", s.lower())
+        m = re.fullmatch(r"(?:(\d+(?:\.\d+)?)h)?(?:(\d+(?:\.\d+)?)m(?!s))?(?:(\d+(?:\.\d+)?)s)?(?:(\d+(?:\.\d+)?)ms)?", compact)
+        if m and any(m.groups()):
+            h, mn, sec, ms = (float(g) if g else 0.0 for g in m.groups())
+            return h * 3600.0 + mn * 60.0 + sec + ms / 1000.0
+        try:
+            dt = parsedate_to_datetime(s)
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            return max(0.0, (dt - datetime.now(timezone.utc)).total_seconds())
+        except Exception:
+            return None
+
+    def _classify_429(self, headers: Any, body_text: str) -> Tuple[float, bool, str]:
+        import re
+        hl = {str(k).lower(): str(v) for k, v in (headers or {}).items()}
+        bl = (body_text or "").lower()
+        ra = self._parse_wait_seconds(hl.get("retry-after"))
+        rst_req = self._parse_wait_seconds(hl.get("x-ratelimit-reset-requests"))
+        rst_tok = self._parse_wait_seconds(hl.get("x-ratelimit-reset-tokens"))
+        rem_req = hl.get("x-ratelimit-remaining-requests")
+        body_wait = None
+        mw = re.search(r"try again in\s+([0-9hms.\s]+)", bl)
+        if mw:
+            body_wait = self._parse_wait_seconds(mw.group(1).rstrip(".,; "))
+        cands = [x for x in (ra, body_wait) if x is not None and x > 0]
+        if rem_req == "0" and rst_req is not None and rst_req > 0:
+            cands.append(rst_req)
+        wait_s = max(cands) if cands else (rst_req or rst_tok)
+        daily_toks = ("per day", "tokens per day", "requests per day", " tpd", " rpd", "daily", "quota exceeded", "billing")
+        is_daily = (
+            any(tok in bl for tok in daily_toks)
+            or (rem_req == "0" and (rst_req or 0.0) > 120.0)
+            or (wait_s is not None and wait_s >= 300.0)
+        )
+        if is_daily:
+            cd = max(300.0, min(wait_s if wait_s is not None else 3600.0, 86400.0))
+            return cd, True, "daily_or_long"
+        cd = max(15.0, min(wait_s if wait_s is not None else 65.0, 300.0))
+        return cd, False, "rpm_or_tpm"
+
+    def _is_route_cooled(self, pid: str, now_ts: float) -> bool:
+        if pid not in self._cooldowns:
+            until = 0.0
+            try:
+                persisted = self.get_cached(f"llm_cd_v1:{pid}")
+                if isinstance(persisted, dict) and persisted.get("until"):
+                    until = float(persisted["until"])
+            except Exception:
+                pass
+            self._cooldowns[pid] = until
+        return self._cooldowns.get(pid, 0.0) > now_ts
+
+    def _mark_route_cooldown(self, pid: str, seconds: float, persist: bool = False) -> None:
+        until = time.time() + seconds
+        self._cooldowns[pid] = max(self._cooldowns.get(pid, 0.0), until)
+        if persist and seconds >= 300.0:
+            try:
+                self.set_cached(f"llm_cd_v1:{pid}", {"until": until}, ttl_seconds=int(seconds))
+            except Exception:
+                pass
+
+    def _maybe_cooldown_from_headers(self, pid: str, headers: Any, needed_tokens: int) -> None:
+        hl = {str(k).lower(): str(v) for k, v in (headers or {}).items()}
+        try:
+            rem_r = hl.get("x-ratelimit-remaining-requests")
+            if rem_r is not None and int(float(rem_r)) <= 0:
+                rst_r = self._parse_wait_seconds(hl.get("x-ratelimit-reset-requests")) or 60.0
+                cd = max(5.0, min(rst_r, 86400.0))
+                self._mark_route_cooldown(pid, cd, persist=(cd >= 300.0))
+            rem_t = hl.get("x-ratelimit-remaining-tokens")
+            if rem_t is not None and int(float(rem_t)) < needed_tokens:
+                rst_t = self._parse_wait_seconds(hl.get("x-ratelimit-reset-tokens")) or 60.0
+                cd = max(5.0, min(rst_t, 3600.0))
+                self._mark_route_cooldown(pid, cd, persist=(cd >= 300.0))
+        except Exception:
+            pass
+
     async def complete_json(
         self,
         prompt: str,
@@ -417,6 +507,8 @@ class ResilientFreeLLMRouter:
         now = time.time()
         n = len(self.providers)
         start_i = ResilientFreeLLMRouter._rr_index % n
+        fam_429: Dict[str, int] = {}
+        acct_429 = set()
 
         _deadline = time.monotonic() + 28.0
         async with httpx.AsyncClient(timeout=httpx.Timeout(12.0, connect=4.0)) as client:
@@ -425,7 +517,11 @@ class ResilientFreeLLMRouter:
                     break
                 prov = self.providers[(start_i + offset) % n]
                 pid = prov["id"]
-                if self._cooldowns.get(pid, 0.0) > now:
+                fam = pid.split("_", 1)[0]
+                acct = "_".join(pid.split("_", 2)[:2])
+                if fam_429.get(fam, 0) >= 6 or acct in acct_429:
+                    continue
+                if self._is_route_cooled(pid, time.time()):
                     continue
 
                 headers = {
@@ -459,8 +555,12 @@ class ResilientFreeLLMRouter:
                         res = await client.post(prov["url"], headers=headers, json=body)
 
                     if res.status_code == 429:
-                        self._cooldowns[pid] = time.time() + 65.0
-                        logger.warning(f"⚡ LLM provider {pid} hit 429; cooling down 65s and failing over.")
+                        cd_s, is_daily, reason = self._classify_429(res.headers, res.text or "")
+                        self._mark_route_cooldown(pid, cd_s, persist=is_daily)
+                        fam_429[fam] = fam_429.get(fam, 0) + 1
+                        acct_429.add(acct)
+                        tag = "DAILY" if is_daily else "RATE"
+                        logger.warning(f"LLM provider {pid} hit 429 [{tag}:{reason}]; cooldown {cd_s:.0f}s (persisted={is_daily}).")
                         continue
                     if res.status_code == 404:
                         self._cooldowns[pid] = time.time() + 86400.0
@@ -478,6 +578,7 @@ class ResilientFreeLLMRouter:
                             logger.warning(f"⚡ LLM provider {pid} returned HTTP 400: {res.text[:160]}")
                         continue
                     if res.status_code == 200:
+                        self._maybe_cooldown_from_headers(pid, res.headers, eff_max_tokens)
                         raw_txt = res.json()["choices"][0]["message"]["content"] or ""
                         parsed = self._extract_json_object(raw_txt)
                         if parsed:

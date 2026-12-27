@@ -199,7 +199,7 @@ class LiveInfrastructureEngine:
 
     def __init__(self):
         self.headers = {
-            "User-Agent": "StreetAI-OvertureMultiplexer/9.6 (https://streetai.io; contact@streetai.io) httpx/0.27"
+            "User-Agent": "StreetAI-OvertureMultiplexer/9.7 (https://streetai.io; contact@streetai.io)"
         }
         self.browser_headers = {
             "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
@@ -368,22 +368,97 @@ class LiveInfrastructureEngine:
         pts = [(float(pt["lon"]) * kx, float(pt["lat"]) * ky) for pt in geom if "lat" in pt and "lon" in pt]
         return 0.0 if len(pts) < 3 else abs(sum(pts[i][0]*pts[(i+1)%len(pts)][1]-pts[(i+1)%len(pts)][0]*pts[i][1] for i in range(len(pts))))*0.5
 
+    @staticmethod
+    def _parse_retry_after_sec(headers: Any) -> Optional[float]:
+        from datetime import datetime, timezone
+        from email.utils import parsedate_to_datetime
+        hl = {str(k).lower(): str(v) for k, v in (headers or {}).items()}
+        s = (hl.get("retry-after") or "").strip()
+        if not s:
+            return None
+        try:
+            return max(0.0, float(s))
+        except ValueError:
+            pass
+        try:
+            dt = parsedate_to_datetime(s)
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            return max(0.0, (dt - datetime.now(timezone.utc)).total_seconds())
+        except Exception:
+            return None
+
+    def _parse_overpass_response(
+        self, res: Any, label: str, pool_ref: Optional[Any] = None, key_used: Optional[str] = None, max_age_days: float = 45.0
+    ) -> Optional[List[Dict[str, Any]]]:
+        from datetime import datetime, timezone
+        sc = res.status_code
+        if sc == 200:
+            try:
+                payload = res.json()
+            except Exception as e:
+                LiveInfrastructureEngine._overpass_mirror_cooldowns[label] = time.monotonic() + 180.0
+                logger.warning(f"Overpass {label} invalid JSON ({type(e).__name__}); cooling down 180s.")
+                return None
+            if not isinstance(payload, dict):
+                return None
+            remark = str(payload.get("remark") or "").strip()
+            rl = remark.lower()
+            if remark and any(tok in rl for tok in ("runtime error", "timeout", "out of memory", "too busy", "rate limited")):
+                LiveInfrastructureEngine._overpass_mirror_cooldowns[label] = time.monotonic() + 180.0
+                logger.warning(f"Overpass {label} HTTP 200 remark error: {remark[:120]}; cooling down 180s.")
+                return None
+            ts_raw = str((payload.get("osm3s") or {}).get("timestamp_osm_base") or "").strip()
+            if ts_raw:
+                try:
+                    dt = datetime.fromisoformat(ts_raw.replace("Z", "+00:00"))
+                    if dt.tzinfo is None:
+                        dt = dt.replace(tzinfo=timezone.utc)
+                    age_days = (datetime.now(timezone.utc) - dt).total_seconds() / 86400.0
+                    if age_days > max_age_days:
+                        LiveInfrastructureEngine._overpass_mirror_cooldowns[label] = time.monotonic() + 3600.0
+                        logger.warning(f"Overpass {label} stale osm_base ({age_days:.0f}d old: {ts_raw}); cooling down 1h.")
+                        return None
+                except Exception:
+                    pass
+            els = payload.get("elements", [])
+            return els if isinstance(els, list) else None
+        ra = self._parse_retry_after_sec(res.headers)
+        if sc in (401, 403, 406):
+            cd = 900.0
+            if pool_ref is not None and key_used and sc != 406:
+                pool_ref.mark_cooldown(key_used, cd)
+            LiveInfrastructureEngine._overpass_mirror_cooldowns[label] = time.monotonic() + cd
+            logger.warning(f"Overpass {label} returned HTTP {sc}; cooling down {cd:.0f}s.")
+            return None
+        if sc == 429:
+            cd = max(30.0, min(ra if ra is not None else 180.0, 3600.0))
+            if pool_ref is not None and key_used:
+                pool_ref.mark_cooldown(key_used, cd)
+            LiveInfrastructureEngine._overpass_mirror_cooldowns[label] = time.monotonic() + cd
+            logger.warning(f"Overpass {label} returned HTTP 429; cooling down {cd:.0f}s.")
+            return None
+        cd = max(60.0, min(ra if ra is not None else 240.0, 1800.0))
+        LiveInfrastructureEngine._overpass_mirror_cooldowns[label] = time.monotonic() + cd
+        logger.warning(f"Overpass {label} returned HTTP {sc}; cooling down {cd:.0f}s.")
+        return None
+
     async def _fetch_overpass_buildings(self, lat: float, lon: float) -> Dict[str, Any]:
         ck = f"ovp_bldg_v2:{round(lat,4)}:{round(lon,4)}"; cached = llm_router.get_cached(ck)
         if isinstance(cached, dict) and cached.get("osm_buildings_count", 0) > 0: return cached
-        d = 0.0018; q = f'[out:json][timeout:5];way["building"]({lat-d:.5f},{lon-d:.5f},{lat+d:.5f},{lon+d:.5f});out geom tags qt 80;'
+        d = 0.0018; q = f'[out:json][timeout:8][maxsize:16777216];way["building"]({lat-d:.5f},{lon-d:.5f},{lat+d:.5f},{lon+d:.5f});out geom tags qt 80;'
         nm = time.monotonic(); eps = [ep for ep in self._build_overpass_endpoints() if LiveInfrastructureEngine._overpass_mirror_cooldowns.get(ep[0], 0.0) <= nm] or self._build_overpass_endpoints()
         els = []
         async with llm_router.get_overpass_semaphore():
-            async with httpx.AsyncClient(timeout=httpx.Timeout(5.5, connect=2.5), headers=self.headers) as c:
-                for lbl, url, _, _ in eps[:2]:
+            async with httpx.AsyncClient(timeout=httpx.Timeout(9.5, connect=3.0), headers=self.headers) as c:
+                for lbl, url, pool_ref, key_used in eps[:3]:
                     try:
                         r = await c.post(url, data={"data": q})
-                        if r.status_code == 200:
-                            cand = r.json().get("elements", [])
-                            if isinstance(cand, list) and cand: els = cand; break
-                        elif r.status_code in (429, 502, 503, 504): LiveInfrastructureEngine._overpass_mirror_cooldowns[lbl] = time.monotonic() + 180.0
-                    except Exception: LiveInfrastructureEngine._overpass_mirror_cooldowns[lbl] = time.monotonic() + 180.0
+                        cand = self._parse_overpass_response(r, lbl, pool_ref, key_used)
+                        if isinstance(cand, list) and cand: els = cand; break
+                    except Exception as e:
+                        LiveInfrastructureEngine._overpass_mirror_cooldowns[lbl] = time.monotonic() + 240.0
+                        logger.warning(f"Overpass {lbl} building error: {type(e).__name__}")
         skip = {"house","residential","apartments","detached","terrace","semidetached_house","dormitory","garage","garages","carport","shed","hut","barn","greenhouse","church","chapel","cathedral","mosque","temple","synagogue","school","kindergarten","university","college","hospital","clinic","parking","bunker","cabin","static_caravan"}
         a2, a3, lt, cnt, polys = 0.0, 0.0, 0, 0, []
         for el in els:
@@ -427,7 +502,7 @@ class LiveInfrastructureEngine:
         d = 0.0025
         bbox = f"{lat - d:.5f},{lon - d:.5f},{lat + d:.5f},{lon + d:.5f}"
         q_light = (
-            f"[out:json][timeout:6];("
+            f"[out:json][timeout:8][maxsize:33554432];("
             f'nwr["amenity"~"marketplace|bank|atm|bureau_de_change|money_transfer|pharmacy|restaurant|cafe"]({bbox});'
             f'node["man_made"="surveillance"]({bbox});'
             f'node["contact:webcam"]({bbox});'
@@ -443,52 +518,56 @@ class LiveInfrastructureEngine:
             ep for ep in all_endpoints
             if LiveInfrastructureEngine._overpass_mirror_cooldowns.get(ep[0], 0.0) <= now_m
         ] or all_endpoints
-        race_endpoints = active_endpoints[:3]
+        keyed_eps = [ep for ep in active_endpoints if ep[2] is not None]
+        public_eps = [ep for ep in active_endpoints if ep[2] is None][:2]
 
         els: Optional[List[Dict[str, Any]]] = None
+        empty_ok: Optional[List[Dict[str, Any]]] = None
         async with llm_router.get_overpass_semaphore():
-            async with httpx.AsyncClient(timeout=httpx.Timeout(5.5, connect=2.5), headers=self.headers) as client:
+            async with httpx.AsyncClient(timeout=httpx.Timeout(9.5, connect=3.0), headers=self.headers) as client:
                 async def _probe_mirror(ep):
                     label, mirror_url, pool_ref, key_used = ep
                     try:
                         res = await client.post(mirror_url, data={"data": q_light})
-                        if res.status_code == 200:
-                            cand = res.json().get("elements", [])
-                            if isinstance(cand, list):
-                                return label, cand
-                        elif res.status_code in (401, 403, 429):
-                            if pool_ref is not None and key_used:
-                                pool_ref.mark_cooldown(key_used, 900.0 if res.status_code != 429 else 120.0)
-                            LiveInfrastructureEngine._overpass_mirror_cooldowns[label] = time.monotonic() + 300.0
-                            logger.warning(f"⚡ Overpass mirror {label} returned HTTP {res.status_code}; cooling down.")
-                        else:
-                            LiveInfrastructureEngine._overpass_mirror_cooldowns[label] = time.monotonic() + 180.0
-                            logger.warning(f"⚡ Overpass mirror {label} returned HTTP {res.status_code}")
+                        return label, self._parse_overpass_response(res, label, pool_ref, key_used)
                     except Exception as e:
-                        LiveInfrastructureEngine._overpass_mirror_cooldowns[label] = time.monotonic() + 300.0
-                        logger.warning(f"⚡ Overpass mirror {label} error: {type(e).__name__}")
-                    return label, None
+                        LiveInfrastructureEngine._overpass_mirror_cooldowns[label] = time.monotonic() + 240.0
+                        logger.warning(f"Overpass mirror {label} error: {type(e).__name__}")
+                        return label, None
 
-                tasks = [asyncio.create_task(_probe_mirror(ep)) for ep in race_endpoints]
-                pending = set(tasks)
-                deadline = time.monotonic() + 5.8
-                try:
-                    while pending and els is None:
-                        rem = deadline - time.monotonic()
-                        if rem <= 0.1:
-                            break
-                        done, pending = await asyncio.wait(pending, timeout=rem, return_when=asyncio.FIRST_COMPLETED)
-                        if not done:
-                            break
-                        for t in done:
-                            if not t.cancelled() and t.exception() is None:
-                                _lbl, cand = t.result()
-                                if isinstance(cand, list):
-                                    els = cand
-                                    break
-                finally:
-                    for p in pending:
-                        p.cancel()
+                for ep in keyed_eps:
+                    _lbl, cand = await _probe_mirror(ep)
+                    if isinstance(cand, list) and cand:
+                        els = cand
+                        break
+                    if isinstance(cand, list) and empty_ok is None:
+                        empty_ok = cand
+
+                if not els and public_eps:
+                    tasks = [asyncio.create_task(_probe_mirror(ep)) for ep in public_eps]
+                    pending = set(tasks)
+                    deadline = time.monotonic() + 10.5
+                    try:
+                        while pending and not els:
+                            rem = deadline - time.monotonic()
+                            if rem <= 0.1:
+                                break
+                            done, pending = await asyncio.wait(pending, timeout=rem, return_when=asyncio.FIRST_COMPLETED)
+                            if not done:
+                                break
+                            for t in done:
+                                if not t.cancelled() and t.exception() is None:
+                                    _lbl, cand = t.result()
+                                    if isinstance(cand, list) and cand:
+                                        els = cand
+                                        break
+                                    if isinstance(cand, list) and empty_ok is None:
+                                        empty_ok = cand
+                    finally:
+                        for p in pending:
+                            p.cancel()
+        if els is None and empty_ok is not None:
+            els = empty_ok
 
         parsed = self._parse_overpass_elements(els or [])
         if (
