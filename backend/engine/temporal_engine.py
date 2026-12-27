@@ -583,7 +583,7 @@ class DynamicTemporalEngine:
                 llm_router.set_cached(
                     pw_ck,
                     pw_data,
-                    ttl_seconds=1800 if pw_data.get("browser_verified") else 600,
+                    ttl_seconds=1800 if pw_data.get("browser_verified") else 120,
                 )
 
             if pw_data.get("browser_verified"):

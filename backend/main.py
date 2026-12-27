@@ -754,7 +754,18 @@ async def _execute_street_intelligence(
 
         # Step 7: Dynamic LLM Executive Synthesis + 12-Card Orchestrator, Reality Delta & Commercial Actions (Concurrent!)
         intent_type = getattr(plan.economic, "intent_type", "cashflow_location")
+        from engine.deep_synthesizer import strip_bogus_market_suffix
+        from engine.covariance_engine import EmpiricalCovarianceEngine
         display_location = (target_loc if (city_name_str and city_name_str.lower() in target_loc.lower()) else f"{target_loc}, {city_name_str}".strip(", ")) if target_loc else city_info.get("city_name", "Target Zone")
+        display_location = strip_bogus_market_suffix(display_location, request.prompt)
+        if city_info.get("city_name"):
+            city_info["city_name"] = strip_bogus_market_suffix(city_info["city_name"], request.prompt)
+        empirical_cov_pack = EmpiricalCovarianceEngine.compute_matrix(
+            db_path_hint=getattr(db_ledger, "db_path", None),
+            h3_cell=h3_token,
+            local_currency=local_currency,
+            trailing_7d=historical_7d_chart,
+        )
         cap_state = str((capacity_payload or {}).get("depletion_state") or "").upper()
         structural_limit_flag = cap_state in ("DEPLETED", "CRITICAL_STOCKOUT", "LIMIT_REACHED")
 
@@ -819,7 +830,7 @@ async def _execute_street_intelligence(
             "city_overview": city_info,
             "chat_ui": {"target_locked_subtitle": synthesis_data["chat_subtitle"]},
             "data_overview_ui": build_overview_ui(plan, metrics_payload, gateway_payload, local_currency),
-            "deep_analysis_ui": {"macro_thesis": synthesis_data["deep_analysis_report"]},
+            "deep_analysis_ui": {"macro_thesis": synthesis_data["deep_analysis_report"], "empirical_covariance": empirical_cov_pack},
             "dynamic_cards": orchestrated_pack["cards"],
             "card_routing_meta": orchestrated_pack["routing_meta"],
             "reality_delta": orchestrated_pack["reality_delta"],

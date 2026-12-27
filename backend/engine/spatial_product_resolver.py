@@ -117,9 +117,9 @@ class SpatialProductResolver:
 
         if not is_ecosystem:
             prompt = (
-                f"Target Market Complex: {hub_search_name} ({lat}, {lon}) | Country: {country_code} | "
+                f"Target Commercial Area: {hub_search_name} ({lat}, {lon}) | Country: {country_code} | "
                 f"Commercial E-Commerce Language: {commercial_lang} | Currency: {curr_str} ({fx_str})\n"
-                f"Live Web Reconnaissance on Market Specialty: {market_specialty_context[:1600]}\n"
+                f"Live Web Reconnaissance on Area Commerce: {market_specialty_context[:1600]}\n"
                 f"Verified Ground Merchants & Landmarks: {'; '.join(poi_evidence[:16])}\n"
                 f"Target Commodity Vertical: '{clean_req}'\n\n"
                 "Decompose this specific commodity at this exact market into 2 concrete physical SKUs:\n"
@@ -141,20 +141,21 @@ class SpatialProductResolver:
             scope_mode = "SPECIFIC_COMMODITY"
         else:
             prompt = (
-                f"Target Market Complex: {hub_search_name} ({lat}, {lon}) | Country: {country_code} | "
+                f"Target Commercial Area: {hub_search_name} ({lat}, {lon}) | Country: {country_code} | "
                 f"Commercial E-Commerce Language: {commercial_lang} | Currency: {curr_str} ({fx_str})\n"
-                f"Live Web Reconnaissance on Market Specialty: {market_specialty_context[:1800]}\n"
+                f"Live Web Reconnaissance on Area Commerce: {market_specialty_context[:1800]}\n"
                 f"Verified Ground Merchants & Landmarks: {'; '.join(poi_evidence[:18])}\n\n"
-                "Decompose the ENTIRE named market complex into its 4 TRUE dominant real-world product sectors "
+                "Decompose the commercial area into up to 6 TRUE dominant real-world retail/product sectors (never call a street/riverwalk/square a Market) "
                 "(do NOT narrow a giant market down to a single side alley).\n"
                 "CRITICAL:\n"
                 "- Name each sector by the real-world physical goods or consumer retail traded there (NOT generic labels like 'Shopping Center', and NEVER include banks, ATMs, financial services, insurance, accounting, legal, or real estate offices).\n"
+                "- Ground every sector strictly in Verified Ground Merchants & Landmarks and Live Web Reconnaissance above -- NEVER infer ethnicity, cuisine, or goods from the etymology of a street or square name alone.\n"
                 "- 'search_item': 2-3 word concrete English product sold in that sector.\n"
                 f"- 'search_item_native': 2-3 word concrete product name in ISO language '{commercial_lang}' used on local e-commerce/classifieds.\n"
                 f"- 'sector_clearing_ticket_local': realistic local street clearing price in {curr_str} at {fx_str} (or 0.0 if unknown).\n"
                 "Return strictly valid JSON:\n"
                 "{\n"
-                '  "resolved_sku": "Descriptive name of the full market ecosystem",\n'
+                '  "resolved_sku": "Descriptive name of the commercial corridor (omit Market unless truly a marketplace)",\n'
                 '  "sectors": [\n'
                 '    {"sector_name": "Specific Product Sector Name", "search_item": "2-3 word English item", "search_item_native": "2-3 word local commercial item", "weight": 0.35, "trade_band": "ANCHOR_TRADE", "sector_clearing_ticket_local": 0.0}\n'
                 "  ]\n"
@@ -165,7 +166,7 @@ class SpatialProductResolver:
         parsed_sectors: List[Dict[str, Any]] = []
         resolved_title = clean_req
         _comm_norm = re.sub(r"[^a-z0-9]+", "_", str(clean_req or "general_merchandise").strip().lower()).strip("_") or "general_merchandise"
-        _sku_cache_key = f"sku_portfolio_v1:{round(lat, 3)}:{round(lon, 3)}:{str(local_currency or 'USD').upper()}:{_comm_norm}"
+        _sku_cache_key = f"sku_portfolio_v3:{round(lat, 3)}:{round(lon, 3)}:{str(local_currency or 'USD').upper()}:{_comm_norm}"
         _cached_sku = llm_router.get_cached(_sku_cache_key)
         if isinstance(_cached_sku, dict) and _cached_sku.get("parsed_sectors"):
             resolved_title = str(_cached_sku.get("resolved_title") or clean_req).strip()

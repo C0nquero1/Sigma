@@ -1319,7 +1319,14 @@ export default function CommandPanel({
                   </div>
                   <div style={{ color: '#d4d4d8', fontSize: '13.5px', lineHeight: '1.6', fontWeight: '400' }}>
                     <strong style={{ color: '#ffffff', fontWeight: '700' }}>Target Locked: {contextHub}.</strong>{' '}
-                    {scanData?.chat_ui?.target_locked_subtitle || 'Spatial topology and live corridor brief generated.'}
+                    {String(scanData?.chat_ui?.target_locked_subtitle || 'Spatial topology and live corridor brief generated.')
+                      .replace(/\u202f|\u00a0/g, ' ')
+                      .replace(/\bPEAK_TRADING_WINDOW\b/g, 'peak trading hours')
+                      .replace(/\bCLOSED_PRE_OPEN\b/g, 'pre-open hours')
+                      .replace(/\bAFTER_HOURS_CLOSED\b/g, 'after-hours close')
+                      .replace(/\bOPENING_HOUR\b/g, 'opening hour')
+                      .replace(/\bCLOSING_HOUR\b/g, 'closing hour')
+                      .replace(/\bACTIVE_TRADING\b/g, 'active trading hours')}
                   </div>
                 </div>
                 <div style={{ paddingLeft: '28px' }}>

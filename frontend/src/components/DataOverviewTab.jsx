@@ -1163,23 +1163,37 @@ const PeakLowWindowsCard = ({ card, ctx, onCiteCard }) => {
   const peakEnd = Number(ctx.empScope.peak_end_hour ?? 16);
   const localHr = Number(ctx.planetPhys.local_hour ?? 12);
 
+  const backendBars = Array.isArray(card?.visual_spec?.hourly_bars) ? card.visual_spec.hourly_bars : [];
+  const curveProvenance = card?.visual_spec?.curve_provenance || (Object.keys(hist).length >= 6 ? 'MEASURED' : 'MODELED_DIURNAL');
   const bars = useMemo(() => {
     const keys = Object.keys(hist).map(Number).filter((n) => !Number.isNaN(n)).sort((a, b) => a - b);
     if (keys.length >= 6) {
-      return keys.map((h) => ({ hour: h, pct: Number(hist[h] || 0) }));
+      return keys.map((h) => ({ hour: h, pct: Number(hist[h] || 0), src: 'MEASURED' }));
     }
+    if (backendBars.length >= 12) {
+      const win = backendBars.filter((b) => Number(b.hour) >= 5 && Number(b.hour) <= 23);
+      const srcRows = win.length >= 12 ? win : backendBars;
+      return srcRows.map((b) => ({
+        hour: Number(b.hour),
+        pct: Number(b.intensity_pct || 0),
+        src: b.source || 'MODELED_DIURNAL_CURVE',
+      }));
+    }
+    const span = Math.max(2, closeHr > openHr ? closeHr - openHr : 24 - openHr + closeHr);
+    const pMid = peakEnd >= peakStart ? (peakStart + peakEnd) / 2 : peakStart;
+    const pSig = Math.max(1.6, (peakEnd > peakStart ? peakEnd - peakStart : 3) * 0.65);
     const list = [];
     for (let h = 6; h <= 22; h += 1) {
-      let val = 8;
+      let pct = 0;
       if (h >= openHr && h < closeHr) {
-        if (h >= peakStart && h <= peakEnd) val = 84;
-        else if (h === openHr || h === closeHr - 1) val = 36;
-        else val = 58;
+        const env = Math.sin(Math.PI * (((h - openHr) + 0.5) / span));
+        const g1 = Math.exp(-0.5 * (((h - pMid) / pSig) ** 2));
+        pct = Math.max(18, Math.min(94, Math.round(20 + (0.35 * env + 0.65 * g1) * 71)));
       }
-      list.push({ hour: h, pct: val });
+      list.push({ hour: h, pct, src: 'MODELED_FALLBACK' });
     }
     return list;
-  }, [hist, openHr, closeHr, peakStart, peakEnd]);
+  }, [hist, backendBars, openHr, closeHr, peakStart, peakEnd]);
 
   const peakBar = bars.reduce((b, cur) => (cur.pct > b.pct ? cur : b), bars[0] || { hour: peakStart, pct: 0 });
   const lowOpenBars = bars.filter((b) => b.hour >= openHr && b.hour < closeHr && b.pct > 0);
@@ -1209,7 +1223,7 @@ const PeakLowWindowsCard = ({ card, ctx, onCiteCard }) => {
           PEAK {String(peakBar.hour).padStart(2, '0')}:00 <span style={{ color: '#10b981' }}>({peakBar.pct}%)</span>
         </span>
         <span style={{ fontFamily: mono, fontSize: '9.5px', color: '#71717a' }}>
-          WINDOW {String(openHr).padStart(2, '0')}:00–{String(closeHr).padStart(2, '0')}:00
+          {curveProvenance === 'MEASURED' ? 'MEASURED' : 'MODELED'} · {String(openHr).padStart(2, '0')}:00–{String(closeHr).padStart(2, '0')}:00
         </span>
       </div>
 
@@ -2312,8 +2326,17 @@ export default function DataOverviewTab({ scanData, searchQuery, contextHub, act
                   animation: isOpenNow ? 'pulseLive 1.8s infinite' : 'none',
                 }}
               />
-              <span style={{ fontFamily: mono, fontSize: '9px', fontWeight: '700', color: isOpenNow ? '#10b981' : '#a1a1aa', letterSpacing: '0.06em' }}>
-                {isOpenNow ? 'LIVE' : operatingPhase.slice(0, 12)}
+              <span style={{ fontFamily: mono, fontSize: '9px', fontWeight: '700', color: isOpenNow ? '#10b981' : '#a1a1aa', letterSpacing: '0.06em', whiteSpace: 'nowrap' }}>
+                {isOpenNow
+                  ? 'LIVE'
+                  : ({
+                      CLOSED_PRE_OPEN: 'PRE-OPEN',
+                      AFTER_HOURS_CLOSED: 'AFTER HOURS',
+                      OPENING_RAMP: 'OPENING',
+                      OPENING_HOUR: 'OPENING HR',
+                      CLOSING_HOUR: 'CLOSING HR',
+                    }[String(operatingPhase || '').toUpperCase().replace(/\s+/g, '_')] ||
+                      String(operatingPhase || 'CLOSED').replace(/_/g, ' ').toUpperCase().slice(0, 16))}
               </span>
             </div>
           </div>

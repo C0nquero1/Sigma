@@ -991,25 +991,44 @@ class DynamicCardOrchestrator:
 
         # 7. PEAK TIMES, LOW TIMES & WHY (24-HOUR HEATMAP)
         if card_id == "peak_low_windows":
+            import math as _m
             obs_hist = temp_mob.get("observed_hourly_histogram") or {}
-            hourly_profile: List[Dict[str, Any]] = []
+            has_real_hist = len(obs_hist) >= 6
+            _span = (close_hr - open_hr) if close_hr > open_hr else (24 - open_hr + close_hr)
+            _span = max(2, _span)
+            _p_mid = ((peak_start + peak_end) / 2.0) if peak_end >= peak_start else peak_start
+            _p_sigma = max(1.6, ((peak_end - peak_start) if peak_end > peak_start else 3.0) * 0.65)
+            _bimodal = _span >= 10
+            _live_occ = temp_mob.get("observed_live_busyness_pct") or temp_mob.get("observed_protobuf_occupancy_pct")
+            _transit_cnt = int(spatial_snapshot.get("transit_nodes_count", 0) or 0)
+            _early_skew = -0.35 if _transit_cnt >= 4 else 0.25
+            _raw_scores = []
             for h in range(24):
                 if str(h) in obs_hist or h in obs_hist:
-                    intensity = int(obs_hist.get(h, obs_hist.get(str(h), 0)))
-                    src = "GMAPS_HISTOGRAM"
+                    _raw_scores.append((h, float(obs_hist.get(h, obs_hist.get(str(h), 0))), "MEASURED_POPULAR_TIMES"))
                 else:
                     in_win = (open_hr <= h < close_hr) if close_hr > open_hr else (h >= open_hr or h < close_hr)
                     if not in_win:
-                        intensity = 0
-                    elif peak_start <= h <= peak_end:
-                        intensity = 95
-                    elif h == open_hr:
-                        intensity = 45
-                    elif h == (close_hr - 1) % 24:
-                        intensity = 50
+                        _raw_scores.append((h, 0.0, "CLOSED_WINDOW"))
                     else:
-                        intensity = 75
-                    src = "OPERATING_WINDOW_PROFILE"
+                        _pos = (h - open_hr) % 24
+                        _env = _m.sin(_m.pi * ((_pos + 0.5) / _span))
+                        _g1 = _m.exp(-0.5 * (((h - (_p_mid + _early_skew)) / _p_sigma) ** 2))
+                        _g2 = 0.42 * _m.exp(-0.5 * (((h - (close_hr - 2.4)) / 1.9) ** 2)) if _bimodal else 0.0
+                        _val = (0.28 * _env) + (0.62 * _g1) + (0.26 * _g2)
+                        _raw_scores.append((h, _val, "MODELED_DIURNAL_CURVE"))
+            _max_m = max((v for _, v, s in _raw_scores if s == "MODELED_DIURNAL_CURVE"), default=1.0) or 1.0
+            hourly_profile: List[Dict[str, Any]] = []
+            for h, raw_v, src in _raw_scores:
+                if src == "MEASURED_POPULAR_TIMES":
+                    intensity = max(0, min(100, int(round(raw_v))))
+                elif src == "CLOSED_WINDOW":
+                    intensity = 0
+                else:
+                    intensity = max(18, min(94, int(round(20 + (raw_v / _max_m) * 71))))
+                    if h == local_hr and _live_occ is not None and 0 < float(_live_occ) <= 100:
+                        intensity = int(round(0.65 * float(_live_occ) + 0.35 * intensity))
+                        src = "MODELED_LIVE_ANCHORED"
                 hourly_profile.append({
                     "hour": h,
                     "label": f"{h:02d}:00",
@@ -1017,22 +1036,30 @@ class DynamicCardOrchestrator:
                     "is_current_hour": h == local_hr,
                     "source": src,
                 })
-            has_real_hist = bool(obs_hist)
+            _open_bars = [b for b in hourly_profile if b["intensity_pct"] > 0]
+            _pk = max(_open_bars, key=lambda b: b["intensity_pct"]) if _open_bars else {"hour": int(_p_mid), "intensity_pct": 0}
+            _lw = min(_open_bars, key=lambda b: b["intensity_pct"]) if _open_bars else {"hour": open_hr, "intensity_pct": 0}
+            _curve_prov = "MEASURED" if has_real_hist else ("LIVE_ANCHORED_MODEL" if _live_occ else "MODELED_DIURNAL")
             return {
                 "slot": slot,
                 "card_id": card_id,
                 "title": "Peak Times, Low Times & Why",
-                "subtitle": f"Operating {open_hr:02d}:00–{close_hr:02d}:00 | Peak {peak_start:02d}:00–{peak_end:02d}:00 local",
-                "provenance_badge": "LIVE_SENSOR" if has_real_hist else "CORPUS_BENCHMARK",
+                "subtitle": f"Operating {open_hr:02d}:00–{close_hr:02d}:00 | Modeled peak {_pk['hour']:02d}:00 ({_pk['intensity_pct']}%)",
+                "provenance_badge": "LIVE_SENSOR" if has_real_hist else "SENSOR_MODELED",
                 "sensor_receipt": [
-                    f"IANA Local Hour: {local_hr:02d}:00 ({phase})",
-                    f"Schedule Provenance: {temp_mob.get('schedule_provenance', 'CORPUS_WINDOW')}",
-                    f"GMaps Popular Times Bars: {len(obs_hist)}",
+                    f"Local Time: {local_hr:02d}:00 ({phase.replace('_', ' ').title()})",
+                    f"Schedule Source: {temp_mob.get('schedule_provenance', 'CORPUS_WINDOW')}",
+                    f"Curve Mode: {_curve_prov} ({len(obs_hist)} measured readings)",
                 ],
                 "visual_spec": {
                     "chart_type": "24h_heatmap",
                     "hourly_bars": hourly_profile,
                     "current_local_hour": local_hr,
+                    "peak_hour": _pk["hour"],
+                    "peak_pct": _pk["intensity_pct"],
+                    "low_open_hour": _lw["hour"],
+                    "low_open_pct": _lw["intensity_pct"],
+                    "curve_provenance": _curve_prov,
                     "peak_window": f"{peak_start:02d}:00-{peak_end:02d}:00",
                     "low_windows": [
                         w for w in (
@@ -1045,16 +1072,20 @@ class DynamicCardOrchestrator:
                     "local_hour_now": local_hr,
                     "open_hour": open_hr,
                     "close_hour": close_hr,
-                    "peak_start_hour": peak_start,
-                    "peak_end_hour": peak_end,
-                    "observed_histogram_bars": len(obs_hist),
+                    "peak_hour": _pk["hour"],
+                    "peak_pct": _pk["intensity_pct"],
+                    "low_open_hour": _lw["hour"],
+                    "low_open_pct": _lw["intensity_pct"],
+                    "curve_provenance": _curve_prov,
+                    "measured_hours": len(obs_hist),
                     "realtime_phase": phase,
                     "timestamp_utc": now_utc,
                 },
                 "ai_synthesis": (
-                    f"Peak physical conversion at {target_location} concentrates between {peak_start:02d}:00 and {peak_end:02d}:00 local "
-                    f"within the {open_hr:02d}:00–{close_hr:02d}:00 trading window, when transit throughput and buyer dwell overlap. "
-                    f"The quietest entry windows for restocking or low-wait shopping are {open_hr:02d}:00–{peak_start:02d}:00 and after {peak_end:02d}:00."
+                    f"Demand at {target_location} builds toward {_pk['hour']:02d}:00 ({_pk['intensity_pct']}% relative activity) "
+                    f"within the {open_hr:02d}:00–{close_hr:02d}:00 window"
+                    f"{' based on live measured activity.' if has_real_hist else ' (diurnal curve modeled from operating hours and transit density).'} "
+                    f"Quietest open hours for restocking or fast errands fall near {_lw['hour']:02d}:00 ({_lw['intensity_pct']}%)."
                 ),
             }
 

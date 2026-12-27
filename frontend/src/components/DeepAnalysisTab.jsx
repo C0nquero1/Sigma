@@ -1193,17 +1193,21 @@ export default function DeepAnalysisTab({ canvasMode, scanData, contextHub, setC
             exportTag: d.recorded ? 'RECORDED' : 'CALIBRATED',
           }));
 
-    // Real Empirical Correlation Matrix using strictly time-aligned daily vectors (zero fake ramps)
+    // Real Backend Shrinkage Empirical Covariance (falls back to local daily vectors)
+    const beCov = scanData?.deep_analysis_ui?.empirical_covariance || null;
+    const hasBeCov = !!(beCov && Array.isArray(beCov.matrix) && beCov.matrix.length === 4 && Array.isArray(beCov.labels));
     const hasDailySeries = trailing7d.length >= 3;
-    const corrLabels = ['Flow', 'Hourly', 'Rain', 'Temp'];
+    const corrLabels = hasBeCov ? beCov.labels : ['Flow', 'Hourly', 'Rain', 'Temp'];
     const vFlow = hasDailySeries ? trailing7d.map((d) => d.daily) : [];
     const vHour = hasDailySeries ? trailing7d.map((d) => d.hourly || d.daily / activeHrs) : [];
     const vRain = hasDailySeries ? trailing7d.map((d) => d.rainMm) : [];
     const vTemp = hasDailySeries && trailing7d.every((d) => d.tempC != null) ? trailing7d.map((d) => Number(d.tempC)) : [];
     const vectors = [vFlow, vHour, vRain, vTemp];
-    const corrMatrix = vectors.map((va) =>
-      vectors.map((vb) => (va.length >= 3 && va.length === vb.length ? pearsonCorr(va, vb) : 0))
-    );
+    const corrMatrix = hasBeCov
+      ? beCov.matrix
+      : vectors.map((va) =>
+          vectors.map((vb) => (va.length >= 3 && va.length === vb.length ? pearsonCorr(va, vb) : 0))
+        );
 
     // Real Physical Conversion Funnel (only backend-grounded stages; no hardcoded ~65% or 35% guesses)
     const baseVis = Math.max(1, visitorsHr);
@@ -1317,7 +1321,9 @@ export default function DeepAnalysisTab({ canvasMode, scanData, contextHub, setC
       : priceCoveragePct > 0
       ? { label: `MIXED · ${Math.round(priceCoveragePct)}%`, tone: 'mixed' }
       : { label: 'CALIBRATED', tone: 'calibrated' };
-    const correlationBadge = recordedDays >= 4
+    const correlationBadge = hasBeCov && beCov.is_empirical
+      ? { label: beCov.badge_label || `${beCov.sample_count} OBS`, tone: beCov.badge_tone || 'mixed' }
+      : recordedDays >= 4
       ? { label: `${recordedDays}/7 RECORDED`, tone: 'recorded' }
       : recordedDays > 0
       ? { label: `${recordedDays}/7 REC · CAL`, tone: 'mixed' }

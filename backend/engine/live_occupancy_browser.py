@@ -710,10 +710,56 @@ class LiveOccupancyBrowser:
 
                     q_enc = quote_plus(f"{venue_name} {city_hint}".strip())
                     maps_url = f"https://www.google.com/maps/search/{q_enc}/@{lat:.6f},{lon:.6f},16z?hl=en"
-                    await page.goto(maps_url, wait_until="commit", timeout=35000)
-
                     try:
-                        await page.wait_for_selector('div[role="main"], a.hfpxzc', timeout=18000)
+                        await ctx.add_cookies([{
+                            "name": "SOCS",
+                            "value": GOOGLE_CONSENT_COOKIES["SOCS"],
+                            "domain": ".google.com",
+                            "path": "/",
+                            "secure": True,
+                            "sameSite": "Lax",
+                        }])
+                    except Exception:
+                        pass
+                    await page.goto(maps_url, wait_until="commit", timeout=35000)
+                    for _ in range(24):
+                        if "consent.google.com" in page.url:
+                            break
+                        try:
+                            if await page.locator('div[role="main"], a.hfpxzc').count() > 0:
+                                break
+                        except Exception:
+                            pass
+                        await page.wait_for_timeout(500)
+                    if "consent.google.com" in page.url:
+                        _clicked = False
+                        for _sel in (
+                            'button:has-text("Reject all")',
+                            'button:has-text("Accept all")',
+                            'button:has-text("I agree")',
+                            'form[action*="consent"] button',
+                            'input[type="submit"]',
+                        ):
+                            try:
+                                _btn = page.locator(_sel).first
+                                if await _btn.count() > 0:
+                                    await _btn.click(timeout=3000)
+                                    _clicked = True
+                                    break
+                            except Exception:
+                                pass
+                        if _clicked:
+                            for _ in range(20):
+                                if "consent.google.com" not in page.url:
+                                    break
+                                await page.wait_for_timeout(500)
+                        if "consent.google.com" not in page.url and "/maps/" not in page.url:
+                            try:
+                                await page.goto(maps_url, wait_until="domcontentloaded", timeout=25000)
+                            except Exception:
+                                pass
+                    try:
+                        await page.wait_for_selector('div[role="main"], a.hfpxzc', timeout=16000)
                     except Exception:
                         pass
                     await page.wait_for_timeout(3000)

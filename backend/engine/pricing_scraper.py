@@ -1158,7 +1158,10 @@ class AbsolutePhysicalPricingEngine:
             use_live_only = True
 
         live_coverage_pct = round((len(live_priced_sectors) / max(1, len(portfolio))) * 100.0, 1)
-        is_price_empirically_verified = bool(live_priced_sectors) and (live_coverage_pct >= 75.0)
+        min_samples_required = max(12, len(portfolio) * 3)
+        min_sectors_ok = (len(live_priced_sectors) >= 2) if len(portfolio) >= 2 else (len(live_priced_sectors) >= 1)
+        sample_depth_gate_passed = (total_verified_points >= min_samples_required) and min_sectors_ok
+        is_price_empirically_verified = bool(live_priced_sectors) and (live_coverage_pct >= 75.0) and sample_depth_gate_passed
         price_verification_tier = "FULL_LIVE" if is_price_empirically_verified else ("PARTIAL_LIVE" if live_priced_sectors else "UNVERIFIED_ZERO")
         composite_clearing_price = live_geo if (live_priced_sectors and live_geo > 0) else 0.0
         clearing_method = "LIVE_ONLY_GEOMETRIC_MEAN" if is_price_empirically_verified else ("PARTIAL_LIVE_ONLY_GEOMEAN" if (live_priced_sectors and live_geo > 0) else "UNVERIFIED_ZERO")
@@ -1213,6 +1216,10 @@ class AbsolutePhysicalPricingEngine:
             "resolved_commodity": resolved_sku_data.get("resolved_sku", commodity),
             "sector_breakdown": priced_sectors,
             "verified_data_points": total_verified_points,
+            "sectors_locked": len(live_priced_sectors),
+            "sectors_total": len(portfolio),
+            "min_samples_required": min_samples_required,
+            "sample_depth_gate_passed": sample_depth_gate_passed,
             "open_prices_receipt_samples": total_receipt_samples,
             "commodity_exchange_ticks": exchange_ticks,
             "live_data_coverage_pct": live_coverage_pct,

@@ -146,6 +146,11 @@ class LivingCitationLedger:
             "congestion_ratio": float(crowd.get("live_perimeter_congestion_ratio", 1.0) or 1.0),
             "visitor_provenance": str(scorecard.get("visitor_provenance") or "UNKNOWN"),
             "max_reality_delta_pct": float(r_delta.get("max_drift_pct", 0.0) or 0.0),
+            "buys_per_visitor": float(live_det.get("purchases_per_visitor", 0.0) or 0.0),
+            "sectors_locked": sum(1 for _x in (pricing.get("sector_breakdown") or []) if _x.get("is_empirically_verified")),
+            "sectors_total": len(pricing.get("sector_breakdown") or []),
+            "traffic_live_verified": bool(scorecard.get("traffic_live_verified", False)),
+            "incident_count": int(crowd.get("active_traffic_incidents_count") or crowd.get("traffic_incidents_count") or crowd.get("incident_count") or 0),
             "focused_card": focused_card,
         }
 
@@ -383,15 +388,27 @@ class LivingCitationLedger:
         ticket = float(s.get("clearing_ticket_local", 0.0) or 0.0)
         vis_hr = int(s.get("live_visitors_hr", 0) or 0)
 
+        _phase_labels = {
+            "PEAK_TRADING_WINDOW": "PEAK TRADING",
+            "PEAK_TRADING": "PEAK TRADING",
+            "ACTIVE_TRADING": "ACTIVE TRADING",
+            "OPENING_HOUR": "OPENING HOUR",
+            "OPENING_RAMP": "OPENING RAMP",
+            "CLOSING_HOUR": "CLOSING HOUR",
+            "CLOSED_PRE_OPEN": "PRE-OPEN",
+            "AFTER_HOURS_CLOSED": "AFTER HOURS",
+        }
+        phase_label = _phase_labels.get(phase, phase.replace("_", " ").title()[:22].upper())
+        is_draft_unverified = (tier == "UNVERIFIED_ZERO" or pts <= 0)
         verified_live = is_open and tier == "FULL_LIVE" and pts > 0
-        if not is_open:
-            d_txt = "PRE-OPEN // BENCHMARK MODE"
+        if is_draft_unverified:
+            d_txt = "DRAFT · 0 LIVE LISTINGS (NOT CITABLE)"
             d_tone = "amber"
-        elif tier == "UNVERIFIED_ZERO" or pts <= 0:
-            d_txt = "UNVERIFIED PRICE // 0 PTS"
+        elif not is_open:
+            d_txt = f"{phase_label} // BENCHMARK MODE"
             d_tone = "amber"
         elif tier == "PARTIAL_LIVE":
-            d_txt = f"{delta_pct:+.1f}% · PARTIAL ({cov:.0f}%)" if delta_pct else f"PARTIAL LIVE · {cov:.0f}% COV"
+            d_txt = f"{delta_pct:+.1f}% · PARTIAL ({pts} LISTINGS)" if delta_pct else f"PARTIAL LIVE · {pts} LISTINGS"
             d_tone = "amber"
         else:
             d_txt = f"{delta_pct:+.1f}% VERIFIED" if delta_pct else "BASELINE VERIFIED"
@@ -413,28 +430,50 @@ class LivingCitationLedger:
 
         dig = s.get("digital_tender_share")
         dig_ver = bool(s.get("digital_tender_verified", False))
-        dig_prov = str(s.get("digital_tender_provenance") or "")
-        if dig is not None and 0.0 <= float(dig) <= 1.0:
+        cong_val = float(s.get("congestion_ratio", 0.0) or 0.0)
+        cong_live = bool(s.get("traffic_live_verified", False)) or (cong_val > 0 and abs(cong_val - 1.0) >= 0.01)
+        inc_cnt = int(s.get("incident_count", 0) or 0)
+        sec_l = s.get("sectors_locked")
+        sec_t = s.get("sectors_total")
+        if dig_ver and dig is not None and 0.0 <= float(dig) <= 1.0:
             dig_pct = int(round(float(dig) * 100))
             cash_pct = 100 - dig_pct
-            t4_val = f"{cash_pct} / {dig_pct}"
-            t4_sub = "Cash vs. Digital rails" if dig_ver else ("Neutral prior (unverified)" if "PRIOR" in dig_prov else "Cash vs. Digital est.")
+            t4_lbl, t4_val, t4_sub = "SETTLEMENT SPLIT", f"{cash_pct} / {dig_pct}", "Cash vs. Digital (verified)"
+        elif cong_live and cong_val > 0:
+            t4_lbl, t4_val = "LIVE CONGESTION", f"{cong_val:.2f}x"
+            t4_sub = f"{inc_cnt} active incidents" if inc_cnt > 0 else "Traffic flow vs. free-flow"
+        elif pts > 0:
+            t4_lbl, t4_val = "PRICE COVERAGE", f"{cov:.0f}%"
+            t4_sub = f"{pts} listings ({sec_l}/{sec_t} sectors)" if (sec_l and sec_t) else f"{pts} live verified listings"
         else:
-            t4_val = "N/A"
-            t4_sub = "No tender sensor"
+            t4_lbl, t4_val, t4_sub = "DATA STATUS", "DRAFT", "Awaiting live price scrape"
+
+        if pts <= 0:
+            t3_sub = "0 live listings · unverified"
+        elif sec_l and sec_t:
+            t3_sub = f"{cov:.0f}% live · {pts} listings ({sec_l}/{sec_t})"
+        else:
+            t3_sub = f"{cov:.0f}% live · {pts} listings"
+
+        t1_num = live_hr if (is_open and live_hr > 0) else bench_hr
+        show_bench = is_open and bench_hr > 0 and live_hr > 0 and (abs(live_hr - bench_hr) / bench_hr >= 0.15)
+        bpv = float(s.get("buys_per_visitor", 0.0) or 0.0)
+        if bpv > 1.05:
+            t3_sub = f"{t3_sub} · {bpv:.2f}x/visit"
 
         host = os.getenv("PUBLIC_APP_DOMAIN", "1ntegr.app").strip().replace("https://", "").replace("http://", "").rstrip("/")
         return {
             "curr": curr, "sym": sym_map.get(curr, f"{curr} "), "loc": loc,
-            "eyebrow": f"{brief} // H3: {h3_raw}", "phase": phase, "is_open": is_open,
+            "eyebrow": f"{brief} // H3: {h3_raw}", "phase": phase_label, "is_open": is_open,
             "d_txt": d_txt, "d_tone": d_tone, "verified_live": verified_live,
+            "is_draft_unverified": is_draft_unverified,
             "t1_lbl": "HOURLY CASH VELOCITY" if is_open else "TRADING BENCHMARK / HR",
-            "t1_num": live_hr if (is_open and live_hr > 0) else bench_hr,
+            "t1_num": t1_num, "bench_hr": bench_hr, "show_bench": show_bench,
             "daily_cf": daily_cf, "ticket": ticket,
             "t2_lbl": t2_lbl, "t2_val": t2_val, "t2_sub": t2_sub,
-            "t3_sub": (f"{cov:.0f}% live price lock" if cov > 0 else f"{pts} live listings"),
-            "t4_val": t4_val, "t4_sub": t4_sub,
-            "footer_l": f"LIVING CITATION // SHA-256 VERIFIED{(' · ' + sha) if sha else ''}",
+            "t3_sub": t3_sub,
+            "t4_lbl": t4_lbl, "t4_val": t4_val, "t4_sub": t4_sub,
+            "footer_l": f"LIVING CITATION // {'DRAFT · UNVERIFIED' if is_draft_unverified else 'SHA-256 VERIFIED'}{(' · ' + sha) if sha else ''}",
             "footer_r": f"{host}/ref/{ref_id}", "ref_id": ref_id,
         }
 
@@ -459,8 +498,8 @@ class LivingCitationLedger:
   <path d="M4 32 V4 H32 M1168 4 H1196 V32 M4 588 V616 H32 M1168 616 H1196 V588" fill="none" stroke="{ac}" stroke-width="3"/>
   <text x="46" y="60" fill="#6c7a75" font-family="Liberation Mono,Consolas,monospace" font-size="16">{e(vm['eyebrow'])}</text>
   <text x="46" y="102" fill="#f3f7f5" font-family="Inter,Liberation Sans,Arial,sans-serif" font-size="34" font-weight="700">{e(vm['loc'][:38])}</text>
-  <rect x="926" y="48" width="228" height="46" rx="8" fill="{pbg}" stroke="{pbd}" stroke-width="2"/>
-  <text x="1040" y="77" text-anchor="middle" fill="{pc}" font-family="Liberation Mono,Consolas,monospace" font-size="17" font-weight="700">{e(vm['phase'][:16])}</text>
+  <rect x="{1154 - max(150, len(vm['phase']) * 13 + 40)}" y="48" width="{max(150, len(vm['phase']) * 13 + 40)}" height="46" rx="8" fill="{pbg}" stroke="{pbd}" stroke-width="2"/>
+  <text x="{1154 - max(150, len(vm['phase']) * 13 + 40)//2}" y="77" text-anchor="middle" fill="{pc}" font-family="Liberation Mono,Consolas,monospace" font-size="17" font-weight="700">{e(vm['phase'])}</text>
   <line x1="46" y1="126" x2="1154" y2="126" stroke="#18221e" stroke-width="2"/>
   <rect x="46" y="148" width="1108" height="62" rx="10" fill="{abg}" stroke="{abd}" stroke-width="2"/>
   <text x="70" y="185" fill="#d9f7ea" font-family="Liberation Mono,Consolas,monospace" font-size="18" font-weight="700">REALITY DELTA // STREET VS. BASELINE</text>
@@ -468,7 +507,7 @@ class LivingCitationLedger:
   <rect x="46" y="234" width="538" height="130" rx="12" fill="#0a0e0d" stroke="#1c2622" stroke-width="2"/>
   <text x="70" y="266" fill="#6f7f79" font-family="Liberation Mono,Consolas,monospace" font-size="15">{e(vm['t1_lbl'])}</text>
   <text x="70" y="314" fill="#f3f7f5" font-family="Liberation Mono,Consolas,monospace" font-size="34" font-weight="700">{e(_ms(vm['t1_num']))}</text>
-  <text x="70" y="346" fill="#8f9e98" font-family="Inter,Liberation Sans,Arial,sans-serif" font-size="19">Daily: {e(_ms(vm['daily_cf']))}</text>
+  <text x="70" y="346" fill="#8f9e98" font-family="Inter,Liberation Sans,Arial,sans-serif" font-size="19">Daily: {e(_ms(vm['daily_cf']))}{(' · Bench: ' + e(_ms(vm['bench_hr'])) + '/hr') if vm.get('show_bench') else ''}</text>
   <rect x="616" y="234" width="538" height="130" rx="12" fill="#0a0e0d" stroke="#1c2622" stroke-width="2"/>
   <text x="640" y="266" fill="#6f7f79" font-family="Liberation Mono,Consolas,monospace" font-size="15">{e(vm['t2_lbl'])}</text>
   <text x="640" y="314" fill="#f3f7f5" font-family="Liberation Mono,Consolas,monospace" font-size="34" font-weight="700">{e(vm['t2_val'])}</text>
@@ -478,7 +517,7 @@ class LivingCitationLedger:
   <text x="70" y="464" fill="#f3f7f5" font-family="Liberation Mono,Consolas,monospace" font-size="34" font-weight="700">{e(_ms(vm['ticket']))}</text>
   <text x="70" y="496" fill="#8f9e98" font-family="Inter,Liberation Sans,Arial,sans-serif" font-size="19">{e(vm['t3_sub'])}</text>
   <rect x="616" y="384" width="538" height="130" rx="12" fill="#0a0e0d" stroke="#1c2622" stroke-width="2"/>
-  <text x="640" y="416" fill="#6f7f79" font-family="Liberation Mono,Consolas,monospace" font-size="15">SETTLEMENT SPLIT</text>
+  <text x="640" y="416" fill="#6f7f79" font-family="Liberation Mono,Consolas,monospace" font-size="15">{e(vm['t4_lbl'])}</text>
   <text x="640" y="464" fill="#f3f7f5" font-family="Liberation Mono,Consolas,monospace" font-size="34" font-weight="700">{e(vm['t4_val'])}</text>
   <text x="640" y="496" fill="#8f9e98" font-family="Inter,Liberation Sans,Arial,sans-serif" font-size="19">{e(vm['t4_sub'])}</text>
   <line x1="46" y1="542" x2="1154" y2="542" stroke="#18221e" stroke-width="2"/>
@@ -558,7 +597,7 @@ class LivingCitationLedger:
 
         # Header + right status pill
         d.text((46, 44), vm["eyebrow"], font=f_eye, fill=(108, 122, 117))
-        pill_txt = vm["phase"][:18]
+        pill_txt = vm["phase"]
         pw = d.textbbox((0, 0), pill_txt, font=f_pill)[2]
         px1 = W - 46; px0 = px1 - pw - 40
         d.rounded_rectangle([px0, 48, px1, 94], radius=8, fill=pbg, outline=pbd, width=2)
@@ -579,16 +618,23 @@ class LivingCitationLedger:
         d.text((W - 70 - rw, 168), vm["d_txt"], font=f_ban_r, fill=ac)
 
         # 2x2 KPI Grid
+        _t1_sub = f"Daily: {_money(vm['daily_cf'], sym_sub)}"
+        if vm.get("show_bench"):
+            _t1_sub += f" · Bench: {_money(vm['bench_hr'], sym_sub)}/hr"
+        _is_draft = bool(vm.get("is_draft_unverified"))
+        _t1_val = f"~{_money(vm['t1_num'], sym_big)}" if _is_draft else _money(vm["t1_num"], sym_big)
+        _t3_val = f"~{_money(vm['ticket'], sym_big)}" if _is_draft else _money(vm["ticket"], sym_big)
         tiles = [
-            (46, 234, vm["t1_lbl"], _money(vm["t1_num"], sym_big), f"Daily: {_money(vm['daily_cf'], sym_sub)}"),
+            (46, 234, vm["t1_lbl"], _t1_val, _t1_sub),
             (616, 234, vm["t2_lbl"], vm["t2_val"], vm["t2_sub"]),
-            (46, 384, "CLEARING BASKET", _money(vm["ticket"], sym_big), vm["t3_sub"]),
-            (616, 384, "SETTLEMENT SPLIT", vm["t4_val"], vm["t4_sub"]),
+            (46, 384, "CLEARING BASKET", _t3_val, vm["t3_sub"]),
+            (616, 384, vm["t4_lbl"], vm["t4_val"], vm["t4_sub"]),
         ]
         for x0, y0, lbl, val, sub in tiles:
             d.rounded_rectangle([x0, y0, x0 + 538, y0 + 130], radius=12, fill=(10, 14, 13), outline=(28, 38, 34), width=2)
             d.text((x0 + 24, y0 + 20), lbl, font=f_klbl, fill=(111, 127, 121))
-            d.text((x0 + 24, y0 + 48), val, font=f_kval, fill=(243, 247, 245))
+            _vcol = (168, 162, 158) if (_is_draft and lbl in (vm["t1_lbl"], "CLEARING BASKET")) else (243, 247, 245)
+            d.text((x0 + 24, y0 + 48), val, font=f_kval, fill=_vcol)
             d.text((x0 + 24, y0 + 93), sub, font=f_ksub, fill=(143, 158, 152))
 
         # Footer
