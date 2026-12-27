@@ -931,7 +931,33 @@ async def compile_user_prompt(
         or parsed.get("raw_location_query")
         or parsed.get("inferred_city")
     ):
-        raise RuntimeError(f"CRITICAL: All live LLM providers failed to parse prompt: '{raw_prompt}'")
+        _parts = [x.strip() for x in raw_prompt.split(",") if x.strip()]
+        if len(_parts) >= 2:
+            _sub = _parts[0]
+            _city = _parts[1]
+            _tail = _parts[-1].upper()
+            _cc = "US"
+            if any(k in _tail for k in ("CANADA", " ON", " BC", " QC", " AB")):
+                _cc = "CA"
+            elif "NIGERIA" in _tail or "LAGOS" in _city.upper():
+                _cc = "NG"
+            elif "FRANCE" in _tail or "PARIS" in _city.upper():
+                _cc = "FR"
+            elif "INDIA" in _tail or "NOIDA" in _city.upper():
+                _cc = "IN"
+            elif _tail in ("UK", "UNITED KINGDOM") or "LONDON" in _city.upper():
+                _cc = "GB"
+            parsed = {
+                "raw_location_query": raw_prompt.strip(),
+                "inferred_subdistrict": _sub,
+                "inferred_city": _city,
+                "country_hint_iso2": _cc,
+                "primary_commodity": "general_merchandise",
+                "intent_type": "cashflow_location",
+            }
+            logger.warning(f"LLM router exhausted; using deterministic address fallback for '{raw_prompt}' -> {parsed}")
+        else:
+            raise RuntimeError(f"CRITICAL: All live LLM providers failed to parse prompt: '{raw_prompt}'")
 
     raw_loc_q = str(parsed.get("raw_location_query") or "").strip()
     orig_subdistrict = str(parsed.get("inferred_subdistrict") or raw_loc_q or raw_prompt).strip()
