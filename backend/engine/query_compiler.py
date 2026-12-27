@@ -462,7 +462,7 @@ async def _pre_verify_physical_location(
     if not clean_q:
         return None
 
-    cache_key = f"geo_v7:{clean_q.lower()}_{(city_hint or '').lower()}_{(country_iso2 or '').lower()}"
+    cache_key = f"geo_v8:{clean_q.lower()}_{(city_hint or '').lower()}_{(country_iso2 or '').lower()}"
     if cache_key in LOCATION_CACHE:
         return LOCATION_CACHE[cache_key]
 
@@ -982,7 +982,15 @@ async def compile_user_prompt(
     if raw_comm.lower() in _NON_PRODUCT_TERMS or _comm_lc in _NON_PRODUCT_TERMS:
         raw_comm = "general_merchandise"
 
-    verified = await _pre_verify_physical_location(subdistrict, city_hint=city, country_iso2=cc_iso2)
+    _geo_city_hint = city
+    _m_reg = re.search(
+        r",\s*\b(AL|AK|AZ|AR|CA|CO|CT|DE|DC|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY|AB|BC|MB|NB|NL|NS|NT|NU|ON|PE|QC|SK|YT)\b",
+        raw_prompt,
+    )
+    if _m_reg and _m_reg.group(1).upper() not in {x.strip().upper() for x in re.split(r"[,/]", city)}:
+        _geo_city_hint = f"{city}, {_m_reg.group(1).upper()}"
+        logger.info(f"Region Qualifier Preserved: '{city}' -> '{_geo_city_hint}'")
+    verified = await _pre_verify_physical_location(subdistrict, city_hint=_geo_city_hint, country_iso2=cc_iso2)
 
     lat_v: Optional[float] = None
     lon_v: Optional[float] = None
