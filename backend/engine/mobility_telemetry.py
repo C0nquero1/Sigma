@@ -723,10 +723,19 @@ class LiveMobilityTelemetry:
                             if (c_lat is not None and c_lon is not None)
                             else None
                         )
-                        if dist_m is not None and dist_m > max_dist_m:
+                        cam_title = str(cam.get("title") or "cam").strip()
+                        cam_city = str(loc.get("city") or "").strip()
+                        cam_region = str(loc.get("region") or "").strip()
+                        if dist_m is None or dist_m > max_dist_m:
+                            continue
+                        _in_dt_toronto = (43.58 <= lat <= 43.75 and -79.55 <= lon <= -79.22)
+                        _cam_blob = f"{cam_title} {cam_city} {cam_region}".lower()
+                        if _in_dt_toronto and any(b in _cam_blob for b in ("clarington", "bowmanville", "oshawa", "whitby", "cobourg")):
+                            logger.warning(f"Windy cam rejected (locality mismatch): title='{cam_title}' city='{cam_city}' coords=({c_lat},{c_lon}) dist={dist_m}m")
                             continue
                         if img_url:
-                            candidate_cams.append((str(img_url), dist_m, f"WINDY_V3 ({cam.get('title', 'cam')[:38]})"))
+                            logger.info(f"Windy cam candidate: title='{cam_title}' city='{cam_city}' coords=({c_lat},{c_lon}) dist={dist_m}m")
+                            candidate_cams.append((str(img_url), dist_m, f"WINDY_V3 ({cam_title[:38]})"))
                     candidate_cams.sort(key=lambda x: x[1] if x[1] is not None else 99999.0)
             except Exception as e:
                 logger.debug(f"Windy Webcams v3 pivot: {e}")

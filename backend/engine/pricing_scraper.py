@@ -1064,7 +1064,7 @@ class AbsolutePhysicalPricingEngine:
             if stats.get("exchange_tick"):
                 exchange_ticks.append(stats["exchange_tick"])
 
-            if scraped_clearing > 0 and pts > 0:
+            if scraped_clearing > 0 and (pts >= 3 or (pts > 0 and rec_pts >= 1)):
                 final_sector_price = scraped_clearing
                 verified_pts = pts
                 is_verified = True
@@ -1162,6 +1162,18 @@ class AbsolutePhysicalPricingEngine:
         min_sectors_ok = (len(live_priced_sectors) >= 2) if len(portfolio) >= 2 else (len(live_priced_sectors) >= 1)
         sample_depth_gate_passed = (total_verified_points >= min_samples_required) and min_sectors_ok
         is_price_empirically_verified = bool(live_priced_sectors) and (live_coverage_pct >= 75.0) and sample_depth_gate_passed
+        price_quality_flags: List[str] = []
+        dominant_sector: Optional[str] = None
+        dominant_sector_share_pct: float = 0.0
+        sector_dominance_alert: bool = False
+        if live_priced_sectors and total_verified_points >= 10:
+            _top_sec = max(live_priced_sectors, key=lambda x: int(x.get("verified_nodes") or 0))
+            dominant_sector = str(_top_sec.get("sector_name") or "")
+            dominant_sector_share_pct = round((int(_top_sec.get("verified_nodes") or 0) / max(1, total_verified_points)) * 100.0, 1)
+            if dominant_sector_share_pct >= 65.0:
+                sector_dominance_alert = True
+                price_quality_flags.append(f"SECTOR_DOMINANCE:{dominant_sector}={dominant_sector_share_pct}%")
+                logger.warning(f"⚠️ Sector sample dominance at {loc_label}: {dominant_sector} holds {dominant_sector_share_pct}% of {total_verified_points} pts")
         price_verification_tier = "FULL_LIVE" if is_price_empirically_verified else ("PARTIAL_LIVE" if live_priced_sectors else "UNVERIFIED_ZERO")
         composite_clearing_price = live_geo if (live_priced_sectors and live_geo > 0) else 0.0
         clearing_method = "LIVE_ONLY_GEOMETRIC_MEAN" if is_price_empirically_verified else ("PARTIAL_LIVE_ONLY_GEOMEAN" if (live_priced_sectors and live_geo > 0) else "UNVERIFIED_ZERO")
@@ -1218,6 +1230,10 @@ class AbsolutePhysicalPricingEngine:
             "verified_data_points": total_verified_points,
             "sectors_locked": len(live_priced_sectors),
             "sectors_total": len(portfolio),
+            "price_quality_flags": price_quality_flags,
+            "sector_dominance_alert": sector_dominance_alert,
+            "dominant_sector": dominant_sector,
+            "dominant_sector_share_pct": dominant_sector_share_pct,
             "min_samples_required": min_samples_required,
             "sample_depth_gate_passed": sample_depth_gate_passed,
             "open_prices_receipt_samples": total_receipt_samples,

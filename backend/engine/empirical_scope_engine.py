@@ -356,7 +356,7 @@ class EmpiricalScopeEngine:
         spatial_snapshot: Dict[str, Any],
     ) -> Dict[str, Any]:
         clean_comm = re.sub(r"[^a-z0-9]+", "_", (commodity or "general_merchandise").strip().lower()).strip("_") or "general_merchandise"
-        cache_key = f"scope_v5:{round(lat, 3)}:{round(lon, 3)}:{local_currency}:{clean_comm}"
+        cache_key = f"scope_v6:{round(lat, 3)}:{round(lon, 3)}:{local_currency}:{clean_comm}"
         if cache_key in self._scope_cache:
             return self._scope_cache[cache_key]
 
@@ -416,15 +416,36 @@ class EmpiricalScopeEngine:
             )
             parsed = await llm_router.complete_json(prompt, max_tokens=550, cache_ttl_seconds=86400)
 
+        obs_bldgs = int(geom_obs.get("observed_buildings", 0) or 0)
+        obs_stalls = int(geom_obs.get("observed_structural_stalls", 0) or 0)
+        obs_merchants = int(geom_obs.get("observed_mapped_merchants", 0) or 0)
+
         llm_bldgs = _safe_int(parsed.get("permanent_buildings_count"), 0)
-        buildings = llm_bldgs if llm_bldgs > 0 else max(1, geom_obs["observed_buildings"])
+        if llm_bldgs <= 2 and obs_bldgs >= 5:
+            buildings = obs_bldgs
+        else:
+            buildings = llm_bldgs if llm_bldgs > 0 else max(1, obs_bldgs)
 
         llm_stalls = _safe_int(parsed.get("registered_stalls_count"), 0)
-        if llm_stalls > 0:
+        snippet_clamp = (
+            llm_stalls > 0
+            and (
+                (llm_stalls <= 2 and obs_stalls >= 5)
+                or (obs_merchants >= 15 and llm_stalls < int(obs_merchants * 0.40))
+            )
+        )
+        if snippet_clamp:
+            logger.warning(
+                f"EmpiricalScope snippet clamp overridden at {search_target}: "
+                f"llm_stalls={llm_stalls} vs obs_stalls={obs_stalls} (mapped_merchants={obs_merchants})"
+            )
+            stalls = max(llm_stalls, obs_stalls)
+            stalls_source = "OVERTURE_OSM_3D_FLOOR_OVERRIDDEN_SNIPPET_CLAMP"
+        elif llm_stalls > 0:
             stalls = llm_stalls
             stalls_source = "OPEN_WEB_AND_MUNICIPAL_CORPUS"
         else:
-            stalls = geom_obs["observed_structural_stalls"]
+            stalls = obs_stalls
             stalls_source = "OVERTURE_OSM_3D_STRUCTURAL_FLOOR_AND_POI_COUNT"
 
         llm_units = _safe_int(parsed.get("total_zone_economic_units"), 0)

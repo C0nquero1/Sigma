@@ -281,11 +281,12 @@ class DynamicCardOrchestrator:
         raw_crowd = (crowd_payload or {}).get("raw_physical_telemetry", {})
         planet = (temporal_payload or {}).get("planetary_physics", {})
 
+        _show_otc_fx = str(local_currency or "").strip().upper() in {"NGN"}
         official_fx = float(forex_payload.get("official_spot_rate", 0.0) or 0.0)
         street_fx = float(forex_payload.get("effective_rate", 0.0) or 0.0)
         fx_drift_pct = (
             round(((street_fx - official_fx) / official_fx) * 100.0, 2)
-            if (official_fx > 0 and street_fx > 0)
+            if (_show_otc_fx and official_fx > 0 and street_fx > 0)
             else 0.0
         )
 
@@ -321,14 +322,16 @@ class DynamicCardOrchestrator:
             else 0.0
         )
 
-        deltas: List[Dict[str, Any]] = [
-            {
+        deltas: List[Dict[str, Any]] = []
+        if _show_otc_fx:
+            deltas.append({
                 "dimension": "FX Settlement Rate",
                 "static_baseline": f"{official_fx:,.2f} {local_currency}/USD (Official Spot)",
                 "live_reality": f"{street_fx:,.2f} {local_currency}/USD (Live P2P OTC)",
                 "drift_pct": fx_drift_pct,
                 "severity": "HIGH" if abs(fx_drift_pct) >= 5.0 else ("MODERATE" if abs(fx_drift_pct) >= 1.5 else "LOW"),
-            },
+            })
+        deltas.extend([
             {
                 "dimension": "Single-Transaction Ticket",
                 "static_baseline": (
@@ -362,7 +365,7 @@ class DynamicCardOrchestrator:
                 "drift_pct": clock_drift_pct,
                 "severity": "HIGH" if not is_open else ("MODERATE" if abs(clock_drift_pct) >= 20.0 else "LOW"),
             },
-        ]
+        ])
 
         missing_points: List[str] = []
         if not is_open:
@@ -434,8 +437,9 @@ class DynamicCardOrchestrator:
         rain_mm = float(planet.get("precipitation_mm", 0.0) or 0.0)
         temp_c = planet.get("ambient_temperature_c")
 
+        _show_otc_fx = str(local_currency or "").strip().upper() in {"NGN"}
         eff_fx = float(forex_payload.get("effective_rate", 0.0) or 0.0)
-        fx_spread = float(treasury.get("parallel_fx_spread_pct", 0.0) or 0.0)
+        fx_spread = float(treasury.get("parallel_fx_spread_pct", 0.0) or 0.0) if _show_otc_fx else 0.0
         clearing_ticket = float(metrics_payload.get("average_stall_ticket_local", 0.0) or 0.0)
         p25 = basket.get("p25_local")
         p75 = basket.get("p75_local")
@@ -667,7 +671,8 @@ class DynamicCardOrchestrator:
         inc_cnt = int(raw_crowd.get("tomtom_incidents_count", 0) or 0)
         queue_m = int(raw_crowd.get("waze_jam_queue_meters", 0) or 0)
         social_mult = float(temp_mob.get("live_event_pulse_multiplier", 1.0) or 1.0)
-        fx_spread = float(treasury.get("parallel_fx_spread_pct", 0.0) or 0.0)
+        _show_otc_fx = str(local_currency or "").strip().upper() in {"NGN"}
+        fx_spread = float(treasury.get("parallel_fx_spread_pct", 0.0) or 0.0) if _show_otc_fx else 0.0
         is_modeled = bool(metrics_payload.get("is_footfall_sensor_modeled", False))
         flow_badge = (
             "CLOSED_ZERO_LIVE"
@@ -742,7 +747,7 @@ class DynamicCardOrchestrator:
                 "sensor_receipt": [
                     f"14d Event Pulse: {social_mult:.2f}x (GDELT: {temp_mob.get('gdelt_articles_14d', 0)}, Bluesky: {temp_mob.get('bluesky_posts_14d', 0)}, News: {temp_mob.get('news_articles_indexed', 0)})",
                     f"Live Street Congestion: {cong_ratio:.2f}x ({inc_cnt} TomTom incidents, {queue_m}m queue)",
-                    f"Live FX Pressure: {fx_spread:+.2f}% OTC vs official spot",
+                    (f"Live FX Pressure: {fx_spread:+.2f}% OTC vs official spot" if _show_otc_fx else f"FX Basis: Official spot ({local_currency}; P2P OTC excluded)"),
                     f"Live Rain Friction: {rain_mm:.1f}mm ({rain_delta_pct:+.1f}%)",
                 ],
                 "visual_spec": {
@@ -767,8 +772,9 @@ class DynamicCardOrchestrator:
                 },
                 "ai_synthesis": (
                     f"Current demand pressure for {commodity} at {target_location} reflects a {social_mult:.2f}x 14-day news/social pulse, "
-                    f"{cong_ratio:.2f}x live road congestion ({inc_cnt} active incidents), and a {fx_spread:+.1f}% street FX spread. "
-                    f"Precipitation is {rain_mm:.1f}mm, contributing {rain_delta_pct:+.1f}% weather friction to open-air buyer conversion."
+                    f"{cong_ratio:.2f}x live road congestion ({inc_cnt} active incidents)"
+                    + (f", and a {fx_spread:+.1f}% street FX spread. " if _show_otc_fx else ". ")
+                    + f"Precipitation is {rain_mm:.1f}mm, contributing {rain_delta_pct:+.1f}% weather friction to open-air buyer conversion."
                 ),
             }
 
@@ -1686,9 +1692,10 @@ class DynamicCardOrchestrator:
         planet = (temporal_payload or {}).get("planetary_physics", {})
         treasury = metrics_payload.get("treasury_float_metrics", {})
 
+        _show_otc_fx = str(local_currency or "").strip().upper() in {"NGN"}
         rain_mm = float(planet.get("precipitation_mm", 0.0) or 0.0)
         cong_ratio = float(raw_crowd.get("live_perimeter_congestion_ratio", 1.0) or 1.0)
-        fx_spread = float(treasury.get("parallel_fx_spread_pct", 0.0) or 0.0)
+        fx_spread = float(treasury.get("parallel_fx_spread_pct", 0.0) or 0.0) if _show_otc_fx else 0.0
         social_mult = float(temp_mob.get("live_event_pulse_multiplier", 1.0) or 1.0)
 
         selected_ids, routing_meta = self._select_optimal_six_cards(

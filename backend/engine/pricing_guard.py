@@ -17,6 +17,11 @@ COMMERCIAL_EQUIPMENT_RE = re.compile(
     re.IGNORECASE,
 )
 
+PLUMBING_INDUSTRIAL_NOISE_RE = re.compile(
+    r"\b(copper\s+pipe|pvc\s+pipe|pex\s+pipe|drain\s+pipe|conduit\s+pipe|steel\s+rebar|bulk\s+lot|wholesale\s+lot|pallet\s+lot)\b",
+    re.IGNORECASE,
+)
+
 # Realistic single-transaction retail USD bounds per sector bucket (before PPP scaling)
 SECTOR_USD_BOUNDS: Dict[str, Tuple[float, float]] = {
     "food_beverage": (0.40, 48.0),
@@ -107,7 +112,8 @@ def filter_scraped_prices(
     min_local = min_usd * ppp_scale * fx
     max_local = max_usd * max(0.75, ppp_scale) * fx
 
-    stats = {"dropped_equipment": 0, "dropped_bounds": 0, "dropped_mad": 0}
+    stats = {"dropped_equipment": 0, "dropped_noise": 0, "dropped_bounds": 0, "dropped_mad": 0}
+    _allow_industrial = bool(re.search(r"\b(pipe|plumb|hardware|rebar|conduit|wholesale|bulk|lot)\b", f"{sector_name} {item_name}", re.IGNORECASE))
     bounded: List[float] = []
 
     for s in samples:
@@ -117,6 +123,9 @@ def filter_scraped_prices(
         blob = f"{s.get('title', '')} {s.get('url', '')} {s.get('snippet', '')}"
         if is_equipment_contamination(blob, item_name):
             stats["dropped_equipment"] += 1
+            continue
+        if not _allow_industrial and PLUMBING_INDUSTRIAL_NOISE_RE.search(blob):
+            stats["dropped_noise"] += 1
             continue
         if price < min_local or price > max_local:
             stats["dropped_bounds"] += 1

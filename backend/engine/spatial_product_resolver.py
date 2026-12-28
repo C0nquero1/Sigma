@@ -149,6 +149,7 @@ class SpatialProductResolver:
                 "(do NOT narrow a giant market down to a single side alley).\n"
                 "CRITICAL:\n"
                 "- Name each sector by the real-world physical goods or consumer retail traded there (NOT generic labels like 'Shopping Center', and NEVER include banks, ATMs, financial services, insurance, accounting, legal, or real estate offices).\n"
+                "- NEVER output wholesale, bulk lot, plumbing/pipe, industrial supply, or unrelated foreign specialty food sectors for a retail high street, mall, or plaza unless explicitly supported by Verified Ground Merchants above or requested directly.\n"
                 "- Ground every sector strictly in Verified Ground Merchants & Landmarks and Live Web Reconnaissance above -- NEVER infer ethnicity, cuisine, or goods from the etymology of a street or square name alone.\n"
                 "- 'search_item': 2-3 word concrete English product sold in that sector.\n"
                 f"- 'search_item_native': 2-3 word concrete product name in ISO language '{commercial_lang}' used on local e-commerce/classifieds.\n"
@@ -166,7 +167,7 @@ class SpatialProductResolver:
         parsed_sectors: List[Dict[str, Any]] = []
         resolved_title = clean_req
         _comm_norm = re.sub(r"[^a-z0-9]+", "_", str(clean_req or "general_merchandise").strip().lower()).strip("_") or "general_merchandise"
-        _sku_cache_key = f"sku_portfolio_v3:{round(lat, 3)}:{round(lon, 3)}:{str(local_currency or 'USD').upper()}:{_comm_norm}"
+        _sku_cache_key = f"sku_portfolio_v4:{round(lat, 3)}:{round(lon, 3)}:{str(local_currency or 'USD').upper()}:{_comm_norm}"
         _cached_sku = llm_router.get_cached(_sku_cache_key)
         if isinstance(_cached_sku, dict) and _cached_sku.get("parsed_sectors"):
             resolved_title = str(_cached_sku.get("resolved_title") or clean_req).strip()
@@ -180,8 +181,29 @@ class SpatialProductResolver:
             resolved_title = str(data.get("resolved_sku") or clean_req).strip()
             raw_list = data.get("sectors", [])
             if isinstance(raw_list, list) and len(raw_list) > 0:
-                w_sum = sum(float(s.get("weight", 0.0) or 0.0) for s in raw_list) or 1.0
-                for s in raw_list[:4]:
+                _req_low = str(clean_req or "").lower()
+                _poi_blob = " ".join(poi_evidence).lower()
+                _allow_ws = any(k in _req_low for k in ("wholesale", "bulk", "b2b", "industrial", "plumbing", "pipe"))
+                _blocked_sec_terms = (
+                    "wholesale corridor", "wholesale general merchandise", "fresh produce wholesale",
+                    "bulk goods", "plumbing & home improvement", "british specialty",
+                )
+                _filtered_raw = []
+                for _cand in raw_list:
+                    _sn = str(_cand.get("sector_name") or "").strip().lower()
+                    _si = str(_cand.get("search_item") or "").strip().lower()
+                    _comb = f"{_sn} {_si}"
+                    if scope_mode == "LOCATION_ECOSYSTEM" and not _allow_ws:
+                        if any(t in _comb for t in _blocked_sec_terms):
+                            logger.info(f"🧹 Dropped noise sector at {display_label}: {_cand.get('sector_name')} ({_cand.get('search_item')})")
+                            continue
+                        if ("wholesale" in _sn or "bulk " in _comb or "copper pipe" in _comb) and _poi_blob.count("wholesale") < 2 and "plumbing" not in _poi_blob:
+                            logger.info(f"🧹 Dropped ungrounded wholesale/pipe sector at {display_label}: {_cand.get('sector_name')}")
+                            continue
+                    _filtered_raw.append(_cand)
+                _use_list = (_filtered_raw or raw_list)[:4]
+                w_sum = sum(float(s.get("weight", 0.0) or 0.0) for s in _use_list) or 1.0
+                for s in _use_list:
                     s_name = str(s.get("sector_name") or "").strip()
                     s_item = str(s.get("search_item") or "").strip()
                     s_native = (
