@@ -148,10 +148,10 @@ class SpatialProductResolver:
                 "Decompose the commercial area into up to 6 TRUE dominant real-world retail/product sectors (never call a street/riverwalk/square a Market) "
                 "(do NOT narrow a giant market down to a single side alley).\n"
                 "CRITICAL:\n"
-                "- Name each sector by the real-world physical goods or consumer retail traded there (NOT generic labels like 'Shopping Center', and NEVER include banks, ATMs, financial services, insurance, accounting, legal, or real estate offices).\n"
+                "- Name each sector by the real-world physical goods or consumer retail traded there (NOT generic labels like 'Shopping Center', and NEVER include banks, ATMs, financial services, insurance, travel insurance, travel/tourism services, airlines, ticketing, accounting, legal, or real estate offices).\n"
                 "- NEVER output wholesale, bulk lot, plumbing/pipe, industrial supply, or unrelated foreign specialty food sectors for a retail high street, mall, or plaza unless explicitly supported by Verified Ground Merchants above or requested directly.\n"
                 "- Ground every sector strictly in Verified Ground Merchants & Landmarks and Live Web Reconnaissance above -- NEVER infer ethnicity, cuisine, or goods from the etymology of a street or square name alone.\n"
-                "- 'search_item': 2-3 word concrete English product sold in that sector.\n"
+                "- 'search_item': 2-3 word specific, searchable single retail SKU using plain ASCII characters (NO non-breaking hyphens). NEVER use vague umbrella phrases ('household essentials', 'skincare items', 'casual clothing', 'general items', 'daily essentials', 'fashion items', 'produce') or cheap accessory anchors ('phone case', 'screen protector', 'usb cable', 'charger') — use exact primary e-commerce nouns like 'laundry detergent', 'body lotion', 'cotton t-shirt', 'leather sneakers', 'smartphone', 'fresh apples', or 'basmati rice'.\n"
                 f"- 'search_item_native': 2-3 word concrete product name in ISO language '{commercial_lang}' used on local e-commerce/classifieds.\n"
                 f"- 'sector_clearing_ticket_local': realistic local street clearing price in {curr_str} at {fx_str} (or 0.0 if unknown).\n"
                 "Return strictly valid JSON:\n"
@@ -167,7 +167,7 @@ class SpatialProductResolver:
         parsed_sectors: List[Dict[str, Any]] = []
         resolved_title = clean_req
         _comm_norm = re.sub(r"[^a-z0-9]+", "_", str(clean_req or "general_merchandise").strip().lower()).strip("_") or "general_merchandise"
-        _sku_cache_key = f"sku_portfolio_v4:{round(lat, 3)}:{round(lon, 3)}:{str(local_currency or 'USD').upper()}:{_comm_norm}"
+        _sku_cache_key = f"sku_portfolio_v6:{round(lat, 3)}:{round(lon, 3)}:{str(local_currency or 'USD').upper()}:{_comm_norm}"
         _cached_sku = llm_router.get_cached(_sku_cache_key)
         if isinstance(_cached_sku, dict) and _cached_sku.get("parsed_sectors"):
             resolved_title = str(_cached_sku.get("resolved_title") or clean_req).strip()
@@ -176,7 +176,10 @@ class SpatialProductResolver:
                 scope_mode = str(_cached_sku["scope_mode"])
             data = None
         else:
-            data = await llm_router.complete_json(prompt, max_tokens=600, cache_ttl_seconds=86400)
+            data = await llm_router.complete_json(prompt, max_tokens=900, cache_ttl_seconds=86400)
+            if not isinstance(data, dict) or not data.get("sectors"):
+                logger.warning(f"ProductResolver LLM empty/invalid response at {display_label}; retrying once uncached.")
+                data = await llm_router.complete_json(prompt, max_tokens=1100, cache_ttl_seconds=0)
         if data:
             resolved_title = str(data.get("resolved_sku") or clean_req).strip()
             raw_list = data.get("sectors", [])
@@ -187,6 +190,8 @@ class SpatialProductResolver:
                 _blocked_sec_terms = (
                     "wholesale corridor", "wholesale general merchandise", "fresh produce wholesale",
                     "bulk goods", "plumbing & home improvement", "british specialty",
+                    "travel insurance", "insurance", "travel & tourism", "tourism services",
+                    "airlines", "ticketing",
                 )
                 _filtered_raw = []
                 for _cand in raw_list:
@@ -204,13 +209,10 @@ class SpatialProductResolver:
                 _use_list = (_filtered_raw or raw_list)[:4]
                 w_sum = sum(float(s.get("weight", 0.0) or 0.0) for s in _use_list) or 1.0
                 for s in _use_list:
-                    s_name = str(s.get("sector_name") or "").strip()
-                    s_item = str(s.get("search_item") or "").strip()
-                    s_native = (
-                        s_item
-                        if commercial_lang == "en"
-                        else str(s.get("search_item_native") or s_item).strip()
-                    )
+                    _norm_u = lambda x: re.sub(r"[\u2010-\u2015\u2212]", "-", str(x or "")).replace("\u2019", "'").replace("\u2018", "'").replace("\u00a0", " ").strip()
+                    s_name = _norm_u(s.get("sector_name"))
+                    s_item = _norm_u(s.get("search_item"))
+                    s_native = s_item if commercial_lang == "en" else _norm_u(s.get("search_item_native") or s_item)
                     s_ticket = float(s.get("sector_clearing_ticket_local", 0.0) or 0.0)
                     if s_name and s_item:
                         parsed_sectors.append({
@@ -234,6 +236,7 @@ class SpatialProductResolver:
             )
 
         if not parsed_sectors:
+            logger.warning(f"ProductResolver fell back to raw commodity '{clean_req}' at {display_label} after retry.")
             parsed_sectors = [{
                 "sector_name": clean_req.title(),
                 "search_item": clean_req,

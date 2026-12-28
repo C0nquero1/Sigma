@@ -190,6 +190,10 @@ class AbsolutePhysicalPricingEngine:
         if cc_low and (host.endswith(f".{cc_low}") or f".{cc_low}/" in (url or "").lower()):
             return False
 
+        # Block foreign 2-letter ccTLDs (e.g. .com.bd leaking into CAD)
+        if re.search(r"\.[a-z]{2}$", host) and host.rsplit(".", 1)[-1] not in ("co", "io", "ai", "me", "tv", "cc"):
+            return True
+
         # Explicit US storefronts or `us.` subdomains
         if host.startswith("us.") or any(host == d or host.endswith(f".{d}") for d in _US_ONLY_COMMERCE_DOMAINS):
             return True
@@ -804,12 +808,13 @@ class AbsolutePhysicalPricingEngine:
         import random as _random
 
         city_part = self._extract_clean_city_name(location_label)
-        clean_en = self._simplify_product_query(search_item)
+        _asc = lambda x: re.sub(r"[\u2010-\u2015\u2212]", "-", str(x or "")).replace("\u2019", "'").replace("\u2018", "'").replace("\u00a0", " ")
+        clean_en = self._simplify_product_query(_asc(search_item))
         commercial_lang = resolve_commercial_language(country_code, fallback="en")
         clean_native = (
             clean_en
             if commercial_lang == "en"
-            else self._simplify_product_query(search_item_native or search_item)
+            else self._simplify_product_query(_asc(search_item_native or search_item))
         )
         item_low = f"{clean_en} {clean_native}".lower()
         product_tokens = _build_product_match_tokens(clean_en, clean_native)
@@ -836,7 +841,13 @@ class AbsolutePhysicalPricingEngine:
         exchange_tick: Optional[Dict[str, Any]] = None
         curr_up = curr.upper()
         cc_low = (country_code or "").strip().lower()
+        _reg_cc = "uk" if cc_low == "gb" else cc_low
+        _reg_lang = {"ja": "jp", "ko": "kr"}.get(commercial_lang, commercial_lang)
+        ddgs_region = f"{_reg_cc}-{_reg_lang}" if len(_reg_cc) == 2 and len(_reg_lang) == 2 else "us-en"
         stages_run = 1
+        s2_hits_count = 0
+        all_hits: List[Dict[str, str]] = []
+        _guard_stats: Dict[str, int] = {}
 
         def _add_sample(price_v: float, title: str, url: str, snippet: str, lo: float, hi: float):
             pv = round(float(price_v or 0.0), 2)
@@ -871,8 +882,8 @@ class AbsolutePhysicalPricingEngine:
             cookies=GOOGLE_CONSENT_COOKIES,
         ) as client:
             ddg_nat_res, ddg_en_res, rec_res, tick_res = await asyncio.gather(
-                llm_router.fast_ddgs_text(q_ddg_native, max_results=12),
-                llm_router.fast_ddgs_text(q_ddg_en, max_results=12),
+                llm_router.fast_ddgs_text(q_ddg_native, max_results=12, region=ddgs_region),
+                llm_router.fast_ddgs_text(q_ddg_en, max_results=12, region=ddgs_region),
                 self._fetch_open_prices_receipt_proofs(
                     client, curr, country_code, clean_en.split() + clean_native.split()
                 ),
@@ -910,8 +921,8 @@ class AbsolutePhysicalPricingEngine:
             if not all_hits:
                 await asyncio.sleep(0.35 + _random.uniform(0.1, 0.35))
                 r1, r2 = await asyncio.gather(
-                    llm_router.fast_ddgs_text(f"{clean_native} {native_price_word}", max_results=12),
-                    llm_router.fast_ddgs_text(f"buy {clean_en} {curr_up}", max_results=12),
+                    llm_router.fast_ddgs_text(f"{clean_native} {native_price_word}", max_results=12, region=ddgs_region),
+                    llm_router.fast_ddgs_text(f"buy {clean_en} {curr_up}", max_results=12, region=ddgs_region),
                     return_exceptions=True,
                 )
                 if isinstance(r1, list): all_hits.extend(r1)
@@ -949,13 +960,14 @@ class AbsolutePhysicalPricingEngine:
                     s2_queries.append(f"{clean_en} price shop {curr_up}".strip())
 
                 s2_res = await asyncio.gather(
-                    *(llm_router.fast_ddgs_text(q, max_results=12) for q in s2_queries),
+                    *(llm_router.fast_ddgs_text(q, max_results=12, region=ddgs_region) for q in s2_queries),
                     return_exceptions=True,
                 )
                 s2_hits: List[Dict[str, str]] = []
                 for block in s2_res:
                     if isinstance(block, list):
                         s2_hits.extend(block)
+                s2_hits_count = len(s2_hits)
                 _harvest_hits(s2_hits, min_local, max_local)
                 if s2_hits:
                     s2_deep = await self._crawl_relevant_commerce_urls(
@@ -974,6 +986,15 @@ class AbsolutePhysicalPricingEngine:
         stats["receipt_samples"] = len(receipt_candidates)
         stats["exchange_tick"] = exchange_tick
         stats["query_stages_run"] = stages_run
+        stats["raw_hits_count"] = len(all_hits) + s2_hits_count
+        stats["raw_samples_count"] = len(ask_samples)
+        stats["guard_stats"] = _guard_stats
+        stats["search_item_used"] = clean_en
+        logger.info(
+            f"PriceSector [{sector_name} | q='{clean_en}' | stage={stages_run}] "
+            f"hits={stats['raw_hits_count']} samples={len(ask_samples)} kept={stats.get('verified_count', 0)} "
+            f"receipts={len(receipt_candidates)} guard={_guard_stats} q_en='{q_ddg_en}'"
+        )
         return stats
 
     async def get_absolute_street_price(
@@ -1092,6 +1113,7 @@ class AbsolutePhysicalPricingEngine:
                 "p75_local": stats["p75"] if is_verified else None,
                 "order_flow_spread_pct": stats["spread_pct"] if is_verified else None,
                 "verified_nodes": verified_pts,
+                "raw_nodes": pts,
                 "receipt_proofs": rec_pts,
                 "is_empirically_verified": is_verified,
             })
@@ -1180,7 +1202,7 @@ class AbsolutePhysicalPricingEngine:
 
         sectors_log = ", ".join(
             f"{s['sector_name']}: {curr} {s['median_clearing_price_local']:,.2f} "
-            f"({'LIVE ' + str(s['verified_nodes']) + ' pts' if s['is_empirically_verified'] else 'UNVERIFIED_EXCLUDED 0 pts'})"
+            f"({'LIVE ' + str(s['verified_nodes']) + ' pts' if s['is_empirically_verified'] else 'UNVERIFIED_EXCLUDED ' + str(s.get('raw_nodes', 0)) + ' raw pts'})"
             for s in priced_sectors
         )
         

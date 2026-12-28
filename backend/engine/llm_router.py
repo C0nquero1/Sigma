@@ -17,8 +17,80 @@ _EXCLUDED_GROQ_SUBSTRINGS = (
 )
 
 
-def _ddgs_text_sync(query: str, max_results: int = 10, backend: str = "yahoo") -> List[Dict[str, str]]:
-    """Timeout-hardened DDGS text search."""
+_SPAM_SEARCH_HOST_RE = __import__("re").compile(
+    r"(?:^|\.)(xvideos|xnxx|pornhub|xhamster|redtube|laufhauser|youporn|spankbang|"
+    r"cambridge\.org|merriam-webster\.com|dictionary\.com|vocabulary\.com|"
+    r"thefreedictionary\.com|urbandictionary\.com|wiktionary\.org|marketwatch\.com|"
+    r"youtube\.com|youtu\.be|rtings\.com|cnet\.com|engadget\.com|whathifi\.com|"
+    r"techradar\.com|tomsguide\.com|buywhere\.ai|dhgate\.com)(?:$|/)",
+    __import__("re").IGNORECASE,
+)
+_SEARCH_STOPWORDS = {
+    "buy", "shop", "price", "prices", "online", "site", "com", "org", "net",
+    "usd", "inr", "ngn", "cad", "eur", "gbp", "jpy", "krw", "cny", "brl", "cop",
+    "hkd", "try", "thb", "vnd", "php", "zar", "mxn", "sgd", "aud", "naira",
+    "rupee", "rupees", "dollar", "dollars", "near", "best", "cheap", "cost",
+    "average", "typical", "store", "stores", "market", "mall", "street", "avenue",
+    "road", "plaza", "reviews", "review", "hours", "daily", "footfall", "visitors",
+    "traffic", "stalls", "shops", "merchants", "how", "many", "what", "the", "and",
+    "for", "with", "from", "into", "this", "that", "area", "city",
+}
+
+
+def _filter_search_rows(rows: List[Dict[str, str]], query: str) -> List[Dict[str, str]]:
+    """Rejects relative redirects, adult/dictionary/catchall junk, and zero-overlap fallbacks."""
+    import re as _re
+    from urllib.parse import urlparse as _urlparse
+
+    q_clean = _re.sub(r"\bsite:\S+", " ", (query or "").lower())
+    latin_tokens = [
+        t for t in _re.findall(r"[a-z0-9]{3,}", q_clean)
+        if t not in _SEARCH_STOPWORDS and not t.isdigit()
+    ]
+    cjk_runs = _re.findall(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]{2,}", q_clean)
+    core_tokens = list(dict.fromkeys(latin_tokens + [r[:2] for r in cjk_runs] + [r[-2:] for r in cjk_runs]))
+
+    out: List[Dict[str, str]] = []
+    for r in rows or []:
+        if not isinstance(r, dict):
+            continue
+        href = str(r.get("href") or r.get("url") or "").strip()
+        if not href.startswith(("http://", "https://")):
+            continue
+        if "fr=sycsrp_catchall" in href.lower():
+            continue
+        host = (_urlparse(href).hostname or "").lower()
+        if not host or _SPAM_SEARCH_HOST_RE.search(host):
+            continue
+        blob = f"{r.get('title', '')} {r.get('body', '')} {href}".lower()
+        if core_tokens and not any(tok in blob for tok in core_tokens):
+            continue
+        out.append(r)
+    return out
+
+
+_CURRENCY_PREFIXES = frozenset({
+    "CA", "C", "US", "U", "R", "HK", "AU", "A", "NZ", "S", "NT",
+    "CO", "MX", "CL", "AR", "USD", "CAD", "CAN", "AUD", "SGD",
+    "NZD", "HKD", "CN", "JP", "TW",
+})
+
+
+def _deglue_snippet(text: str) -> str:
+    """Restore spaces on Yandex-glued price tokens (e.g. 'Lowestprice$116.00', 'Price320INR')."""
+    import re as _re
+    s = str(text or "")
+    def _sp(m):
+        return m.group(0) if m.group(1).upper() in _CURRENCY_PREFIXES else f"{m.group(1)} {m.group(2)}"
+    s = _re.sub(r"([A-Za-z]+)([$₹₦€£¥₩₱₺฿₫])", _sp, s)
+    s = _re.sub(r"([$₹₦€£¥₩₱₺฿₫]\d[\d.,]*?)(?![kKmM]\b)([A-Za-z])", r"\1 \2", s)
+    s = _re.sub(r"(?i)(price|mrp|cost|from|sale)(\d)", r"\1 \2", s)
+    s = _re.sub(r"(?i)(\d)(inr|usd|cad|ngn|eur|gbp|rs\.?)(?=\b|/)", r"\1 \2", s)
+    return s.strip()
+
+
+def _ddgs_text_sync(query: str, max_results: int = 10, backend: str = "yandex", region: str = "us-en") -> List[Dict[str, str]]:
+    """Timeout-hardened DDGS text search with explicit region and safesearch=on."""
     try:
         try:
             from ddgs import DDGS
@@ -26,14 +98,18 @@ def _ddgs_text_sync(query: str, max_results: int = 10, backend: str = "yahoo") -
             from duckduckgo_search import DDGS
 
         out: List[Dict[str, str]] = []
-        with DDGS(timeout=4) as ddgs:
-            rows = ddgs.text(query, max_results=max_results, backend=backend) or []
+        reg = (region or "us-en").strip().lower()
+        with DDGS(timeout=6) as ddgs:
+            try:
+                rows = ddgs.text(query, region=reg, max_results=max_results, backend=backend, safesearch="on") or []
+            except TypeError:
+                rows = ddgs.text(query, max_results=max_results, backend=backend) or []
             for r in rows:
                 if isinstance(r, dict):
                     out.append({
-                        "title": str(r.get("title") or "").strip(),
+                        "title": _deglue_snippet(r.get("title")),
                         "href": str(r.get("href") or r.get("link") or "").strip(),
-                        "body": str(r.get("body") or r.get("snippet") or "").strip(),
+                        "body": _deglue_snippet(r.get("body") or r.get("snippet")),
                     })
         return out
     except Exception as e:
@@ -194,14 +270,16 @@ class ResilientFreeLLMRouter:
 
     async def _query_openserp(self, query: str, max_results: int = 10) -> List[Dict[str, str]]:
         """Free self-hosted OpenSERP gateway (/mega/search) — eliminates external search timeouts."""
-        base = os.getenv("OPENSERP_BASE_URL", "").strip().rstrip("/")
-        if not base:
+        if self._search_backend_cooldowns.get("openserp", 0.0) > time.monotonic():
+            return []
+        base = os.getenv("OPENSERP_BASE_URL", "").strip().strip("[]").rstrip("/")
+        if not base.startswith(("http://", "https://")):
             return []
         mode = os.getenv("OPENSERP_MODE", "any").strip().lower()
         if mode not in ("any", "balanced", "fast"):
             mode = "any"
         try:
-            async with httpx.AsyncClient(timeout=8.5) as client:
+            async with httpx.AsyncClient(timeout=3.0) as client:
                 r = await client.get(
                     f"{base}/mega/search",
                     params={"text": query, "limit": max_results, "mode": mode, "format": "json"},
@@ -224,42 +302,54 @@ class ResilientFreeLLMRouter:
                             break
                     return out
         except Exception as e:
-            logger.debug(f"OpenSERP local gateway unavailable ({e}); falling back to ddgs.")
+            self._search_backend_cooldowns["openserp"] = time.monotonic() + 300.0
+            logger.debug(f"OpenSERP local gateway unavailable ({e}); cooldown 300s, falling back to ddgs.")
         return []
 
     async def fast_ddgs_text(
-        self, query: str, max_results: int = 10, cache_ttl_seconds: int = 21600
+        self, query: str, max_results: int = 10, cache_ttl_seconds: int = 21600, region: str = "us-en"
     ) -> List[Dict[str, str]]:
-        """Bounded, circuit-breaker-hardened web search (OpenSERP -> yahoo -> mojeek -> duckduckgo)."""
+        """Bounded, region-aware, relevance-filtered web search (OpenSERP -> yandex -> duckduckgo -> mojeek)."""
         clean_q = (query or "").strip()
         if not clean_q:
             return []
-        ck = "ddgs_txt_v2:" + hashlib.sha256(f"{clean_q}:{max_results}".encode("utf-8")).hexdigest()[:24]
+        clean_reg = (region or "us-en").strip().lower()
+        ck = "ddgs_txt_v5:" + hashlib.sha256(f"{clean_q}:{max_results}:{clean_reg}".encode("utf-8")).hexdigest()[:24]
         if cache_ttl_seconds > 0:
             hit = self.get_cached(ck)
             if isinstance(hit, list) and hit:
                 return hit
 
-        rows = await self._query_openserp(clean_q, max_results=max_results)
+        rows = _filter_search_rows(await self._query_openserp(clean_q, max_results=max_results), clean_q)
         if not rows:
             now_s = time.monotonic()
-            deadline = now_s + 5.0
+            deadline = now_s + 10.0
             async with self._get_ddgs_semaphore():
-                for backend_pair in ("yahoo", "mojeek", "duckduckgo"):
+                for backend_pair in ("yandex", "duckduckgo", "mojeek"):
                     rem = deadline - time.monotonic()
-                    if rem <= 0.6:
+                    if rem <= 0.8:
                         break
                     if self._search_backend_cooldowns.get(backend_pair, 0.0) > time.monotonic():
                         continue
                     try:
-                        rows = await asyncio.wait_for(
-                            asyncio.to_thread(_ddgs_text_sync, clean_q, max_results, backend_pair),
-                            timeout=min(3.5, rem),
+                        raw_rows = await asyncio.wait_for(
+                            asyncio.to_thread(_ddgs_text_sync, clean_q, max_results, backend_pair, clean_reg),
+                            timeout=min(6.0, rem),
                         )
                     except asyncio.TimeoutError:
-                        rows = []
-                        if backend_pair != "yahoo":
+                        raw_rows = []
+                        if backend_pair != "yandex":
                             self._search_backend_cooldowns[backend_pair] = time.monotonic() + 600.0
+                    if backend_pair == "yandex" and not raw_rows and (deadline - time.monotonic()) > 2.5:
+                        await asyncio.sleep(0.45)
+                        try:
+                            raw_rows = await asyncio.wait_for(
+                                asyncio.to_thread(_ddgs_text_sync, clean_q, max_results, backend_pair, clean_reg),
+                                timeout=min(5.0, deadline - time.monotonic()),
+                            )
+                        except asyncio.TimeoutError:
+                            raw_rows = []
+                    rows = _filter_search_rows(raw_rows, clean_q)
                     if rows:
                         break
                     if backend_pair == "duckduckgo":
@@ -299,6 +389,7 @@ class ResilientFreeLLMRouter:
                     break
                 await asyncio.sleep(0.15)
 
+        rows = _filter_search_rows(rows, "")
         if rows and cache_ttl_seconds > 0:
             self.set_cached(ck, rows, ttl_seconds=cache_ttl_seconds)
         return rows

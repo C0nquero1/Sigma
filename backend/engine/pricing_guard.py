@@ -22,6 +22,16 @@ PLUMBING_INDUSTRIAL_NOISE_RE = re.compile(
     re.IGNORECASE,
 )
 
+ACCESSORY_PART_NOISE_RE = re.compile(
+    r"\b(socks?|shoelaces?|shoe\s+laces?|insoles?|shoe\s+cleaner|shoe\s+polish|shoe\s+horn|shoe\s+tree|heel\s+grip|dust\s+bag|ear\s*tips?|ear\s*pads?|silicone\s+case|protective\s+case|carrying\s+case|hard\s+case|travel\s+case|charging\s+case|phone\s+case|screen\s+protector|tempered\s+glass|cable\s+only|usb\s+cable|replacement\s+(?:cable|ear|pad|cushion|band|strap|battery|tip)|sticker|decal)\b",
+    re.IGNORECASE,
+)
+
+MOQ_WHOLESALE_NOISE_RE = re.compile(
+    r"(\bminimum\s+order(?:\s+quantity)?\b|\bmin\.?\s*order\b|\bmoq\b|\bwholesale\s+only\b|\bminimum\s+purchase\s+qty\b|1688inter\.com|1688\.com|made-in-china\.com|alibaba\.com|china-t-shirts\.com|globalsources\.com|indiamart\.com|dhgate\.com|tradeindia\.com)",
+    re.IGNORECASE,
+)
+
 # Realistic single-transaction retail USD bounds per sector bucket (before PPP scaling)
 SECTOR_USD_BOUNDS: Dict[str, Tuple[float, float]] = {
     "food_beverage": (0.40, 48.0),
@@ -36,6 +46,9 @@ SECTOR_USD_BOUNDS: Dict[str, Tuple[float, float]] = {
     "wholesale_lot": (8.00, 950.0),
     "luxury_fashion": (35.00, 6500.0),
     "luxury_jewelry_watches": (45.00, 15000.0),
+    "footwear_retail": (28.00, 420.0),
+    "audio_electronics": (22.00, 650.0),
+    "smartphone_device": (65.00, 1400.0),
     "general_retail": (1.00, 210.0),
 }
 
@@ -72,6 +85,13 @@ def infer_sector_bucket(sector_name: str, item_name: str = "") -> str:
         return "accessories_souvenirs"
     if any(k in txt for k in ("rug", "carpet", "lantern", "ceramic", "mug", "artisan", "handicraft", "kitchenware", "leather")):
         return "handicrafts_home"
+    sec_l, item_l = (sector_name or "").lower(), (item_name or "").lower()
+    if any(k in item_l for k in ("smartphone", "iphone", "galaxy", "pixel", "android phone")):
+        return "smartphone_device"
+    if any(k in item_l for k in ("headphone", "earbud", "earphone", "bluetooth speaker")):
+        return "audio_electronics"
+    if any(k in item_l for k in ("sneaker", "boot", "loafer", "heel", "sandal", "footwear")) or ("footwear" in sec_l and "apparel" not in sec_l):
+        return "footwear_retail"
     if any(k in txt for k in ("apparel", "clothing", "fashion", "shoe", "blouse", "fabric", "textile")):
         return "apparel_retail"
     if any(k in txt for k in ("electronic", "hardware", "gadget", "mobile phone")):
@@ -86,6 +106,14 @@ def is_equipment_contamination(text: str, target_item: str) -> bool:
     if COMMERCIAL_EQUIPMENT_RE.search(target_item or ""):
         return False
     return bool(COMMERCIAL_EQUIPMENT_RE.search(text))
+
+
+FEATURE_PHONE_NOISE_RE = re.compile(
+    r"(?:\bfeature\s+phone\b|\bbutton\s+phone\b|\bsmall\s+phone\b|\bkeypad\s+phone\b|"
+    r"\b2g\s+(?:mobile|feature|gsm)\b|\btriple\s+sim\s+2g\b|"
+    r"1\.(?:77|8)\s*(?:\"|''|inch|\s*in)\s*(?:display|screen|colour|color|qqvga))",
+    re.IGNORECASE,
+)
 
 
 def filter_scraped_prices(
@@ -109,11 +137,13 @@ def filter_scraped_prices(
 
     bucket = infer_sector_bucket(sector_name, item_name)
     min_usd, max_usd = SECTOR_USD_BOUNDS[bucket]
-    min_local = min_usd * ppp_scale * fx
+    _min_ppp_floor = 0.95 if bucket == "smartphone_device" else (0.65 if bucket == "audio_electronics" else 0.0)
+    min_local = min_usd * max(_min_ppp_floor, ppp_scale) * fx
     max_local = max_usd * max(0.75, ppp_scale) * fx
 
     stats = {"dropped_equipment": 0, "dropped_noise": 0, "dropped_bounds": 0, "dropped_mad": 0}
     _allow_industrial = bool(re.search(r"\b(pipe|plumb|hardware|rebar|conduit|wholesale|bulk|lot)\b", f"{sector_name} {item_name}", re.IGNORECASE))
+    _allow_accessory = bool(re.search(r"\b(sock|lace|insole|cleaner|polish|horn|tree|grip|eartip|ear\s*tip|earpad|ear\s*pad|case|cover|protector|glass|cable|charger|adapter|strap|sticker|decal|replacement)\b", f"{sector_name} {item_name}", re.IGNORECASE))
     bounded: List[float] = []
 
     for s in samples:
@@ -125,6 +155,15 @@ def filter_scraped_prices(
             stats["dropped_equipment"] += 1
             continue
         if not _allow_industrial and PLUMBING_INDUSTRIAL_NOISE_RE.search(blob):
+            stats["dropped_noise"] += 1
+            continue
+        if not _allow_accessory and ACCESSORY_PART_NOISE_RE.search(blob):
+            stats["dropped_noise"] += 1
+            continue
+        if not _allow_industrial and MOQ_WHOLESALE_NOISE_RE.search(blob):
+            stats["dropped_noise"] += 1
+            continue
+        if bucket == "smartphone_device" and FEATURE_PHONE_NOISE_RE.search(blob):
             stats["dropped_noise"] += 1
             continue
         if price < min_local or price > max_local:
