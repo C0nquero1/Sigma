@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { ArrowRight, Menu, X, ChevronDown, Check, CornerDownLeft } from 'lucide-react';
 import BrandMark from '../components/BrandMark';
+import FeaturedBadges from '../components/FeaturedBadges';
 
 const sans = "'Inter', 'SF Pro Display', -apple-system, BlinkMacSystemFont, sans-serif";
 const mono = "'JetBrains Mono', 'Geist Mono', ui-monospace, SFMono-Regular, monospace";
@@ -1565,6 +1566,7 @@ export default function Website({ onNavigate }) {
             </div>
           </div>
         </div>
+        <FeaturedBadges />
       </footer>
 
       <style>{`

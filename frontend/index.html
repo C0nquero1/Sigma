@@ -9,7 +9,7 @@
       content="1ntegr reads live ground reality—showing active buyers, real street clearing prices, live FX spreads, and hourly cash velocity anywhere on earth."
     />
     <meta name="theme-color" content="#000000" />
-    <link rel="canonical" href="https://1ntegr.app/" />
+    <link rel="canonical" href="https://www.1ntegr.app/" />
 
     <!-- Favicons & App Icons -->
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
@@ -19,25 +19,84 @@
     <!-- Open Graph / Social Previews -->
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="1ntegr" />
-    <meta property="og:url" content="https://1ntegr.app/" />
+    <meta property="og:url" content="https://www.1ntegr.app/" />
     <meta property="og:title" content="1ntegr — Real-Time Physical Commercial Intelligence" />
     <meta
       property="og:description"
       content="See live money moving on any street. Real-time hourly cash velocity, active buyers, street clearing prices, and Living Citations."
     />
-    <meta property="og:image" content="https://1ntegr.app/favicon-192x192.png" />
+    <meta property="og:image" content="https://www.1ntegr.app/favicon-192x192.png" />
 
-    <!-- Twitter / X Card -->
+    <!-- Twitter / X Card (switch to summary_large_image once a 1200x630 og-image.png is uploaded) -->
     <meta name="twitter:card" content="summary" />
     <meta name="twitter:title" content="1ntegr — Real-Time Physical Commercial Intelligence" />
     <meta
       name="twitter:description"
       content="See live money moving on any street. Active buyers, real clearing prices, and hourly cash velocity."
     />
-    <meta name="twitter:image" content="https://1ntegr.app/favicon-192x192.png" />
+    <meta name="twitter:image" content="https://www.1ntegr.app/favicon-192x192.png" />
+
+    <!-- Structured Data (Organization + SoftwareApplication) -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "Organization",
+            "@id": "https://www.1ntegr.app/#organization",
+            "name": "1ntegr",
+            "url": "https://www.1ntegr.app/",
+            "sameAs": [
+              "https://fazier.com/launches/1ntegr.app",
+              "https://findly.tools/1ntegr",
+              "https://knowwhatsell.com/product/1ntegr/",
+              "https://www.realrank.lol/listed/1ntegr.app",
+              "https://youtu.be/n6Mok2lGvSM"
+            ]
+          },
+          {
+            "@type": "SoftwareApplication",
+            "name": "1ntegr",
+            "applicationCategory": "BusinessApplication",
+            "operatingSystem": "Web",
+            "url": "https://www.1ntegr.app/",
+            "description": "Browser-based spatial and commercial corridor intelligence with live cash velocity, dwell funnels, clearing prices, and SHA-256 Living Citations.",
+            "publisher": { "@id": "https://www.1ntegr.app/#organization" },
+            "offers": [
+              { "@type": "Offer", "name": "Free Scans", "price": "0", "priceCurrency": "USD" },
+              { "@type": "Offer", "name": "Pro", "price": "39", "priceCurrency": "USD" },
+              { "@type": "Offer", "name": "Premium", "price": "139", "priceCurrency": "USD" }
+            ]
+          }
+        ]
+      }
+    </script>
   </head>
   <body style="margin: 0; background: #000000;">
-    <div id="root"></div>
+    <div id="root">
+      <!-- Raw HTML fallback for non-JS crawlers & directory verifiers; replaced by React on mount -->
+      <footer style="background:#000;color:#71717a;font-family:system-ui,sans-serif;font-size:11px;padding:16px;display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:14px;">
+        <span style="letter-spacing:0.12em;text-transform:uppercase;font-size:10px;opacity:0.5;">1ntegr · Listed on</span>
+        <a href="https://fazier.com/launches/1ntegr.app" target="_blank" rel="noopener noreferrer" style="opacity:0.35;filter:grayscale(100%);display:inline-flex;">
+          <img src="https://fazier.com/api/v1//public/badges/launch_badges.svg?badge_type=featured&theme=dark" width="250" alt="Fazier badge" style="height:20px;width:auto;" />
+        </a>
+        <a href="https://findly.tools/1ntegr?utm_source=1ntegr&utm_medium=badge" target="_blank" rel="noopener noreferrer" style="opacity:0.35;filter:grayscale(100%);display:inline-flex;">
+          <img src="https://findly.tools/badges/findly-tools-badge-dark.svg" alt="Featured on Findly.tools" width="175" height="55" style="height:20px;width:auto;" />
+        </a>
+        <a href="https://twelve.tools" target="_blank" rel="noopener noreferrer" style="opacity:0.35;filter:grayscale(100%);display:inline-flex;">
+          <img src="https://twelve.tools/badge2-dark.svg" alt="Featured on Twelve Tools" width="148" height="40" style="height:20px;width:auto;" />
+        </a>
+        <a href="https://uno.directory" target="_blank" rel="noopener noreferrer" style="opacity:0.35;filter:grayscale(100%);display:inline-flex;">
+          <img src="https://uno.directory/uno-directory.svg" alt="Listed on Uno Directory" width="120" height="30" style="height:20px;width:auto;" />
+        </a>
+        <a href="https://knowwhatsell.com/product/1ntegr/?ref=badge" target="_blank" rel="noopener noreferrer" style="opacity:0.35;filter:grayscale(100%);display:inline-flex;">
+          <img src="https://knowwhatsell.com/badge-dark.svg" alt="Featured on KnowWhatSell" width="200" height="54" style="height:20px;width:auto;" />
+        </a>
+        <a href="https://www.realrank.lol/listed/1ntegr.app" target="_blank" rel="noopener noreferrer" style="opacity:0.45;color:#a1a1aa;text-decoration:none;font-size:10px;">
+          Listed on RealRank →
+        </a>
+      </footer>
+    </div>
     <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>
