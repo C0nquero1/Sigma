@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>1ntegr Methodology: LIVE vs. CALIBRATED &amp; Living Citations</title>
+    <meta
+      name="description"
+      content="How 1ntegr reads live commercial corridors: legal-clock gating, dwell-time buyer funnels, LIVE vs. CALIBRATED clearing labels, and SHA-256 Living Citations."
+    />
+    <meta name="theme-color" content="#000000" />
+    <link rel="canonical" href="https://www.1ntegr.app/methodology" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <meta property="og:type" content="article" />
+    <meta property="og:site_name" content="1ntegr" />
+    <meta property="og:url" content="https://www.1ntegr.app/methodology" />
+    <meta property="og:title" content="1ntegr Methodology: LIVE vs. CALIBRATED &amp; Living Citations" />
+    <meta property="og:description" content="Inside 1ntegr's epistemic standards: legal-clock gating, explicit sample counts, negative-delta preservation, and SHA-256 verification." />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "BreadcrumbList",
+            "itemListElement": [
+              { "@type": "ListItem", "position": 1, "name": "1ntegr", "item": "https://www.1ntegr.app/" },
+              { "@type": "ListItem", "position": 2, "name": "Methodology", "item": "https://www.1ntegr.app/methodology" }
+            ]
+          },
+          {
+            "@type": "Article",
+            "headline": "1ntegr Methodology: LIVE vs. CALIBRATED Telemetry & SHA-256 Living Citations",
+            "author": { "@type": "Organization", "name": "1ntegr", "url": "https://www.1ntegr.app/" },
+            "publisher": { "@type": "Organization", "name": "1ntegr", "url": "https://www.1ntegr.app/" },
+            "mainEntityOfPage": "https://www.1ntegr.app/methodology"
+          }
+        ]
+      }
+    </script>
+    <style>
+      :root { --bg: #000; --panel: #070908; --line: rgba(255,255,255,0.1); --text: #f4f4f5; --muted: #a1a1aa; --dim: #71717a; --accent: #10b981; }
+      * { box-sizing: border-box; }
+      body { margin: 0; background: var(--bg); color: var(--text); font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif; line-height: 1.65; }
+      a { color: var(--accent); text-decoration: none; }
+      a:hover { text-decoration: underline; }
+      header, main, footer { max-width: 960px; margin: 0 auto; padding: 0 24px; }
+      header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 16px; padding-top: 22px; padding-bottom: 22px; border-bottom: 1px solid var(--line); }
+      .brand { font-weight: 700; font-size: 16px; letter-spacing: -0.03em; color: #fff; }
+      nav { display: flex; gap: 20px; flex-wrap: wrap; font-size: 13px; }
+      nav a { color: var(--muted); }
+      nav a:hover, nav a[aria-current="page"] { color: #fff; text-decoration: none; }
+      main { padding-top: 52px; padding-bottom: 64px; }
+      .eyebrow { font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--accent); margin: 0 0 12px; }
+      h1 { font-size: clamp(28px, 5vw, 42px); line-height: 1.12; letter-spacing: -0.035em; margin: 0 0 18px; }
+      h2 { font-size: 22px; letter-spacing: -0.025em; margin: 40px 0 12px; }
+      p, li { color: #d4d4d8; max-width: 760px; font-size: 15px; }
+      .lead { color: var(--muted); font-size: 16.5px; max-width: 760px; }
+      .callout { background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: 8px; padding: 18px 20px; margin: 24px 0; max-width: 780px; }
+      .tag { font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 4px; }
+      .tag-live { background: rgba(16,185,129,0.16); color: #34d399; border: 1px solid rgba(16,185,129,0.4); }
+      .tag-cal { background: rgba(245,158,11,0.14); color: #fbbf24; border: 1px solid rgba(245,158,11,0.35); }
+      .table-wrap { overflow-x: auto; margin: 18px 0 26px; border: 1px solid var(--line); border-radius: 10px; }
+      table { width: 100%; border-collapse: collapse; min-width: 600px; font-size: 14px; }
+      th, td { text-align: left; padding: 13px 16px; border-bottom: 1px solid var(--line); vertical-align: top; }
+      th { font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); background: #09090b; }
+      tr:last-child td { border-bottom: none; }
+      footer { border-top: 1px solid var(--line); padding-top: 28px; padding-bottom: 40px; font-size: 12px; color: var(--dim); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 16px; }
+      footer a { color: var(--muted); }
+    </style>
+  </head>
+  <body>
+    <header>
+      <a href="/" class="brand">1ntegr</a>
+      <nav aria-label="Primary">
+        <a href="/pricing">Pricing</a>
+        <a href="/methodology" aria-current="page">Methodology</a>
+        <a href="/alternatives/placer-ai">Placer.ai Alternative</a>
+        <a href="/">Launch Terminal →</a>
+      </nav>
+    </header>
+
+    <main>
+      <p class="eyebrow">Data Integrity &amp; Verification</p>
+      <h1>How 1ntegr separates live ground reality from calibrated baselines</h1>
+      <p class="lead">
+        1ntegr is a browser-based spatial and commercial intelligence terminal that scans a street or commercial corridor in about 35 seconds with no physical hardware. Every sector reading is explicitly labeled <span class="tag tag-live">LIVE</span> (with observed listing counts and coverage percentages) or <span class="tag tag-cal">CALIBRATED</span> against a baseline—so underwriting teams know exactly what was directly observed and what was modeled.
+      </p>
+
+      <h2>1. Core Telemetry Outputs</h2>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Signal</th>
+              <th>What It Measures</th>
+              <th>Verification Discipline</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>Hourly Cash Velocity</strong></td>
+              <td>Estimated spend throughput across trading hours on the scanned corridor.</td>
+              <td>Clock-gated to the street's exact local timezone—closed corridors show <code>0</code> live activity instead of flat daytime averages.</td>
+            </tr>
+            <tr>
+              <td><strong>Active Buyer Density &amp; Dwell Funnel</strong></td>
+              <td>Separates lingering buyers likely to transact from raw passersby moving through the corridor.</td>
+              <td>Distinguishes corridor pass-through traffic from commercial dwell behavior.</td>
+            </tr>
+            <tr>
+              <td><strong>Empirical Clearing Ledger</strong></td>
+              <td>Sector-by-sector clearing basket tickets and Reality Delta comparisons against online/listed benchmarks.</td>
+              <td>Every row prints <span class="tag tag-live">LIVE</span> with exact sample counts or <span class="tag tag-cal">CALIBRATED</span>. Negative deltas are never flipped or smoothed.</td>
+            </tr>
+            <tr>
+              <td><strong>Cash vs. Digital &amp; Live FX Spreads</strong></td>
+              <td>Local settlement mix, OTC liquidity spreads, and currency friction relevant to cash-heavy economies.</td>
+              <td>Enables side-by-side analysis across mature high streets and informal commercial hubs.</td>
+            </tr>
+            <tr>
+              <td><strong>SHA-256 Living Citations</strong></td>
+              <td>Tamper-evident snapshot hash and shareable citation card linking underwriting memos to point-in-time outputs.</td>
+              <td>Included on Premium and exportable for leasing decks, investment memos, and audit trails.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h2>2. Legal-Clock Gating</h2>
+      <p>
+        Static demographic and mobile-panel summaries frequently blend overnight and midday periods into a single flat average. 1ntegr locks every scan to the exact local timezone clock of the street being analyzed: at 3:00 AM local time, live activity reports <code>0</code> while daytime trading benchmarks remain separated for planning.
+      </p>
+
+      <h2>3. Why Raw Pass-By Traffic Is Not Enough</h2>
+      <div class="callout">
+        <p style="margin:0;font-size:14px;">
+          <strong>Independent empirical context (Abuja, Wuse):</strong> A 2024 peer-reviewed field survey in the <em>Journal of Land Management and Appraisal</em> across 12 major road corridors in Wuse, Abuja (211 valid questionnaires, 93.4% response rate; 55% shops, 33% offices, 12% warehouses) found that raw vehicle and motorbike traffic flow had <strong>no statistically significant effect</strong> on commercial rental values: shops (<code>p = 0.835</code>), offices (<code>p = 0.403</code>), and warehouses (<code>p = 0.080</code>) all exceeded the 0.05 threshold. Yet retail shop rents along those same corridors spanned more than 10×—from <strong>₦140,000/m²</strong> (Constitution Avenue) and <strong>₦185,306/m²</strong> (Herbert Macaulay Way) to <strong>₦200,000/m²</strong> (Kashim Ibrahim Way), <strong>₦1.2M/m²</strong> (Tafawa Balewa Way), and <strong>₦1.65M/m²</strong> (Olusegun Obasanjo Way).
+        </p>
+      </div>
+      <p>
+        That paper does not directly test 1ntegr's telemetry; rather, it illustrates why brokers and expansion teams cannot rely on raw pass-by traffic counts alone to explain commercial rent dispersion—and why dwell behavior, clearing prices, and cash velocity matter.
+      </p>
+
+      <h2>4. What We Never Do</h2>
+      <ul>
+        <li>Never pass modeled or calibrated baselines off as raw live sensor counts.</li>
+        <li>Never hide thin sample coverage—coverage percentages and listing counts are printed beside every sector tag.</li>
+        <li>Never smooth, hide, or sign-flip negative Reality Delta gaps when street clearing prices trade below online or listed anchors.</li>
+      </ul>
+
+      <p style="margin-top:28px;">
+        Ready to inspect a corridor yourself? Start with 2 free monthly scans at <a href="/">1ntegr.app</a> or review <a href="/pricing">self-serve plans</a> and our <a href="/alternatives/placer-ai">Placer.ai comparison</a>.
+      </p>
+    </main>
+
+    <footer>
+      <span>1ntegr — Real-Time Physical Commercial Intelligence · <a href="mailto:support@1ntegr.app">support@1ntegr.app</a></span>
+      <span><a href="/">Home</a> · <a href="/pricing">Pricing</a> · <a href="/alternatives/placer-ai">Placer.ai Alternative</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a></span>
+    </footer>
+  </body>
+</html>

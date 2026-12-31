@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>1ntegr Pricing — Free, Pro ($39/mo) &amp; Premium ($139/mo)</title>
+    <meta
+      name="description"
+      content="Transparent street-level commercial intelligence pricing: 2 free scans/month, $39/mo Pro (60 scans), $139/mo Premium (unlimited), or standalone API from $499/mo."
+    />
+    <meta name="theme-color" content="#000000" />
+    <link rel="canonical" href="https://www.1ntegr.app/pricing" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="1ntegr" />
+    <meta property="og:url" content="https://www.1ntegr.app/pricing" />
+    <meta property="og:title" content="1ntegr Pricing — Free, Pro ($39/mo) &amp; Premium ($139/mo)" />
+    <meta property="og:description" content="Start free with 2 corridor scans/month. Self-serve Pro ($39/mo) and Premium ($139/mo), billed monthly or annually via Paystack or Flutterwave." />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "BreadcrumbList",
+            "itemListElement": [
+              { "@type": "ListItem", "position": 1, "name": "1ntegr", "item": "https://www.1ntegr.app/" },
+              { "@type": "ListItem", "position": 2, "name": "Pricing", "item": "https://www.1ntegr.app/pricing" }
+            ]
+          },
+          {
+            "@type": "SoftwareApplication",
+            "name": "1ntegr",
+            "applicationCategory": "BusinessApplication",
+            "operatingSystem": "Web",
+            "url": "https://www.1ntegr.app/",
+            "offers": [
+              {
+                "@type": "Offer",
+                "name": "Free",
+                "price": "0",
+                "priceCurrency": "USD",
+                "description": "2 full corridor scans per month, resetting on the 1st of every month."
+              },
+              {
+                "@type": "Offer",
+                "name": "Pro (Monthly)",
+                "price": "39",
+                "priceCurrency": "USD",
+                "priceSpecification": {
+                  "@type": "UnitPriceSpecification",
+                  "price": 39,
+                  "priceCurrency": "USD",
+                  "referenceQuantity": { "@type": "QuantitativeValue", "value": 1, "unitCode": "MON" }
+                }
+              },
+              {
+                "@type": "Offer",
+                "name": "Premium (Monthly)",
+                "price": "139",
+                "priceCurrency": "USD",
+                "priceSpecification": {
+                  "@type": "UnitPriceSpecification",
+                  "price": 139,
+                  "priceCurrency": "USD",
+                  "referenceQuantity": { "@type": "QuantitativeValue", "value": 1, "unitCode": "MON" }
+                }
+              }
+            ]
+          }
+        ]
+      }
+    </script>
+    <style>
+      :root { --bg: #000; --panel: #070908; --line: rgba(255,255,255,0.1); --text: #f4f4f5; --muted: #a1a1aa; --dim: #71717a; --accent: #10b981; }
+      * { box-sizing: border-box; }
+      body { margin: 0; background: var(--bg); color: var(--text); font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif; line-height: 1.6; }
+      .mono { font-family: 'JetBrains Mono', ui-monospace, monospace; }
+      a { color: var(--accent); text-decoration: none; }
+      a:hover { text-decoration: underline; }
+      header, main, footer { max-width: 1040px; margin: 0 auto; padding: 0 24px; }
+      header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 16px; padding-top: 22px; padding-bottom: 22px; border-bottom: 1px solid var(--line); }
+      .brand { font-weight: 700; font-size: 16px; letter-spacing: -0.03em; color: #fff; }
+      nav { display: flex; gap: 20px; flex-wrap: wrap; font-size: 13px; }
+      nav a { color: var(--muted); }
+      nav a:hover, nav a[aria-current="page"] { color: #fff; text-decoration: none; }
+      main { padding-top: 52px; padding-bottom: 64px; }
+      .eyebrow { font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--accent); margin: 0 0 12px; }
+      h1 { font-size: clamp(30px, 5vw, 44px); line-height: 1.1; letter-spacing: -0.035em; margin: 0 0 16px; }
+      h2 { font-size: 22px; letter-spacing: -0.025em; margin: 44px 0 14px; }
+      p { color: var(--muted); max-width: 720px; margin: 0 0 16px; font-size: 15px; }
+      .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 18px; margin-top: 30px; }
+      .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 24px; display: flex; flex-direction: column; }
+      .card.featured { border-color: rgba(16,185,129,0.5); }
+      .tier-code { font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 10px; letter-spacing: 0.1em; color: var(--accent); margin-bottom: 8px; }
+      .tier-name { font-size: 20px; font-weight: 700; margin: 0 0 6px; }
+      .price { font-size: 36px; font-weight: 700; letter-spacing: -0.04em; margin: 8px 0 2px; color: #fff; }
+      .price span { font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 12px; font-weight: 400; color: var(--dim); }
+      .alt-price { font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 11px; color: var(--muted); margin-bottom: 14px; }
+      .card ul { margin: 14px 0 22px; padding-left: 18px; color: #d4d4d8; font-size: 14px; }
+      .card li { margin-bottom: 8px; }
+      .btn { margin-top: auto; display: inline-block; text-align: center; padding: 10px 16px; border-radius: 7px; font-weight: 600; font-size: 13px; background: #fff; color: #000; }
+      .btn:hover { text-decoration: none; opacity: 0.92; }
+      .btn-ghost { background: transparent; border: 1px solid var(--line); color: #fff; }
+      .addon { margin-top: 22px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 22px 24px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 16px; }
+      .table-wrap { overflow-x: auto; margin-top: 16px; border: 1px solid var(--line); border-radius: 10px; }
+      table { width: 100%; border-collapse: collapse; min-width: 620px; font-size: 14px; }
+      th, td { text-align: left; padding: 13px 16px; border-bottom: 1px solid var(--line); vertical-align: top; }
+      th { font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); background: #09090b; }
+      tr:last-child td { border-bottom: none; }
+      .faq h3 { font-size: 16px; margin: 22px 0 6px; color: #fff; }
+      footer { border-top: 1px solid var(--line); padding-top: 28px; padding-bottom: 40px; font-size: 12px; color: var(--dim); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 16px; }
+      footer a { color: var(--muted); }
+    </style>
+  </head>
+  <body>
+    <header>
+      <a href="/" class="brand">1ntegr</a>
+      <nav aria-label="Primary">
+        <a href="/pricing" aria-current="page">Pricing</a>
+        <a href="/methodology">Methodology</a>
+        <a href="/alternatives/placer-ai">Placer.ai Alternative</a>
+        <a href="/">Launch Terminal →</a>
+      </nav>
+    </header>
+
+    <main>
+      <p class="eyebrow">Self-serve pricing · No sales calls</p>
+      <h1>Transparent pricing for street-level commercial intelligence</h1>
+      <p>
+        Start free with <strong>2 full corridor scans every month</strong>. Upgrade self-serve to
+        <strong>$39/month Pro</strong> or <strong>$139/month Premium</strong>—or save with annual billing—via Paystack or Flutterwave in USD or NGN. No hardware required and no enterprise quote gates.
+      </p>
+
+      <div class="grid">
+        <section class="card" aria-label="Free plan">
+          <div class="tier-code">TIER 01</div>
+          <h2 class="tier-name" style="margin:0;">Free</h2>
+          <div class="price">$0 <span>/ mo</span></div>
+          <div class="alt-price">2 corridor scans / month · resets 1st</div>
+          <p style="font-size:13px;margin-bottom:8px;">Verify ground-truth telemetry on your street before upgrading.</p>
+          <ul>
+            <li>2 full corridor scans every month</li>
+            <li>Live Valgo micro-cell heatmap &amp; flowmap vectors</li>
+            <li>6-card adaptive executive brief &amp; Reality Delta</li>
+            <li>API access excluded (separate license)</li>
+          </ul>
+          <a href="/" class="btn btn-ghost">Start Free</a>
+        </section>
+
+        <section class="card featured" aria-label="Pro plan">
+          <div class="tier-code">TIER 02 // RECOMMENDED</div>
+          <h2 class="tier-name" style="margin:0;">Pro</h2>
+          <div class="price">$39 <span>/ mo</span></div>
+          <div class="alt-price">or $29/mo billed annually ($348/yr)</div>
+          <p style="font-size:13px;margin-bottom:8px;">For operators, store owners, and analysts making weekly field decisions.</p>
+          <ul>
+            <li>60 corridor scans per month</li>
+            <li>Business Intel live daily dashboard (1 location)</li>
+            <li>Deep Analysis topology &amp; covariance terminal</li>
+            <li>CSV &amp; JSON telemetry exports</li>
+            <li>API access excluded (separate license)</li>
+          </ul>
+          <a href="/" class="btn">Get Started with Pro</a>
+        </section>
+
+        <section class="card" aria-label="Premium plan">
+          <div class="tier-code">TIER 03</div>
+          <h2 class="tier-name" style="margin:0;">Premium</h2>
+          <div class="price">$139 <span>/ mo</span></div>
+          <div class="alt-price">or $109/mo billed annually ($1,308/yr)</div>
+          <p style="font-size:13px;margin-bottom:8px;">For multi-branch businesses, regional distributors, and investment teams.</p>
+          <ul>
+            <li>Unlimited real-time corridor scans</li>
+            <li>Multi-Branch Business Intel (up to 10 locations)</li>
+            <li>Morning Pulse, Peak Time &amp; Street FX live alerts</li>
+            <li>SHA-256 Living Citations &amp; Excel/PDF brief exports</li>
+            <li>API access excluded (separate license)</li>
+          </ul>
+          <a href="/" class="btn btn-ghost">Choose Premium</a>
+        </section>
+      </div>
+
+      <section class="addon" aria-label="Enterprise API Add-on">
+        <div>
+          <div class="tier-code" style="margin-bottom:4px;">STANDALONE ADD-ON // ENTERPRISE API</div>
+          <strong style="font-size:17px;color:#fff;">Dedicated API &amp; Webhook Pipeline — From $499/mo</strong>
+          <p style="margin:6px 0 0;font-size:13.5px;">Not included in Free, Pro, or Premium. High-throughput programmatic access requires founder review, invoice settlement, and manual key activation.</p>
+        </div>
+        <a href="mailto:support@1ntegr.app?subject=Enterprise%20API%20Access" class="btn btn-ghost">Request API Access →</a>
+      </section>
+
+      <h2>Plan Comparison</h2>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Feature</th>
+              <th>Free</th>
+              <th>Pro</th>
+              <th>Premium</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td>Monthly billing</td><td>$0/mo</td><td>$39/mo</td><td>$139/mo</td></tr>
+            <tr><td>Annual billing (paid yearly)</td><td>$0/yr</td><td>$29/mo ($348/yr)</td><td>$109/mo ($1,308/yr)</td></tr>
+            <tr><td>Corridor scan allowance</td><td>2 / month</td><td>60 / month</td><td>Unlimited</td></tr>
+            <tr><td>Live heatmap &amp; flowmap vectors</td><td>Included</td><td>Included</td><td>Included</td></tr>
+            <tr><td>6-card brief &amp; Reality Delta</td><td>Included</td><td>Included</td><td>Included</td></tr>
+            <tr><td>Business Intel dashboard</td><td>—</td><td>1 location</td><td>Up to 10 locations</td></tr>
+            <tr><td>Deep Analysis covariance terminal</td><td>—</td><td>Included</td><td>Included</td></tr>
+            <tr><td>Exports</td><td>—</td><td>CSV &amp; JSON</td><td>Excel, PDF, CSV &amp; JSON</td></tr>
+            <tr><td>SHA-256 Living Citations</td><td>—</td><td>—</td><td>Included</td></tr>
+            <tr><td>Morning Pulse, Peak Time &amp; FX alerts</td><td>—</td><td>—</td><td>Included</td></tr>
+            <tr><td>Programmatic API access</td><td colspan="3">Separate enterprise license (from $499/mo, founder approval)</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <section class="faq" aria-label="Pricing questions">
+        <h2>Common Pricing Questions</h2>
+        <h3>When do scan quotas reset?</h3>
+        <p>Monthly corridor scan quotas reset automatically on the 1st of every month.</p>
+        <h3>Which currencies and payment providers are supported?</h3>
+        <p>Checkout supports USD and NGN through Paystack and Flutterwave, plus early-adopter coupon codes for Pro and Premium plans.</p>
+        <h3>How does 1ntegr compare to enterprise foot-traffic suites?</h3>
+        <p>Quote-only US suites like Placer.ai report municipal contracts from $18,522 to $125,686/year—roughly 39.6× to 268.6× the annual cost of 1ntegr Pro at monthly billing. See the full <a href="/alternatives/placer-ai">1ntegr vs. Placer.ai comparison</a>.</p>
+        <h3>Is the API included in Pro or Premium?</h3>
+        <p>No. Free, Pro, and Premium cover browser-based workspace scans and exports. Automated REST API and webhook pipelines are licensed separately starting at $499/month.</p>
+      </section>
+    </main>
+
+    <footer>
+      <span>1ntegr — Real-Time Physical Commercial Intelligence · <a href="mailto:support@1ntegr.app">support@1ntegr.app</a></span>
+      <span><a href="/">Home</a> · <a href="/methodology">Methodology</a> · <a href="/alternatives/placer-ai">Placer.ai Alternative</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a></span>
+    </footer>
+  </body>
+</html>

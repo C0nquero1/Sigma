@@ -1,8 +1,8 @@
 {
-    "rewrites": [
-      {
-        "source": "/(.*)",
-        "destination": "/index.html"
-      }
-    ]
-  }
+  "rewrites": [
+    { "source": "/pricing", "destination": "/seo/pricing.html" },
+    { "source": "/methodology", "destination": "/seo/methodology.html" },
+    { "source": "/alternatives/placer-ai", "destination": "/seo/alternatives/placer-ai.html" },
+    { "source": "/(.*)", "destination": "/index.html" }
+  ]
+}
