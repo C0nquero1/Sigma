@@ -1522,6 +1522,7 @@ export default function Website({ onNavigate }) {
                 RESOURCES
               </span>
               {[
+                { label: 'Live Demo', href: '/demo' },
                 { label: 'Pricing', href: '/pricing' },
                 { label: 'Methodology', href: '/methodology' },
                 { label: 'Placer.ai Alternative', href: '/alternatives/placer-ai' },

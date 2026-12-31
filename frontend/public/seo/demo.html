@@ -1,0 +1,456 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>1ntegr Live Demo — 3 Verified Global Corridor Snapshots (No Login)</title>
+    <meta
+      name="description"
+      content="Inspect 3 un-gated, SHA-256 frozen commercial corridor scans across Dublin (EUR), Lagos (NGN), and Noida (INR) with hourly cash velocity, dwell buyers, clearing prices, and FX spreads."
+    />
+    <meta name="theme-color" content="#000000" />
+    <link rel="canonical" href="https://www.1ntegr.app/demo" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <meta property="og:type" content="article" />
+    <meta property="og:site_name" content="1ntegr" />
+    <meta property="og:url" content="https://www.1ntegr.app/demo" />
+    <meta property="og:title" content="1ntegr Live Demo — 3 Verified Global Corridor Snapshots" />
+    <meta property="og:description" content="No signup required: inspect raw corridor telemetry, LIVE vs. modeled provenance tags, FX spreads, and SHA-256 Living Citations from Dublin, Lagos, and Noida." />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "BreadcrumbList",
+            "itemListElement": [
+              { "@type": "ListItem", "position": 1, "name": "1ntegr", "item": "https://www.1ntegr.app/" },
+              { "@type": "ListItem", "position": 2, "name": "Demo", "item": "https://www.1ntegr.app/demo" }
+            ]
+          },
+          {
+            "@type": "TechArticle",
+            "headline": "1ntegr Un-Gated Corridor Demo: 3 SHA-256 Verified Snapshots (Dublin, Lagos, Noida)",
+            "datePublished": "2026-12-31",
+            "dateModified": "2026-12-31",
+            "author": { "@type": "Organization", "name": "1ntegr", "url": "https://www.1ntegr.app/" },
+            "publisher": { "@type": "Organization", "name": "1ntegr", "url": "https://www.1ntegr.app/" },
+            "mainEntityOfPage": "https://www.1ntegr.app/demo"
+          }
+        ]
+      }
+    </script>
+    <style>
+      :root { --bg: #000; --panel: #070908; --line: rgba(255,255,255,0.1); --text: #f4f4f5; --muted: #a1a1aa; --dim: #71717a; --accent: #10b981; --amber: #fbbf24; }
+      * { box-sizing: border-box; }
+      body { margin: 0; background: var(--bg); color: var(--text); font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif; line-height: 1.6; }
+      a { color: var(--accent); text-decoration: none; }
+      a:hover { text-decoration: underline; }
+      code, pre { font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace; }
+      header, main, footer { max-width: 1080px; margin: 0 auto; padding: 0 24px; }
+      header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 16px; padding-top: 22px; padding-bottom: 22px; border-bottom: 1px solid var(--line); }
+      .brand { font-weight: 700; font-size: 16px; letter-spacing: -0.03em; color: #fff; }
+      nav { display: flex; gap: 20px; flex-wrap: wrap; font-size: 13px; }
+      nav a { color: var(--muted); }
+      nav a:hover, nav a[aria-current="page"] { color: #fff; text-decoration: none; }
+      main { padding-top: 48px; padding-bottom: 64px; }
+      .eyebrow { font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--accent); margin: 0 0 12px; }
+      h1 { font-size: clamp(28px, 5vw, 42px); line-height: 1.12; letter-spacing: -0.035em; margin: 0 0 14px; }
+      h2 { font-size: 22px; letter-spacing: -0.025em; margin: 36px 0 12px; }
+      p { color: var(--muted); max-width: 780px; margin: 0 0 16px; font-size: 15px; }
+      .jump { display: flex; flex-wrap: wrap; gap: 10px; margin: 22px 0 30px; }
+      .jump a { font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 11.5px; color: #e4e4e7; border: 1px solid var(--line); border-radius: 999px; padding: 6px 13px; background: var(--panel); }
+      .jump a:hover { border-color: rgba(16,185,129,0.5); text-decoration: none; }
+      .corridor { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 24px; margin-bottom: 28px; scroll-margin-top: 24px; }
+      .corridor-head { display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 12px; padding-bottom: 16px; border-bottom: 1px solid var(--line); }
+      .corridor-head h2 { margin: 0; font-size: 22px; color: #fff; }
+      .meta { font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 11px; color: var(--dim); margin-top: 6px; word-break: break-all; }
+      .badges { display: flex; flex-wrap: wrap; gap: 7px; }
+      .tag { font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 10.5px; font-weight: 700; padding: 3px 8px; border-radius: 4px; letter-spacing: 0.04em; white-space: nowrap; }
+      .tag-live { background: rgba(16,185,129,0.14); color: #34d399; border: 1px solid rgba(16,185,129,0.4); }
+      .tag-modeled { background: rgba(245,158,11,0.12); color: var(--amber); border: 1px solid rgba(245,158,11,0.35); }
+      .tag-neutral { background: rgba(255,255,255,0.06); color: #d4d4d8; border: 1px solid var(--line); }
+      .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 12px; margin: 18px 0; }
+      .kpi { background: #030404; border: 1px solid rgba(255,255,255,0.07); border-radius: 8px; padding: 13px 14px; }
+      .kpi-label { font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 10px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--dim); }
+      .kpi-val { font-size: 20px; font-weight: 700; color: #fff; letter-spacing: -0.025em; margin-top: 4px; }
+      .kpi-sub { font-size: 11.5px; color: var(--muted); margin-top: 2px; }
+      .table-wrap { overflow-x: auto; margin-top: 14px; border: 1px solid var(--line); border-radius: 8px; }
+      table { width: 100%; border-collapse: collapse; min-width: 600px; font-size: 13.5px; }
+      th, td { text-align: left; padding: 10px 14px; border-bottom: 1px solid var(--line); vertical-align: top; }
+      th { font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); background: #09090b; }
+      tr:last-child td { border-bottom: none; }
+      .hash { font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 11px; color: #a1a1aa; background: #030404; border: 1px solid rgba(255,255,255,0.07); border-radius: 6px; padding: 10px 12px; margin-top: 14px; word-break: break-all; }
+      details { margin-top: 12px; }
+      summary { font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 11.5px; color: var(--accent); cursor: pointer; user-select: none; padding: 6px 0; }
+      pre { background: #030404; border: 1px solid rgba(255,255,255,0.08); border-radius: 8px; padding: 14px; overflow-x: auto; font-size: 11.5px; line-height: 1.5; color: #d4d4d8; margin: 6px 0 0; }
+      .callout { background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--amber); border-radius: 8px; padding: 16px 20px; margin: 28px 0; max-width: 820px; }
+      .callout p { margin: 0; font-size: 13.5px; color: #d4d4d8; }
+      .cta { margin-top: 32px; background: var(--panel); border: 1px solid rgba(16,185,129,0.4); border-radius: 10px; padding: 24px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 16px; }
+      .btn { display: inline-block; padding: 10px 18px; border-radius: 7px; font-weight: 600; font-size: 13px; background: #fff; color: #000; }
+      .btn:hover { text-decoration: none; opacity: 0.92; }
+      footer { border-top: 1px solid var(--line); padding-top: 28px; padding-bottom: 40px; font-size: 12px; color: var(--dim); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 16px; }
+      footer a { color: var(--muted); }
+    </style>
+  </head>
+  <body>
+    <header>
+      <a href="/" class="brand">1ntegr</a>
+      <nav aria-label="Primary">
+        <a href="/demo" aria-current="page">Demo</a>
+        <a href="/pricing">Pricing</a>
+        <a href="/methodology">Methodology</a>
+        <a href="/alternatives/placer-ai">Placer.ai Alternative</a>
+        <a href="/">Launch Terminal →</a>
+      </nav>
+    </header>
+
+    <main>
+      <p class="eyebrow">Un-gated output samples · No signup required</p>
+      <h1>3 Real Corridor Snapshots from the Living Citation Ledger</h1>
+      <p>
+        These are immutable, SHA-256 frozen outputs captured on <strong>December 29, 2026</strong> directly from 1ntegr's production ledger across Europe, West Africa, and South Asia. Every metric is tagged by provenance—separating <span class="tag tag-live">LIVE VERIFIED</span> price points and traffic sensors from <span class="tag tag-modeled">MODELED PRIOR</span> estimates like digital-tender split.
+      </p>
+
+      <div class="jump" aria-label="Jump to corridor">
+        <a href="#dublin">01 · Grafton St, Dublin (EUR)</a>
+        <a href="#lagos">02 · Oba Akran Ave, Lagos (NGN)</a>
+        <a href="#noida">03 · Saya Piazza, Noida (INR)</a>
+        <a href="#compare">Side-by-Side Comparison</a>
+      </div>
+
+      <!-- SNAPSHOT 1: DUBLIN -->
+      <article id="dublin" class="corridor">
+        <div class="corridor-head">
+          <div>
+            <h2>01. Grafton Street, Dublin 2 (EUR)</h2>
+            <div class="meta">Ref: 1N-182C-261229-08F8C4 · Captured: 2026-12-29T14:13:25Z · H3: 89182c17407ffff (53.33995, -6.26071)</div>
+          </div>
+          <div class="badges">
+            <span class="tag tag-live">FULL_LIVE · 100.0%</span>
+            <span class="tag tag-neutral">4/4 SECTORS LOCKED</span>
+            <span class="tag tag-neutral">PEAK_TRADING_WINDOW</span>
+          </div>
+        </div>
+
+        <div class="kpis">
+          <div class="kpi">
+            <div class="kpi-label">Hourly Cash Velocity</div>
+            <div class="kpi-val">€27,594.65</div>
+            <div class="kpi-sub">Benchmark €29,685.60 (-7.0%)</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-label">Projected Daily Flow</div>
+            <div class="kpi-val">€356,227.20</div>
+            <div class="kpi-sub">20,160 daily visitors</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-label">Clearing Ticket</div>
+            <div class="kpi-val">€19.63</div>
+            <div class="kpi-sub">28 verified live price points</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-label">Active Buyers Now</div>
+            <div class="kpi-val">294</div>
+            <div class="kpi-sub">1,561/hr visitors · 18.8 min dwell</div>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Dimension</th><th>Value</th><th>Provenance</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>Conversion &amp; frequency</td><td>60% conversion · 1.5 buys/visitor · 18.8 min dwell</td><td><span class="tag tag-neutral">BOTTOM_UP_PHYSICAL_SENSOR_MODEL</span></td></tr>
+              <tr><td>Clearing price basis</td><td>€19.63 across 28 price points (4/4 sectors)</td><td><span class="tag tag-live">LIVE_VERIFIED_PRICE</span></td></tr>
+              <tr><td>Max Reality Delta</td><td><strong>-7.0%</strong> (Clock-Hour Trading State)</td><td><span class="tag tag-live">SIGNED DELTA</span></td></tr>
+              <tr><td>Street vs. official FX (per USD)</td><td>0.95 street vs. 0.94 official (+1.1%) · 120 OTC makers</td><td><span class="tag tag-neutral">OTC QUOTE</span></td></tr>
+              <tr><td>Digital / cash tender mix</td><td>50.9% digital / 49.1% cash</td><td><span class="tag tag-modeled">CICO_INFRASTRUCTURE_MODELED_PRIOR</span></td></tr>
+              <tr><td>Congestion ratio</td><td>2.222× · 0 incidents</td><td><span class="tag tag-live">TRAFFIC_LIVE_VERIFIED</span></td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="hash"><strong>SHA-256 Fixity:</strong> 08f8c4668ddc6d2725758575a6a2e74c468cb8084b3f1772f61e7f8b8a069ec5</div>
+        <details>
+          <summary>Inspect raw frozen_summary_json</summary>
+          <pre><code>{
+  "ref_id": "1N-182C-261229-08F8C4",
+  "created_at_utc": "2026-12-29T14:13:25Z",
+  "location_label": "Grafton Street",
+  "h3_cell": "89182c17407ffff",
+  "lat": 53.33995,
+  "lon": -6.26071,
+  "local_currency": "EUR",
+  "is_currently_open": true,
+  "realtime_market_phase": "PEAK_TRADING_WINDOW",
+  "live_hourly_velocity_local": 27594.65,
+  "trading_hourly_benchmark_local": 29685.6,
+  "projected_daily_cashflow_local": 356227.2,
+  "live_visitors_hr": 1561,
+  "trading_daily_visitors": 20160,
+  "clearing_ticket_local": 19.63,
+  "verified_price_points": 28,
+  "live_data_coverage_pct": 100.0,
+  "price_verification_tier": "FULL_LIVE",
+  "spend_basis": "LIVE_VERIFIED_PRICE",
+  "active_buyers_now": 294,
+  "dwell_minutes": 18.8,
+  "conversion_pct": 60,
+  "buys_per_visitor": 1.5,
+  "digital_tender_share": 0.509,
+  "digital_tender_verified": false,
+  "digital_tender_provenance": "CICO_INFRASTRUCTURE_MODELED_PRIOR",
+  "street_fx_rate": 0.95,
+  "official_fx_rate": 0.94,
+  "otc_makers_count": 120,
+  "congestion_ratio": 2.222,
+  "traffic_live_verified": true,
+  "signed_reality_delta_pct": -7.0,
+  "max_reality_delta_dimension": "Clock-Hour Trading State",
+  "sectors_locked": 4,
+  "sectors_total": 4
+}</code></pre>
+        </details>
+      </article>
+
+      <!-- SNAPSHOT 2: LAGOS -->
+      <article id="lagos" class="corridor">
+        <div class="corridor-head">
+          <div>
+            <h2>02. Oba Akran Avenue, Ikeja, Lagos (NGN)</h2>
+            <div class="meta">Ref: 1N-5882-261229-AE3C81 · Captured: 2026-12-29T11:31:08Z · H3: 89588265db7ffff (6.597081, 3.340953)</div>
+          </div>
+          <div class="badges">
+            <span class="tag tag-live">FULL_LIVE · 75.0%</span>
+            <span class="tag tag-neutral">3/4 SECTORS LOCKED</span>
+            <span class="tag tag-neutral">PEAK_TRADING_WINDOW</span>
+          </div>
+        </div>
+
+        <div class="kpis">
+          <div class="kpi">
+            <div class="kpi-label">Hourly Cash Velocity</div>
+            <div class="kpi-val">₦2,119,611.58</div>
+            <div class="kpi-sub">Matches peak benchmark (0.0%)</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-label">Projected Daily Flow</div>
+            <div class="kpi-val">₦23,315,727.38</div>
+            <div class="kpi-sub">2,167 daily visitors</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-label">Clearing Ticket</div>
+            <div class="kpi-val">₦11,975.21</div>
+            <div class="kpi-sub">33 verified live price points</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-label">Street vs. Official FX</div>
+            <div class="kpi-val">+6.2% Spread</div>
+            <div class="kpi-sub">₦1,483.59 vs. ₦1,396.69 / USD</div>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Dimension</th><th>Value</th><th>Provenance</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>Conversion &amp; frequency</td><td>60% conversion · 1.5 buys/visitor · 22.4 min dwell · 44 active buyers</td><td><span class="tag tag-neutral">BOTTOM_UP_PHYSICAL_SENSOR_MODEL</span></td></tr>
+              <tr><td>Clearing price basis</td><td>₦11,975.21 across 33 price points (3/4 sectors; 75.0% coverage)</td><td><span class="tag tag-live">LIVE_VERIFIED_PRICE</span></td></tr>
+              <tr><td>Max Reality Delta</td><td><strong>+6.2%</strong> (FX Settlement Rate)</td><td><span class="tag tag-live">SIGNED DELTA</span></td></tr>
+              <tr><td>Street vs. official FX (per USD)</td><td>₦1,483.59 street vs. ₦1,396.69 official · 80 OTC makers</td><td><span class="tag tag-neutral">OTC QUOTE</span></td></tr>
+              <tr><td>Digital / cash tender mix</td><td>67.7% digital / 32.3% cash</td><td><span class="tag tag-modeled">CICO_INFRASTRUCTURE_MODELED_PRIOR</span></td></tr>
+              <tr><td>Congestion ratio</td><td>1.146× · 0 incidents</td><td><span class="tag tag-live">TRAFFIC_LIVE_VERIFIED</span></td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="hash"><strong>SHA-256 Fixity:</strong> ae3c817aff5ed9d1dd25dc3ca95da9499816a3e1d0574c34107642cc4f5d2d5b</div>
+        <details>
+          <summary>Inspect raw frozen_summary_json</summary>
+          <pre><code>{
+  "ref_id": "1N-5882-261229-AE3C81",
+  "created_at_utc": "2026-12-29T11:31:08Z",
+  "location_label": "Oba Akran Avenue",
+  "h3_cell": "89588265db7ffff",
+  "lat": 6.597081,
+  "lon": 3.340953,
+  "local_currency": "NGN",
+  "is_currently_open": true,
+  "realtime_market_phase": "PEAK_TRADING_WINDOW",
+  "live_hourly_velocity_local": 2119611.58,
+  "trading_hourly_benchmark_local": 2119611.58,
+  "projected_daily_cashflow_local": 23315727.38,
+  "live_visitors_hr": 197,
+  "trading_daily_visitors": 2167,
+  "clearing_ticket_local": 11975.21,
+  "verified_price_points": 33,
+  "live_data_coverage_pct": 75.0,
+  "price_verification_tier": "FULL_LIVE",
+  "spend_basis": "LIVE_VERIFIED_PRICE",
+  "active_buyers_now": 44,
+  "dwell_minutes": 22.4,
+  "conversion_pct": 60,
+  "buys_per_visitor": 1.5,
+  "digital_tender_share": 0.677,
+  "digital_tender_verified": false,
+  "digital_tender_provenance": "CICO_INFRASTRUCTURE_MODELED_PRIOR",
+  "street_fx_rate": 1483.59,
+  "official_fx_rate": 1396.69,
+  "otc_makers_count": 80,
+  "congestion_ratio": 1.146,
+  "traffic_live_verified": true,
+  "signed_reality_delta_pct": 6.2,
+  "max_reality_delta_dimension": "FX Settlement Rate",
+  "sectors_locked": 3,
+  "sectors_total": 4
+}</code></pre>
+        </details>
+      </article>
+
+      <!-- SNAPSHOT 3: NOIDA -->
+      <article id="noida" class="corridor">
+        <div class="corridor-head">
+          <div>
+            <h2>03. Saya Piazza, Sector 131, Noida (INR)</h2>
+            <div class="meta">Ref: 1N-3DA1-261229-B96FE9 · Captured: 2026-12-29T12:38:30Z · H3: 893da10434bffff (28.511784, 77.384224)</div>
+          </div>
+          <div class="badges">
+            <span class="tag tag-live">FULL_LIVE · 100.0%</span>
+            <span class="tag tag-neutral">3/3 SECTORS LOCKED</span>
+            <span class="tag tag-neutral">CLOSING_HOUR</span>
+          </div>
+        </div>
+
+        <div class="kpis">
+          <div class="kpi">
+            <div class="kpi-label">Hourly Cash Velocity</div>
+            <div class="kpi-val">₹1,054,904.10</div>
+            <div class="kpi-sub">Benchmark ₹1,624,044.80 (-35.0%)</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-label">Projected Daily Flow</div>
+            <div class="kpi-val">₹17,864,492.80</div>
+            <div class="kpi-sub">16,423 daily visitors</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-label">Clearing Ticket</div>
+            <div class="kpi-val">₹1,208.37</div>
+            <div class="kpi-sub">108 verified live price points</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi-label">Active Buyers Now</div>
+            <div class="kpi-val">132</div>
+            <div class="kpi-sub">970/hr visitors · 13.6 min dwell</div>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Dimension</th><th>Value</th><th>Provenance</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>Conversion &amp; frequency</td><td>60% conversion · 1.5 buys/visitor · 13.6 min dwell</td><td><span class="tag tag-neutral">BOTTOM_UP_PHYSICAL_SENSOR_MODEL</span></td></tr>
+              <tr><td>Clearing price basis</td><td>₹1,208.37 across 108 price points (3/3 sectors)</td><td><span class="tag tag-live">LIVE_VERIFIED_PRICE</span></td></tr>
+              <tr><td>Max Reality Delta</td><td><strong>-35.0%</strong> (Clock-Hour Trading State — Closing Hour)</td><td><span class="tag tag-live">SIGNED DELTA</span></td></tr>
+              <tr><td>Street vs. official FX (per USD)</td><td>₹102.12 street vs. ₹93.39 official (+9.3%) · 101 OTC makers</td><td><span class="tag tag-neutral">OTC QUOTE</span></td></tr>
+              <tr><td>Digital / cash tender mix</td><td>33.3% digital / 66.7% cash</td><td><span class="tag tag-modeled">CICO_INFRASTRUCTURE_MODELED_PRIOR</span></td></tr>
+              <tr><td>Congestion ratio</td><td>1.000× · 0 incidents</td><td><span class="tag tag-live">TRAFFIC_LIVE_VERIFIED</span></td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="hash"><strong>SHA-256 Fixity:</strong> b96fe957eca75f4f8f07b1055e11e81df5c9ab2ff9ba6af17765b27131054d7f</div>
+        <details>
+          <summary>Inspect raw frozen_summary_json</summary>
+          <pre><code>{
+  "ref_id": "1N-3DA1-261229-B96FE9",
+  "created_at_utc": "2026-12-29T12:38:30Z",
+  "location_label": "Saya Piazza",
+  "h3_cell": "893da10434bffff",
+  "lat": 28.511784,
+  "lon": 77.384224,
+  "local_currency": "INR",
+  "is_currently_open": true,
+  "realtime_market_phase": "CLOSING_HOUR",
+  "live_hourly_velocity_local": 1054904.1,
+  "trading_hourly_benchmark_local": 1624044.8,
+  "projected_daily_cashflow_local": 17864492.8,
+  "live_visitors_hr": 970,
+  "trading_daily_visitors": 16423,
+  "clearing_ticket_local": 1208.37,
+  "verified_price_points": 108,
+  "live_data_coverage_pct": 100.0,
+  "price_verification_tier": "FULL_LIVE",
+  "spend_basis": "LIVE_VERIFIED_PRICE",
+  "active_buyers_now": 132,
+  "dwell_minutes": 13.6,
+  "conversion_pct": 60,
+  "buys_per_visitor": 1.5,
+  "digital_tender_share": 0.333,
+  "digital_tender_verified": false,
+  "digital_tender_provenance": "CICO_INFRASTRUCTURE_MODELED_PRIOR",
+  "street_fx_rate": 102.12,
+  "official_fx_rate": 93.39,
+  "otc_makers_count": 101,
+  "congestion_ratio": 1.0,
+  "traffic_live_verified": true,
+  "signed_reality_delta_pct": -35.0,
+  "max_reality_delta_dimension": "Clock-Hour Trading State",
+  "sectors_locked": 3,
+  "sectors_total": 3
+}</code></pre>
+        </details>
+      </article>
+
+      <h2 id="compare">Side-by-Side Comparison Across All 3 Corridors</h2>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Metric</th>
+              <th>Grafton St, Dublin</th>
+              <th>Oba Akran Ave, Lagos</th>
+              <th>Saya Piazza, Noida</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td>Phase at capture</td><td>PEAK_TRADING_WINDOW</td><td>PEAK_TRADING_WINDOW</td><td>CLOSING_HOUR</td></tr>
+            <tr><td>Live hourly velocity</td><td>€27,594.65/hr</td><td>₦2,119,611.58/hr</td><td>₹1,054,904.10/hr</td></tr>
+            <tr><td>Hourly visitors / active buyers</td><td>1,561 / 294</td><td>197 / 44</td><td>970 / 132</td></tr>
+            <tr><td>Mean dwell time</td><td>18.8 min</td><td>22.4 min</td><td>13.6 min</td></tr>
+            <tr><td>Clearing ticket (sample count)</td><td>€19.63 (28 live)</td><td>₦11,975.21 (33 live)</td><td>₹1,208.37 (108 live)</td></tr>
+            <tr><td>Sector coverage</td><td>4/4 (100.0%)</td><td>3/4 (75.0%)</td><td>3/3 (100.0%)</td></tr>
+            <tr><td>Street vs. official FX spread</td><td>+1.1% (120 makers)</td><td><strong>+6.2%</strong> (80 makers)</td><td><strong>+9.3%</strong> (101 makers)</td></tr>
+            <tr><td>Max signed Reality Delta</td><td>-7.0% (Clock-Hour)</td><td>+6.2% (FX Rate)</td><td>-35.0% (Clock-Hour)</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="callout">
+        <p>
+          <strong>Epistemic disclosure:</strong> These records are frozen point-in-time snapshots from December 29, 2026 rather than live auto-refreshing widgets. Notice that <code>traffic_live_verified</code> and <code>verified_price_points</code> reflect directly observed inputs, while <code>digital_tender_share</code> is explicitly marked <code>digital_tender_verified: false</code> (<code>CICO_INFRASTRUCTURE_MODELED_PRIOR</code>) and footfall derives from <code>BOTTOM_UP_PHYSICAL_SENSOR_MODEL</code>. Read the full rules on <a href="/methodology">Methodology</a>.
+        </p>
+      </div>
+
+      <section class="cta">
+        <div>
+          <strong style="font-size:17px;color:#fff;">Scan your own street in ~35 seconds</strong>
+          <p style="margin:4px 0 0;font-size:13.5px;color:#a1a1aa;">Free tier includes 2 full corridor scans every month. Pro is $39/mo (60 scans), Premium is $139/mo (unlimited).</p>
+        </div>
+        <a href="/" class="btn">Run Free Scan →</a>
+      </section>
+    </main>
+
+    <footer>
+      <span>1ntegr — Real-Time Physical Commercial Intelligence · <a href="mailto:support@1ntegr.app">support@1ntegr.app</a></span>
+      <span><a href="/">Home</a> · <a href="/pricing">Pricing</a> · <a href="/methodology">Methodology</a> · <a href="/alternatives/placer-ai">Placer.ai Alternative</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a></span>
+    </footer>
+  </body>
+</html>

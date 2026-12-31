@@ -1,8 +1,24 @@
 {
   "rewrites": [
-    { "source": "/pricing", "destination": "/seo/pricing.html" },
-    { "source": "/methodology", "destination": "/seo/methodology.html" },
-    { "source": "/alternatives/placer-ai", "destination": "/seo/alternatives/placer-ai.html" },
-    { "source": "/(.*)", "destination": "/index.html" }
+    {
+      "source": "/pricing",
+      "destination": "/seo/pricing.html"
+    },
+    {
+      "source": "/methodology",
+      "destination": "/seo/methodology.html"
+    },
+    {
+      "source": "/alternatives/placer-ai",
+      "destination": "/seo/alternatives/placer-ai.html"
+    },
+    {
+      "source": "/demo",
+      "destination": "/seo/demo.html"
+    },
+    {
+      "source": "/(.*)",
+      "destination": "/index.html"
+    }
   ]
 }
