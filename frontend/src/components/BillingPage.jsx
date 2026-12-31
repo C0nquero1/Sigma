@@ -822,7 +822,7 @@ export default function BillingPage({ onNavigateToApi, embedded = false }) {
     setErrorBanner('');
 
     if (planObj.id === 'free') {
-      setStatusBanner('Contact team@1ntegr.com to cancel or downgrade an active subscription.');
+      setStatusBanner('Contact support@1ntegr.app to cancel or downgrade an active subscription.');
       return;
     }
 
