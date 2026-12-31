@@ -42,6 +42,89 @@ const BADGES = [
     height: 54,
   },
   {
+    name: "Turbo0",
+    href: "https://turbo0.com/item/theshazamofstreeteconomy",
+    imgSrc: "https://img.turbo0.com/badge-listed-dark.svg",
+    alt: "Listed on Turbo0",
+  },
+  {
+    name: "PeerPush",
+    href: "https://peerpush.com/p/1ntegr",
+    imgSrc: "https://peerpush.com/p/1ntegr/badge.png",
+    alt: "1ntegr on PeerPush",
+    width: 230,
+    height: 65,
+  },
+  {
+    name: "neeed.directory",
+    href: "https://neeed.directory",
+    imgSrc: "https://neeed.directory/badges/neeed-badge-dark.svg",
+    alt: "Featured on neeed.directory",
+    width: 139,
+  },
+  {
+    name: "Startup Fame",
+    href: "https://startupfa.me/s/1ntegr?utm_source=www.1ntegr.app",
+    imgSrc: "https://startupfa.me/badges/featured-badge-small.webp",
+    alt: "1ntegr - Featured on Startup Fame",
+    width: 224,
+    height: 36,
+  },
+  {
+    name: "StartupBase",
+    href: "https://startupbase.io/products/1ntegr?utm_source=startupbase&utm_medium=badge&utm_campaign=launch-badge-dark",
+    imgSrc: "https://statics.startupbase.io/site/badges/launched-on-sb-dark.svg",
+    alt: "Launched on StartupBase",
+    height: 55,
+  },
+  {
+    name: "ShowMySites",
+    href: "https://www.showmysites.com",
+    imgSrc: "https://www.showmysites.com/static/backlink/blue_border.webp",
+    alt: "ShowMySites Badge",
+    width: 200,
+    height: 60,
+  },
+  {
+    name: "FrogDR",
+    href: "https://frogdr.com/1ntegr.app?utm_source=1ntegr.app",
+    imgSrc: "https://frogdr.com/1ntegr.app/badge-dark.svg",
+    alt: "Monitor your Domain Rating with FrogDR",
+    width: 250,
+    height: 54,
+  },
+  {
+    name: "VerifiedDR",
+    href: "https://verifieddr.com/website/1ntegr-app",
+    imgSrc: "https://verifieddr.com/badge/1ntegr-app-dark.svg?metric=truedr",
+    alt: "1ntegr.app · Website score",
+    width: 220,
+    height: 68,
+  },
+  {
+    name: "DailyPings",
+    href: "https://dailypings.com/p/1ntegr-real",
+    imgSrc: "https://dailypings.com/badge.svg",
+    alt: "Featured on DailyPings",
+    title: "Featured on DailyPings",
+    width: 179,
+    height: 32,
+  },
+  {
+    name: "NewTool.site",
+    href: "https://newtool.site/item/1ntegr?utm_source=1ntegr.app",
+    imgSrc: "https://newtool.site/badges/newtool-dark.svg",
+    alt: "Featured on NewTool.site",
+  },
+  {
+    name: "ToolDirs",
+    href: "https://tooldirs.com",
+    imgSrc: "https://tooldirs.com/badge/badge_dark.svg",
+    alt: "Featured on ToolDirs",
+    width: 200,
+    height: 54,
+  },
+  {
     name: "RealRank",
     href: "https://www.realrank.lol/listed/1ntegr.app",
     label: "Listed on RealRank →",
@@ -54,6 +137,7 @@ function BadgeLink({ badge, isClone = false }) {
       href={badge.href}
       target="_blank"
       rel="noopener noreferrer"
+      title={badge.title}
       tabIndex={isClone ? -1 : undefined}
       className="integr-badge-link"
     >
