@@ -120,8 +120,9 @@ class LivingCitationLedger:
             "active_buyers_now": (
                 live_det.get("active_buyers_live")
                 if bool(live_det.get("is_physically_open_now", True))
-                else live_det.get("trading_benchmark_active_buyers")
+                else 0
             ),
+            "trading_benchmark_active_buyers": live_det.get("trading_benchmark_active_buyers"),
             "dwell_minutes": (
                 live_det.get("dwell_time_minutes")
                 or (scan_payload.get("physical_funnel") or {}).get("dwell_time_minutes")
@@ -146,6 +147,12 @@ class LivingCitationLedger:
             "congestion_ratio": float(crowd.get("live_perimeter_congestion_ratio", 1.0) or 1.0),
             "visitor_provenance": str(scorecard.get("visitor_provenance") or "UNKNOWN"),
             "max_reality_delta_pct": float(r_delta.get("max_drift_pct", 0.0) or 0.0),
+            "signed_reality_delta_pct": (
+                float(r_delta["max_drift_signed_pct"])
+                if r_delta.get("max_drift_signed_pct") is not None
+                else None
+            ),
+            "max_reality_delta_dimension": str(r_delta.get("max_drift_dimension") or ""),
             "buys_per_visitor": float(live_det.get("purchases_per_visitor", 0.0) or 0.0),
             "sectors_locked": sum(1 for _x in (pricing.get("sector_breakdown") or []) if _x.get("is_empirically_verified")),
             "sectors_total": len(pricing.get("sector_breakdown") or []),
@@ -381,6 +388,8 @@ class LivingCitationLedger:
         cov = float(s.get("live_data_coverage_pct", 0.0) or 0.0)
         pts = int(s.get("verified_price_points", 0) or 0)
         delta_pct = float(s.get("max_reality_delta_pct", 0.0) or 0.0)
+        raw_signed = s.get("signed_reality_delta_pct")
+        delta_dim = str(s.get("max_reality_delta_dimension") or "")
 
         live_hr = float(s.get("live_hourly_velocity_local", 0.0) or 0.0)
         bench_hr = float(s.get("trading_hourly_benchmark_local", 0.0) or 0.0)
@@ -401,6 +410,30 @@ class LivingCitationLedger:
         phase_label = _phase_labels.get(phase, phase.replace("_", " ").title()[:22].upper())
         is_draft_unverified = (tier == "UNVERIFIED_ZERO" or pts <= 0)
         verified_live = is_open and tier == "FULL_LIVE" and pts > 0
+        _dim_banner = {
+            "FX Settlement Rate": "REALITY DELTA // OTC VS. SPOT FX",
+            "Single-Transaction Ticket": "REALITY DELTA // TICKET VS. BASELINE",
+            "Street Access & Logistics": "REALITY DELTA // FLOW VS. FREE-FLOW",
+            "Clock-Hour Trading State": "REALITY DELTA // LIVE VS. BENCHMARK",
+        }
+        clock_drift_calc = (
+            round(((live_hr - bench_hr) / bench_hr) * 100.0, 1)
+            if (is_open and bench_hr > 0 and live_hr > 0)
+            else None
+        )
+        if raw_signed is not None:
+            signed_delta = float(raw_signed)
+            banner_l = _dim_banner.get(delta_dim, "REALITY DELTA // STREET VS. BASELINE")
+        elif delta_pct > 0 and clock_drift_calc is not None and abs(abs(clock_drift_calc) - abs(delta_pct)) <= 0.3:
+            signed_delta = clock_drift_calc
+            banner_l = "REALITY DELTA // LIVE VS. BENCHMARK"
+        elif delta_pct == 0:
+            signed_delta = 0.0
+            banner_l = "REALITY DELTA // STREET VS. BASELINE"
+        else:
+            signed_delta = None
+            banner_l = "REALITY DELTA // MAX SUB-METRIC DRIFT"
+
         if is_draft_unverified:
             d_txt = "DRAFT · 0 LIVE LISTINGS (NOT CITABLE)"
             d_tone = "amber"
@@ -408,13 +441,29 @@ class LivingCitationLedger:
             d_txt = f"{phase_label} // BENCHMARK MODE"
             d_tone = "amber"
         elif tier == "PARTIAL_LIVE":
-            d_txt = f"{delta_pct:+.1f}% · PARTIAL ({pts} LISTINGS)" if delta_pct else f"PARTIAL LIVE · {pts} LISTINGS"
+            if signed_delta is not None and signed_delta != 0:
+                d_txt = f"{signed_delta:+.1f}% · PARTIAL ({pts} LISTINGS)"
+            elif delta_pct > 0:
+                d_txt = f"{abs(delta_pct):.1f}% MAX DRIFT · PARTIAL ({pts})"
+            else:
+                d_txt = f"PARTIAL LIVE · {pts} LISTINGS"
             d_tone = "amber"
         else:
-            d_txt = f"{delta_pct:+.1f}% VERIFIED" if delta_pct else "BASELINE VERIFIED"
-            d_tone = "green"
+            if signed_delta is not None and signed_delta != 0:
+                d_txt = f"{signed_delta:+.1f}% VERIFIED"
+                d_tone = "amber" if signed_delta <= -15.0 else "green"
+            elif delta_pct > 0:
+                d_txt = f"{abs(delta_pct):.1f}% MAX DRIFT · VERIFIED"
+                d_tone = "green"
+            else:
+                d_txt = "BASELINE VERIFIED"
+                d_tone = "green"
 
-        buyers = s.get("active_buyers_now")
+        buyers = (
+            s.get("active_buyers_now")
+            if is_open
+            else (s.get("trading_benchmark_active_buyers") or s.get("active_buyers_now"))
+        )
         dwell = s.get("dwell_minutes")
         conv = s.get("conversion_pct")
         if buyers is not None and int(buyers) > 0:
@@ -465,7 +514,7 @@ class LivingCitationLedger:
         return {
             "curr": curr, "sym": sym_map.get(curr, f"{curr} "), "loc": loc,
             "eyebrow": f"{brief} // H3: {h3_raw}", "phase": phase_label, "is_open": is_open,
-            "d_txt": d_txt, "d_tone": d_tone, "verified_live": verified_live,
+            "banner_l": banner_l, "d_txt": d_txt, "d_tone": d_tone, "verified_live": verified_live,
             "is_draft_unverified": is_draft_unverified,
             "t1_lbl": "HOURLY CASH VELOCITY" if is_open else "TRADING BENCHMARK / HR",
             "t1_num": t1_num, "bench_hr": bench_hr, "show_bench": show_bench,
@@ -502,7 +551,7 @@ class LivingCitationLedger:
   <text x="{1154 - max(150, len(vm['phase']) * 13 + 40)//2}" y="77" text-anchor="middle" fill="{pc}" font-family="Liberation Mono,Consolas,monospace" font-size="17" font-weight="700">{e(vm['phase'])}</text>
   <line x1="46" y1="126" x2="1154" y2="126" stroke="#18221e" stroke-width="2"/>
   <rect x="46" y="148" width="1108" height="62" rx="10" fill="{abg}" stroke="{abd}" stroke-width="2"/>
-  <text x="70" y="185" fill="#d9f7ea" font-family="Liberation Mono,Consolas,monospace" font-size="18" font-weight="700">REALITY DELTA // STREET VS. BASELINE</text>
+  <text x="70" y="185" fill="#d9f7ea" font-family="Liberation Mono,Consolas,monospace" font-size="18" font-weight="700">{e(vm['banner_l'])}</text>
   <text x="1130" y="186" text-anchor="end" fill="{ac}" font-family="Liberation Mono,Consolas,monospace" font-size="20" font-weight="700">{e(vm['d_txt'])}</text>
   <rect x="46" y="234" width="538" height="130" rx="12" fill="#0a0e0d" stroke="#1c2622" stroke-width="2"/>
   <text x="70" y="266" fill="#6f7f79" font-family="Liberation Mono,Consolas,monospace" font-size="15">{e(vm['t1_lbl'])}</text>
@@ -613,7 +662,7 @@ class LivingCitationLedger:
 
         # Reality Delta banner
         d.rounded_rectangle([46, 148, W - 46, 210], radius=10, fill=abg, outline=abd, width=2)
-        d.text((70, 169), "REALITY DELTA // STREET VS. BASELINE", font=f_ban_l, fill=(217, 247, 234))
+        d.text((70, 169), vm["banner_l"], font=f_ban_l, fill=(217, 247, 234))
         rw = d.textbbox((0, 0), vm["d_txt"], font=f_ban_r)[2]
         d.text((W - 70 - rw, 168), vm["d_txt"], font=f_ban_r, fill=ac)
 

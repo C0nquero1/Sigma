@@ -390,10 +390,20 @@ class DynamicCardOrchestrator:
                 "Live street sensors confirm nominal trading conditions aligned with current verified pricing and local clock phase."
             )
 
-        max_drift = max((abs(float(d["drift_pct"])) for d in deltas), default=0.0)
+        max_entry = max(deltas, key=lambda d: abs(float(d.get("drift_pct", 0.0) or 0.0)), default=None)
+        max_drift_signed = round(float(max_entry["drift_pct"]), 1) if max_entry else 0.0
+        max_drift = abs(max_drift_signed)
+        max_drift_dim = str(max_entry.get("dimension") or "") if max_entry else ""
         return {
             "max_drift_pct": round(max_drift, 1),
-            "headline": f"Live ground truth diverges up to {max_drift:.1f}% from static published baselines right now.",
+            "max_drift_signed_pct": max_drift_signed,
+            "max_drift_dimension": max_drift_dim,
+            "clock_drift_pct": round(float(clock_drift_pct), 1),
+            "headline": (
+                f"Live ground truth diverges {max_drift_signed:+.1f}% ({max_drift_dim}) from static published baselines right now."
+                if (max_drift_dim and max_drift > 0)
+                else f"Live ground truth diverges up to {max_drift:.1f}% from static published baselines right now."
+            ),
             "what_static_reports_miss": missing_points,
             "deltas": deltas,
             "captured_at_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),

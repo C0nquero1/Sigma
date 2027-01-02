@@ -829,7 +829,7 @@ async def _execute_street_intelligence(
             "display_location": display_location,
             "city_overview": city_info,
             "chat_ui": {"target_locked_subtitle": synthesis_data["chat_subtitle"]},
-            "data_overview_ui": build_overview_ui(plan, metrics_payload, gateway_payload, local_currency),
+            "data_overview_ui": build_overview_ui(plan, metrics_payload, gateway_payload, local_currency, dwell_time_minutes=dwell_mins),
             "deep_analysis_ui": {"macro_thesis": synthesis_data["deep_analysis_report"], "empirical_covariance": empirical_cov_pack},
             "dynamic_cards": orchestrated_pack["cards"],
             "card_routing_meta": orchestrated_pack["routing_meta"],
