@@ -1,3 +1,4 @@
+import os
 import html
 import json
 import time
@@ -30,7 +31,7 @@ class LivingCitationLedger:
     """
 
     def __init__(self, db_path: str = "street_ledger.db"):
-        self.db_path = db_path
+        self.db_path = os.getenv("STREET_LEDGER_DB_PATH", db_path) if db_path == "street_ledger.db" else db_path
         self._init_table()
 
     def _connect(self) -> sqlite3.Connection:

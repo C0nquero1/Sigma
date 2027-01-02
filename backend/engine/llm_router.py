@@ -191,7 +191,7 @@ class ResilientFreeLLMRouter:
     _search_backend_cooldowns: Dict[str, float] = {}
 
     def __init__(self, db_path: str = "street_ledger.db"):
-        self.db_path = db_path
+        self.db_path = os.getenv("STREET_LEDGER_DB_PATH", db_path) if db_path == "street_ledger.db" else db_path
         self.providers: List[Dict[str, str]] = []
         self._ddgs_sem: Optional[asyncio.Semaphore] = None
         self._overpass_sem: Optional[asyncio.Semaphore] = None

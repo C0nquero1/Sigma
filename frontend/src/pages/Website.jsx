@@ -246,7 +246,7 @@ const CornerReticles = ({ color = 'rgba(16, 185, 129, 0.55)', size = 10 }) => (
   </>
 );
 
-export default function Website({ onNavigate }) {
+export default function Website({ onNavigate, initialSection = null }) {
   const [scrolled, setScrolled] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [openFaq, setOpenFaq] = useState(0);
@@ -258,6 +258,7 @@ export default function Website({ onNavigate }) {
   const [inputFocused, setInputFocused] = useState(false);
   const [promptHovered, setPromptHovered] = useState(false);
   const inputRef = useRef(null);
+  const scrollContainerRef = useRef(null);
 
   // Swipe smoothly across categories every 4s unless user is typing or hovering
   useEffect(() => {
@@ -271,6 +272,31 @@ export default function Website({ onNavigate }) {
     }, 4000);
     return () => clearInterval(interval);
   }, [inputFocused, promptHovered, userPrompt]);
+
+
+  // Jump directly to #docs, #support, or top when launched from Dashboard or hash link
+  useEffect(() => {
+    const rawTarget = initialSection || (typeof window !== 'undefined' ? window.location.hash.replace('#', '') : '');
+    const target = (rawTarget || '').replace(/[^a-zA-Z0-9_-]/g, '');
+    const container = scrollContainerRef.current;
+    if (!target || !container) return;
+    const scrollToTarget = () => {
+      if (target === 'top') {
+        container.scrollTo({ top: 0, behavior: 'auto' });
+        return;
+      }
+      const el = container.querySelector(`#${target}`) || document.getElementById(target);
+      if (!el) return;
+      const offset = el.getBoundingClientRect().top - container.getBoundingClientRect().top + container.scrollTop - 72;
+      container.scrollTo({ top: Math.max(0, offset), behavior: 'smooth' });
+    };
+    const raf = requestAnimationFrame(scrollToTarget);
+    const t = setTimeout(scrollToTarget, 120);
+    return () => {
+      cancelAnimationFrame(raf);
+      clearTimeout(t);
+    };
+  }, [initialSection]);
 
   const activeExample = HERO_PROMPTS[promptIndex];
 
@@ -305,6 +331,7 @@ export default function Website({ onNavigate }) {
 
   return (
     <div
+      ref={scrollContainerRef}
       className="sigma-scroll"
       onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 20)}
       style={{

@@ -17,6 +17,58 @@
       "destination": "/seo/demo.html"
     },
     {
+      "source": "/reports/oxford-street-london",
+      "destination": "/seo/reports/oxford-street-london.html"
+    },
+    {
+      "source": "/reports/yonge-street-toronto",
+      "destination": "/seo/reports/yonge-street-toronto.html"
+    },
+    {
+      "source": "/reports/34th-street-nyc",
+      "destination": "/seo/reports/34th-street-nyc.html"
+    },
+    {
+      "source": "/reports/oba-akran-lagos",
+      "destination": "/seo/reports/oba-akran-lagos.html"
+    },
+    {
+      "source": "/reports/tom-mboya-nairobi",
+      "destination": "/seo/reports/tom-mboya-nairobi.html"
+    },
+    {
+      "source": "/reports/grafton-street-dublin",
+      "destination": "/seo/reports/grafton-street-dublin.html"
+    },
+    {
+      "source": "/reports/kalverstraat-amsterdam",
+      "destination": "/seo/reports/kalverstraat-amsterdam.html"
+    },
+    {
+      "source": "/reports/passeig-de-gracia-barcelona",
+      "destination": "/seo/reports/passeig-de-gracia-barcelona.html"
+    },
+    {
+      "source": "/reports",
+      "destination": "/seo/reports/index.html"
+    },
+    {
+      "source": "/alternatives/besttime",
+      "destination": "/seo/alternatives/besttime.html"
+    },
+    {
+      "source": "/use-cases/retail-site-selection",
+      "destination": "/seo/use-cases/retail-site-selection.html"
+    },
+    {
+      "source": "/use-cases/emerging-market-underwriting",
+      "destination": "/seo/use-cases/emerging-market-underwriting.html"
+    },
+    {
+      "source": "/living-citations",
+      "destination": "/seo/living-citations.html"
+    },
+    {
       "source": "/(.*)",
       "destination": "/index.html"
     }

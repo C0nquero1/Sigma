@@ -1,0 +1,30 @@
+# 1ntegr
+
+> 1ntegr is a real-time physical commercial intelligence platform measuring street-level cash velocity, weighted clearing tickets, dwell kinematics, FX spreads, and immutable Living Citations across developed and cash-heavy global markets.
+
+## Core Pages
+- [Home](https://www.1ntegr.app/): Platform overview and live corridor scanning.
+- [Live Demo](https://www.1ntegr.app/demo): Ungated preview of frozen Living Citation snapshots.
+- [Methodology](https://www.1ntegr.app/methodology): Legal-clock gating, provenance labeling, and clearing-price estimation rules.
+- [Living Citations](https://www.1ntegr.app/living-citations): How immutable reference IDs, embeds, and Reality Deltas work.
+- [Pricing](https://www.1ntegr.app/pricing): Self-serve pricing tiers.
+
+## Comparisons & Use Cases
+- [1ntegr vs. Placer.ai](https://www.1ntegr.app/alternatives/placer-ai): Self-serve global telemetry vs. US-only enterprise contracts.
+- [1ntegr vs. BestTime](https://www.1ntegr.app/alternatives/besttime): Clearing economics & FX spreads vs. busyness forecasts.
+- [Retail Site Selection](https://www.1ntegr.app/use-cases/retail-site-selection): Screening corridors before signing leases.
+- [Emerging-Market Underwriting](https://www.1ntegr.app/use-cases/emerging-market-underwriting): Cash-heavy street economies beyond credit-card panels.
+
+## Frozen Corridor Reports
+- [Oxford Street (London, UK)](https://www.1ntegr.app/reports/oxford-street-london): Clearing ticket GBP 23.23, trading benchmark GBP 493,857/hr, Ref 1N-195D-261230-585B65 (2026-12-30).
+- [48 Yonge Street (Toronto, Canada)](https://www.1ntegr.app/reports/yonge-street-toronto): Clearing ticket CAD 46.57, trading benchmark CAD 76,846/hr, Ref 1N-2B9B-261230-40E8D4 (2026-12-30).
+- [1 W 34th St (New York, USA)](https://www.1ntegr.app/reports/34th-street-nyc): Clearing ticket USD 17.36, trading benchmark USD 44,034/hr, Ref 1N-2A10-261230-02A265 (2026-12-30).
+- [Oba Akran Ave, Ikeja (Ikeja, Lagos, Nigeria)](https://www.1ntegr.app/reports/oba-akran-lagos): Clearing ticket NGN 10,015.28, trading benchmark NGN 1,033,577/hr, Ref 1N-5882-261230-A4F55A (2026-12-30).
+- [Tom Mboya Street (Nairobi, Kenya)](https://www.1ntegr.app/reports/tom-mboya-nairobi): Clearing ticket KES 607.12, trading benchmark KES 321,286/hr, Ref 1N-7A6E-261230-45EFBB (2026-12-30).
+- [Grafton Street (Dublin, Ireland)](https://www.1ntegr.app/reports/grafton-street-dublin): Clearing ticket EUR 19.63, trading benchmark EUR 29,686/hr, Ref 1N-182C-261229-08F8C4 (2026-12-29).
+- [Kalverstraat (Amsterdam, Netherlands)](https://www.1ntegr.app/reports/kalverstraat-amsterdam): Clearing ticket EUR 26.05, trading benchmark EUR 43,731/hr, Ref 1N-1969-261229-4DF40D (2026-12-29).
+- [Passeig de Gràcia (Barcelona, Spain)](https://www.1ntegr.app/reports/passeig-de-gracia-barcelona): Clearing ticket EUR 75.53, trading benchmark EUR 63,448/hr, Ref 1N-3944-261229-CCC32B (2026-12-29).
+
+## Full Index
+- [Corridor Reports Hub](https://www.1ntegr.app/reports)
+- [XML Sitemap](https://www.1ntegr.app/sitemap.xml)

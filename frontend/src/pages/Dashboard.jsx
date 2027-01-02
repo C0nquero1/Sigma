@@ -281,7 +281,7 @@ export default function Dashboard({ onNavigate, isAuthenticated = true }) {
       {/* Renders the Website over the dashboard if these tabs are clicked */}
       {['About', 'Documentation', 'Support'].includes(activePage) && (
         <div style={{ position: 'fixed', inset: 0, zIndex: 9999, background: '#000' }}>
-          <Website onNavigate={() => setActivePage('Command')} />
+          <Website onNavigate={() => setActivePage('Command')} initialSection={activePage === 'Documentation' ? 'docs' : activePage === 'Support' ? 'support' : 'top'} />
         </div>
       )}
 

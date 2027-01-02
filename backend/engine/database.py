@@ -25,7 +25,7 @@ class UnifiedGlobalLedger:
               with zero-overhead SQLite fallback for trial balances & rolling metrics.
     """
     def __init__(self, redis_url: Optional[str] = None, db_path: str = "street_ledger.db"):
-        self.db_path = db_path
+        self.db_path = os.getenv("STREET_LEDGER_DB_PATH", db_path) if db_path == "street_ledger.db" else db_path
         raw_redis = (redis_url or os.getenv("REDIS_URL") or "redis://127.0.0.1:6379/0").strip()
         clean_redis_url = raw_redis.replace("localhost", "127.0.0.1")
         safe_url = re.sub(r"://([^:@/]*):([^@/]+)@", r"://\1:***@", clean_redis_url)
